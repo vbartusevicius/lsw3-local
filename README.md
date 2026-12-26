@@ -3,8 +3,8 @@
 Research towards open firmware for the Solarman LSW-3 Wi-Fi stick logger: read the inverter locally, publish over
 MQTT, and need no cloud.
 
-> **There is no firmware to install yet.** Nothing here has written to a logger's flash. This repository holds the
-> hardware map, what we learned about the stock firmware, and the bench tools.
+> **Do not install this on a logger you need.** OpenBeken runs on one test logger, installed through the stock web page.
+> It cannot talk to an inverter yet. If a build ever fails to start, rescue needs the box opened.
 
 ![Antenna board with the Wi-Fi module](photos/antenna-board-module-side.jpg)
 
@@ -21,10 +21,12 @@ a Wi-Fi module that can run other software, so it should not need replacing.
 | Run our own code on the logger | Done, from RAM only |
 | Stop the watchdog restarting it | Done: 15 minutes without a restart |
 | See what stock firmware asks the inverter | Done: 45 register blocks, all reads |
-| Write to flash and restore it | **Not tested** |
-| Install through the stock web page | **Not tested** |
+| Install through the stock web page | Done, on one logger |
+| Restore the stock firmware over the serial header | Done |
+| Go back to the stock firmware over the web | Done: it starts and asks for its inverter again |
 | Recover a sealed logger over USB | Tried, not working yet |
-| Working firmware | Not started. Plan: a small [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) variant |
+| Firmware: a small [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) variant | Starts, passes the watchdog, joins Wi-Fi and updates itself over the web |
+| Read the inverter over Modbus | Not started |
 
 ## Does this apply to my logger?
 Everything was measured on **one** unit: an LSW-3 with a USB plug, firmware `LSW3_15_270A_1.53`, and an
@@ -34,14 +36,16 @@ Everything was measured on **one** unit: an LSW-3 with a USB plug, firmware `LSW
 - [Hardware](docs/hardware.md): boards, full pin map, watchdog, button
 - [Stock firmware](docs/stock-firmware.md): memory layout, update format, bootloader
 - [Inverter protocol](docs/inverter-protocol.md): what the logger asks, and how that maps to Home Assistant
+- [Battery control](docs/battery-control.md): design for charge and discharge modes, not built yet
 - [Bench guide](docs/bench-guide.md): wiring, backup, simulated inverter
 - [Plan](docs/plan.md): firmware base, requirements, open questions
 - [Lab log](docs/lab-log.md): what was tried, and when
+- [AGENTS.md](AGENTS.md): purpose, structure and rules for anyone changing the code
 
 ## Safety
 - Keep the logger off the inverter while working on it.
 - Use **3.3 V** serial signals only.
-- Make and check a backup before writing anything. Restoring one is still untested.
+- Make and check a backup before writing anything. Restoring a full one needs the serial header, so an open box.
 - Keep flash dumps private: they can hold Wi-Fi passwords and device keys. `backups/` is ignored by Git.
 - Never choose "erase" or "unlock" on the Nuvoton chip. There is no copy of its program.
 

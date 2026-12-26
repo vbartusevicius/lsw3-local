@@ -15,3 +15,33 @@
 - Checked the button: quick press does nothing, 1 s restarts, two 1 s presses leave D1 blinking fast, 5 s restarts.
   Nuvoton pin 20 idles at 3.3 V.
 - Tried to open the bootloader menu over USB for 15 minutes, with several button presses. It did not open.
+- Worked out the update file checksums and the bootloader's install steps. Ran this unit's bootloader in an emulator.
+- First OpenBeken build for the LSW-3 (1.18.331). Passes the firmware tester. Not flashed.
+- Moved the port from patches in OpenBeken's C code to its own board folder. Same tests, all passing.
+- Found a trap: the RDA SDK assumes 1 MB flash, so an update written above that would land on the bootloader. The port
+  checks for the 2 MB layout first, and disables updates if it is not there.
+## 2026-12-27
+- **First flash write.** `write_flash.py selftest` wrote and checked 8 KB at `0x140000` over the 3-pin header, then erased
+  it. The tool reported a mismatch after the erase: the chip still had the old bytes in its read cache. After reading
+  1 MB elsewhere, the area was blank. The tool now does this itself.
+- Compared with the backup, only `0x1B0000` to `0x1FFFFF` differed, an area where stock firmware keeps data.
+- **First OpenBeken install on hardware**, through the stock 1.53 web page (`/iweb.html`, "Upgrade application"). It
+  started from the Hi-Flying bootloader at the first attempt.
+- Ran past 280 s without a restart, so the watchdog signal works. Its own Wi-Fi network and web page work.
+- Joined a home network 6 s after trying, with the factory MAC address, so the factory data copy works.
+- Upstream issues seen: `WiFI_GetMacAddress()` on RDA5981 copies 4 of 6 bytes (`sizeof` of a pointer), so device names
+  can clash. The Wi-Fi network scan is not implemented on this chip.
+- **OpenBeken updated itself over the web** (`POST /api/ota`, then a restart). A junk file was refused before any write.
+  The stored file, the installed app, the bootloader and the factory data were read back and all matched. Back online
+  after 36 s; the bootloader took about 20 s of that. The same build was installed again, so no version change was seen.
+- **Restored the full backup** over the 3-pin header with `write_flash.py restore`: 245 of 512 sectors, about 1 MB, in one
+  pass at 115200 baud. The chip's checksum of the whole flash equals the backup. The stock firmware then started by
+  itself and sent its usual first inverter request.
+- Stock 1.53 accepted our file a second time. The first build had no upload page: `/ota` said "not implemented". Turned on
+  OpenBeken's own page and fixed the device name in the next build.
+- Updated over the web from one build to a different one: the build time changed, and the app, bootloader and factory data
+  matched when read back. `/ota` now shows the upload page.
+- **Went back to stock over the web**: the user sent the stock 1.53 file through `/ota`. The stock firmware started within
+  34 s of the restart and sent its usual inverter request twice, 63 s apart. No wires were used. Its own Wi-Fi and web
+  page after this have not been checked yet.
+- Added a Wi-Fi scan to OpenBeken for this chip. Builds and passes the tester. Not tried on hardware.

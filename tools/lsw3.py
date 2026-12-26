@@ -64,9 +64,9 @@ class Port:
         return m
 
 
-def command(port, kind, payload=b"", timeout=2, new_baud=None):
-    if kind not in READ_ONLY:
-        raise PermissionError(f"command {kind:#x} is not read-only")
+def command(port, kind, payload=b"", timeout=2, new_baud=None, allowed=READ_ONLY):
+    if kind not in allowed:
+        raise PermissionError(f"command {kind:#x} is not allowed here")
     frame = bytes([0xA5, kind]) + struct.pack("<H", len(payload)) + payload
     port.flush()
     port.write(frame + bytes([sum(frame) & 0xFF]))

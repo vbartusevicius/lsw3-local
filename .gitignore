@@ -1,8 +1,7 @@
 backups/
 logs/
-tools/rda5981_ram_stub.bin
-*.bin
-!firmware/keepalive/keepalive.bin
+build/
+firmware/original/
 *.dec
 third_party/
 __pycache__/

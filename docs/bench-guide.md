@@ -40,7 +40,16 @@ against the chip's checksum and saves them in `backups/`. It refuses to send wri
 It uses a RAM helper from [BK7231GUIFlashTool](https://github.com/openshwprojects/BK7231GUIFlashTool). The helper has
 no stated licence, so the tool downloads it and checks its hash instead of shipping it here.
 
-**Restoring a backup has not been tested.**
+## Restore the flash
+A full restore worked on the test logger: about 1 MB in one pass.
+
+```sh
+python3 tools/write_flash.py PORT selftest          # writes, checks and erases two unused sectors
+python3 tools/write_flash.py PORT compare DUMP.bin  # writes nothing
+python3 tools/write_flash.py PORT restore DUMP.bin  # writes only what differs, after asking
+```
+Each one waits for you to restart the logger. The tool keeps writing within 150 seconds of a restart, because the
+watchdog acts after about 180. If it asks for another restart, it carries on where it stopped.
 
 | Speed | Errors in 256 packets of 1 KB |
 |---|---|
@@ -57,8 +66,9 @@ Use 115200 for any future write. Finish it within 3 minutes of a restart, or the
 | `tools/watchdog_test.py PORT` | times how long the logger runs without the keep-alive signal |
 | `tools/keepalive_test.py PORT` | runs `firmware/keepalive` from RAM and flips GPIO24 every second |
 | `tools/usb_menu_test.py` | tries to open the bootloader menu over USB; sends only a space and `G` |
+| `tools/serial_log.py PORT` | records what the firmware prints; never sends anything |
 
-None of them writes to flash.
+None of these writes to flash.
 
 ## Reading firmware
 ```sh
@@ -73,3 +83,21 @@ Get the firmware from [solarman-firmwares](https://github.com/cvandesande/solarm
 python3 -m unittest discover -s tests
 ```
 No hardware needed. The tests include the safety refusals: no flash writes, no inverter writes, no menu programming.
+
+## Build and test the firmware
+```sh
+firmware/openbeken/build.sh lsw3
+docker build -t lsw3-tester firmware/tester
+docker run --rm --network none -v "$PWD:/r:ro" lsw3-tester \
+  python -B /r/firmware/tester/test_firmware.py install /r/build/out/lsw3/OpenRDA5981_LSW3_1.18.331.bin --flash /r/backups/DUMP.bin
+```
+`DUMP.bin` is your own backup. The tester only reads it. **A pass does not mean the firmware works on hardware.**
+
+## Update a logger that already runs this firmware
+Open `http://LOGGER/ota`, choose the file and press **START OTA**. Do not use OpenBeken's separate Web App for this. Or:
+```sh
+curl --data-binary @build/out/lsw3/OpenRDA5981_LSW3_1.18.331.bin http://LOGGER/api/ota
+curl -X POST http://LOGGER/api/reboot
+```
+It is offline for about 40 seconds. Do not cut the power during that time. Files made for other OpenBeken devices are
+refused.

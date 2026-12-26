@@ -1,0 +1,18 @@
+--- a/sdk/OpenRDA5981/hal/targets/cmsis/TARGET_RDA/TARGET_UNO_91H/RDA5991H.h
++++ b/sdk/OpenRDA5981/hal/targets/cmsis/TARGET_RDA/TARGET_UNO_91H/RDA5991H.h
+@@ -462,6 +462,7 @@
+ #define RDA_PSRAM_BASE        (0x10000000UL)
+ #define RDA_FLASH_BASE        (0x14000000UL)
+ #define RDA_ICACHE_BASE       (0x18000000UL)
++#ifndef RDA_PADDR_OFST
+ #if (0 == RDA_PARTITION_INDEX)
+ #define RDA_PADDR_OFST        (0x00004000UL)
+ #elif (1 == RDA_PARTITION_INDEX)
+@@ -469,6 +470,7 @@
+ #else
+ #error "Not supported"
+ #endif
++#endif
+ #if defined(RDA_ICACHE_DISABLE)
+ #define RDA_CODE_BASE         (RDA_FLASH_BASE + RDA_PADDR_OFST)
+ #else  /* RDA_ICACHE_DISABLE */

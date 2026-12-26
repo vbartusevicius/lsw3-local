@@ -1,0 +1,11 @@
+--- a/src/hal/rda5981/hal_wifi_rda5981.cpp
++++ b/src/hal/rda5981/hal_wifi_rda5981.cpp
+@@ -38,7 +38,7 @@
+ 
+ void WiFI_GetMacAddress(char* mac)
+ {
+-	memcpy(mac, macaddr, sizeof(mac));
++	memcpy(mac, macaddr, sizeof(macaddr));
+ }
+ 
+ int WiFI_SetMacAddress(char* mac)

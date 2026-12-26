@@ -67,4 +67,5 @@ The addresses match the Sofar G3 register map. Of the 177 registers used by `sof
 
 `0460`-`0465`, `104D`-`104E`, `1052`, `1111`-`111A`, `111F`, `1187`-`118C`
 
-`1187`-`118C` control battery charging in passive mode, so writing to them affects the real system.
+`1187`-`118C` set the battery's charge and discharge limits when the inverter is in Passive mode. Writing them changes what
+the real system does. See [Battery control](battery-control.md).

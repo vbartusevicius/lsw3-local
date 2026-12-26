@@ -4,7 +4,7 @@
 1. **Install through the stock logger's own web page.** The case is sealed, and opening it damages it.
 2. Later updates over the web, and ideally a way back over USB.
 3. Read the inverter locally and publish over MQTT. No cloud needed.
-4. Read-only towards the inverter until writing has been designed and tested.
+4. Read-only towards the inverter first. Then battery control as in [Battery control](battery-control.md).
 
 ## Firmware base: OpenBeken
 The aim is a small LSW-3 variant that can be offered back to OpenBeken, not a separate product.
@@ -19,46 +19,57 @@ The aim is a small LSW-3 variant that can be offered back to OpenBeken, not a se
 
 HFeasy would be quicker to install once. OpenBeken wins because its update problem can be fixed in source.
 
-Changes OpenBeken needs (checked in `e7b73ac`, with OpenRDA5981 `46cd5bf`):
-- start the app at `0x1800C000`
-- package it as an `HF-LPBX300 Image` file
-- place updates at `0x18100000` and set the flag in the boot settings at `0x18004000`
-- flip GPIO24 every second, starting early in boot; keep GPIO23 high
-- use the serial port on GPIO1/2, already an OpenBeken option
-- add a Modbus driver
+The port is in `firmware/openbeken/`: one folder of board files, and four small general patches that add no LSW-3 code to
+OpenBeken. OpenBeken itself is pinned in `upstream.env`, so moving to a new release means changing the pin and
+re-running the tests.
 
-Release 1.18.331 is about 502 KB unpacked and 296 KB as an update, so it should fit. Its settings storage sits clear of
-the app and update areas, but overwrites some stock data.
+First build, from OpenBeken 1.18.331: app 503,728 bytes, update file about 313 KB. Compiled without the port, our build
+matches the official release apart from build times.
+
+| Checked | How |
+|---|---|
+| The file installs, and damaged files are refused | this logger's own bootloader, in an emulator |
+| Power loss at every install step | same |
+| Our update code never touches the bootloader or stock settings | the real C code on simulated flash, with failures injected |
+| The app starts at its new address | emulator, up to the start of its operating system |
+| Install from the stock web page, start-up, watchdog, Wi-Fi, factory MAC address, web update | on the test logger |
+| Going back to the stock firmware over serial | on the test logger |
+| Going back over the web, by sending OpenBeken the stock 1.53 file | on the test logger |
+
+The port also copies the module's MAC address and radio calibration from the stock settings on first start. OpenBeken's settings storage overwrites some stock data above the app.
 
 ## Steps
-1. Build unmodified OpenBeken, then the LSW-3 variant without Modbus. Compare the file with stock 1.53.
-2. On the spare, with serial connected: install stock 1.53 through the web page.
-3. Prove that a backup can be restored.
-4. Install the variant. Check start-up, Wi-Fi, watchdog and a second web update.
-5. Add Modbus reading, tested against the simulated inverter, then the real one.
-6. Only then try a sealed logger.
+1. ~~Build unmodified OpenBeken, then the LSW-3 variant without Modbus.~~ Done.
+2. ~~Prove that flash can be written over serial, in an unused area.~~ Done.
+3. ~~Install the variant through the stock web page.~~ Done.
+4. ~~Restore the backup.~~ Done. Install the variant again.
+5. ~~Check start-up, Wi-Fi, watchdog and a web update.~~ Done.
+6. Add Modbus reading, tested against the simulated inverter, then the real one.
+7. Only then try a sealed logger.
+8. Battery control, after one supervised write on the real inverter.
 
 Every flash write on the spare needs a fresh go-ahead.
 
 ## Open questions
 
 ### Blocking
-1. Does OpenBeken start correctly from the Hi-Flying bootloader?
-2. Does the stock web page accept stock 1.53, and then a file we made?
-3. Can a full backup be written back?
-4. Can a logger that fails to start be recovered over USB? First check: does Nuvoton pin 20 drop to 0 V while the
+1. Can a logger that fails to start be recovered over USB? First check: does Nuvoton pin 20 drop to 0 V while the
    button is held, and stay there through the restart?
+2. Is everything normal in the stock firmware after going back over the web? It starts and polls the inverter; its Wi-Fi and
+   settings still need checking. OpenBeken overwrites `0xF4000`-`0xFDFFF`, where
+   stock keeps data of unknown purpose. The app, factory data and serial number are kept.
 
 ### Inverter
-5. Does the real inverter use the same settings, 9600 baud and address 1? Only the simulator has been tested.
-6. Which of the 26 registers that stock firmware does not read are needed? See
+3. Does the real inverter use the same settings, 9600 baud and address 1? Only the simulator has been tested.
+4. Which of the 26 registers that stock firmware does not read are needed? See
    [Inverter protocol](inverter-protocol.md).
-7. Can the stock firmware be made to write, for example by a cloud command? None seen offline.
+5. Can the stock firmware be made to write, for example by a cloud command? None seen offline.
+6. Does the inverter accept control writes through its USB port? Known to work over RS485 only.
 
 ### Minor
-8. Which LEDs do module pins 7, 13 and 14 drive, by board label (D1 to D3)?
-9. Where does module pin 9 go?
-10. How slow can the GPIO24 signal be?
+7. Which LEDs do module pins 7, 13 and 14 drive, by board label (D1 to D3)?
+8. Where does module pin 9 go?
+9. How slow can the GPIO24 signal be?
 
 ## Before publishing binaries
 - Ask the OpenBeken maintainers about the licence.

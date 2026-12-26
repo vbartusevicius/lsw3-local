@@ -28,13 +28,28 @@ The page is `http://<logger>/iweb.html`. A file has a 256-byte header followed b
 |---|---|
 | 0 | `HF-LPBX300 Image` |
 | 16 | compressed length |
-| 20 | checksum, not plain CRC32 |
+| 20 | checksum of everything from offset 24 to the end |
 | 24 | type, `1` in every file seen |
 | 28 | unpacked length |
-| 32 | checksum, not plain CRC32 |
+| 32 | checksum of the unpacked app |
 
-`tools/re/unpack_firmware.py` unpacks one. HFeasy's packaging tool writes the same header. Whether this logger accepts
-a file we made is **not tested**.
+Both checksums use the CRC-32 polynomial with start value 0 and no final inversion. This matches every published file.
+
+`firmware/tester/test_firmware.py` packs and checks these files. This logger's bootloader accepts them **in an
+emulator**. Whether the stock web page accepts one is **not tested**.
+
+## How an update is installed
+From this unit's bootloader (**code**, and run in an emulator):
+
+1. The running firmware stores the file at `0x18100000`. In the boot settings it writes that address at offset 20 and
+   `0x0A0A55A0` at offset 12, then updates the checksum at offset 4, which covers offsets 8 to 127.
+2. After a restart, the bootloader checks the file **before** erasing the app. A damaged file is ignored.
+3. It unpacks the app to `0x1800C000`, checks it, and writes `0x0505AA50` at offset 12.
+4. If power is lost while installing, it starts again on the next boot.
+
+Limits: 512 KB for the file, 800 KB for the app, and an LZMA dictionary of at most 64 KB.
+
+A file with correct outer checksum but a wrong inner one would be tried forever, so check files with the tester.
 
 ## Versions
 - **1.53** has no `AT+YUMV` setting, which 1.10 and 1.22 of the MQTT line use for an MD5 and version check.
@@ -43,6 +58,15 @@ a file we made is **not tested**.
 - Keep a research unit offline so it does not update itself.
 
 Published files: [cvandesande/solarman-firmwares](https://github.com/cvandesande/solarman-firmwares).
+
+To keep the stock app at hand for going back:
+```sh
+curl -L -o firmware/original/LSW3_15_270A_1.53.bin \
+  https://github.com/cvandesande/solarman-firmwares/raw/main/LSW3_15_270A_1.53.bin
+shasum -a 256 firmware/original/LSW3_15_270A_1.53.bin
+# db9301430f20cb3343caf0a0c8a391b4536db1866d1113a7f681da48eb8d8cd2
+```
+It is Solarman's firmware, so it is not included here. `backups/` is ignored by Git.
 
 ## Two ways in over serial
 

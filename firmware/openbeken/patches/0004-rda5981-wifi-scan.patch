@@ -1,0 +1,80 @@
+--- a/src/hal/rda5981/hal_wifi_rda5981.cpp
++++ b/src/hal/rda5981/hal_wifi_rda5981.cpp
+@@ -10,6 +10,7 @@
+ #include "../../new_common.h"
+ #include "../../logging/logging.h"
+ #include "../../new_cfg.h"
++#include "../../httpserver/new_http.h"
+ #undef connect
+ bool g_bOpenAccessPointMode = 0;
+ static void (*g_wifiStatusCallback)(int code);
+@@ -123,6 +124,58 @@
+ 	wifi.connect(oob_ssid, connect_key, NULL, NSAPI_SECURITY_NONE, 0);
+ }
+ 
++#define SCAN_MAX_RESULTS 30
++
++static int CompareSignal(const void* a, const void* b)
++{
++	return ((const rda59xx_scan_result*)b)->RSSI - ((const rda59xx_scan_result*)a)->RSSI;
++}
++
++static const char* SecurityName(int type)
++{
++	// bit 0: WPA2, bit 1: WPA, bit 2: WEP
++	if(type & 1)
++		return type & 2 ? "WPA/WPA2" : "WPA2";
++	return type & 2 ? "WPA" : type & 4 ? "WEP" : "Open";
++}
++
++void HAL_WiFi_Scan_HTML(http_request_t* request)
++{
++	rda59xx_scan_info info;
++	memset(&info, 0, sizeof(info));
++	int count = rda59xx_scan(&info);
++	rda59xx_scan_result* list = (rda59xx_scan_result*)calloc(SCAN_MAX_RESULTS, sizeof(rda59xx_scan_result));
++	if(list == NULL)
++	{
++		poststr(request, "Not enough memory.<br>");
++		return;
++	}
++	if(count > 0)
++		count = rda59xx_get_scan_result(list, count < SCAN_MAX_RESULTS ? count : SCAN_MAX_RESULTS);
++	if(count > SCAN_MAX_RESULTS)
++		count = SCAN_MAX_RESULTS;
++	if(count <= 0)
++	{
++		poststr(request, "No networks found, try again.<br>");
++		free(list);
++		return;
++	}
++	qsort(list, count, sizeof(*list), CompareSignal);
++	poststr(request, "<table><tr><th>SSID</th><th>Channel</th><th>Signal</th><th>Security</th></tr>");
++	for(int i = 0; i < count; i++)
++	{
++		char ssid[33] = { 0 };
++		memcpy(ssid, list[i].SSID, sizeof(ssid) - 1);
++		poststr(request, "<tr><td>");
++		// Names come from strangers' routers
++		poststr_escaped(request, *ssid ? ssid : (char*)"<hidden>");
++		hprintf255(request, "</td><td>%i</td><td>%i</td><td>%s</td></tr>",
++			list[i].channel, list[i].RSSI, SecurityName(list[i].secure_type));
++	}
++	poststr(request, "</table><br>");
++	free(list);
++}
++
+ void HAL_DisconnectFromWifi()
+ {
+ 	wifi.disconnect();
+--- a/src/httpserver/http_fns.c
++++ b/src/httpserver/http_fns.c
+@@ -1793,7 +1793,7 @@
+ 			hprintf255(request, "</table><br>");
+ 		}
+ 		SC_FREE();
+-#elif PLATFORM_RTL8196C
++#elif PLATFORM_RTL8196C || PLATFORM_RDA5981
+ 		extern void HAL_WiFi_Scan_HTML(http_request_t *request);
+ 		HAL_WiFi_Scan_HTML(request);
+ #else

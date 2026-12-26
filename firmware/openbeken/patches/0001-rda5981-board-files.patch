@@ -1,0 +1,14 @@
+--- a/platforms/RDA5981/OpenBeken.mk
++++ b/platforms/RDA5981/OpenBeken.mk
+@@ -40,6 +40,11 @@
+ 
+ SRC_C += $(BERRY_SRC_C)
+ 
++# Optional board, for example RDA5981_BOARD=lsw3
++ifneq ($(RDA5981_BOARD),)
++include $(OBK_DIR)/platforms/RDA5981/boards/$(RDA5981_BOARD)/board.mk
++endif
++
+ OBJECTS += $(SRC_C:.c=.o)
+ OBJECTS += $(SRC_CPP:.cpp=.o)
+ 

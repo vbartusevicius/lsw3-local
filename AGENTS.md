@@ -1,0 +1,77 @@
+# lsw3-local
+
+## Purpose
+Local, cloud-free firmware for the Solarman LSW-3 stick logger: read the inverter over Modbus RTU, publish over MQTT,
+work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not a fork that drifts away.
+
+## The idea
+- The logger is a sealed box. It must be possible to install through the **stock logger's own web page**, update over
+  the web afterwards, and never need opening.
+- The Hi-Flying bootloader stays in place. We replace only the app.
+- OpenBeken does the general work (Wi-Fi, MQTT, web page, Home Assistant). We add only what this board needs, written so
+  it can be offered upstream.
+- Read-only towards the inverter first. Battery control follows `docs/battery-control.md`: off by default, one place that
+  writes, and only on change.
+
+## OpenBeken must stay updatable
+- `firmware/openbeken/upstream.env` pins one release. Nothing from upstream is copied into this repository.
+- Everything for this board is one folder of **new files**: `firmware/openbeken/lsw3/`. `board.mk` picks the sources, start
+  address and linker settings. The build copies it into OpenBeken as `platforms/RDA5981/boards/lsw3/`.
+- Use existing extension points before touching upstream code:
+
+  | Need | How |
+  |---|---|
+  | run before OpenBeken starts | `mbed_main()`, the SDK's own hook for board code |
+  | feed the external watchdog | linker `--wrap` on `HAL_Run_WDT`, which OpenBeken calls every second, also in safe mode |
+  | replace web updates | `board.mk` leaves out `hal_ota_rda5981.c` and builds `lsw3_ota.c` |
+  | upload page at `/ota` | `OBK_OTA_EXTENSION`, OpenBeken's own switch for it |
+  | inverter and MQTT features | an OpenBeken driver |
+
+- Four patches remain in `firmware/openbeken/patches/`, all general and meant for upstream: OpenBeken can load a board
+  file, the SDK accepts another code offset, the device name uses the full MAC address, and the Wi-Fi page can scan. **No `#if LSW3` in upstream files.** A new patch needs a reason why no
+  extension point works.
+- Never edit `build/`. It is recreated by every build.
+- To move to a new release: change the pin, run `build.sh baseline`, then `build.sh lsw3`, then the firmware tester. If a
+  patch no longer applies, fix the patch. Do not add fuzz or skip it.
+- If something is useful to other OpenBeken boards, send it upstream instead of growing the patches.
+
+## What must be here
+
+| Part | Where | Job |
+|---|---|---|
+| lsw3-local firmware tester | `firmware/tester/` | packs and checks update files; installs them with the logger's own bootloader in an emulator, including power cuts |
+| OpenBeken build | `firmware/openbeken/` | reproducible Docker build: unmodified baseline and LSW-3 variant |
+| Simulated inverter | `tools/fake_inverter.py` | stands in for the inverter; refuses writes |
+| Flash backup | `tools/backup_flash.py` | read-only, verified |
+| Flash restore | `tools/write_flash.py` | the only tool that writes flash; asks first, writes only what differs |
+| Hardware and protocol facts | `docs/` | each marked measured, code or guess |
+| Modbus driver | planned | reads the inverter first; battery control later |
+
+## Facts that brick loggers
+1. **The SDK assumes 1 MB flash and masks addresses.** Until `rda5981_set_flash_size(0x200000)` has succeeded, a write to
+   `0x18101000` lands on the bootloader. Only `lsw3_flash.c` may write above 1 MB.
+2. **Upstream's own `.bin` and `_ota.img` files are wrong for this board.** They include another bootloader or address.
+   Only publish files made by `test_firmware.py pack`.
+3. **Flip GPIO24 every second** through OpenBeken's watchdog call, or an external chip restarts the logger after 3 to 4 minutes.
+4. Never write below `0x1800C000`, except the update request in the boot settings at `0x18004000`.
+5. The app starts at `0x1800C000`, and must end before OpenBeken's storage at `0x180E0000`.
+6. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
+
+## Commands
+```sh
+python3 -m unittest discover -s tests          # no hardware; run it in lsw3-tester too, for the flash-writing tests
+firmware/openbeken/build.sh baseline           # must match the upstream release, apart from build times
+firmware/openbeken/build.sh lsw3               # result in build/out/lsw3/
+docker build -t lsw3-tester firmware/tester
+docker run --rm --network none -v "$PWD:/r:ro" lsw3-tester \
+  python -B /r/firmware/tester/test_firmware.py install /r/build/out/lsw3/FILE.bin --flash /r/backups/DUMP.bin
+```
+
+## Rules
+- **Never write to a logger's flash without the owner's clear go-ahead for that exact step.** Reading is fine.
+- A file may go on hardware only after every tester check passes. The emulator does not cover Wi-Fi, timing or start-up
+  of our app, so passing is necessary, not proof.
+- Order on hardware: spare with serial wires first; restore proven; sealed logger last.
+- Never commit flash dumps, vendor firmware, MAC addresses, serial numbers or Wi-Fi details. `backups/` is private.
+- Say what was measured and what was not. Do not call untested firmware safe.
+- Builds and tests run in Docker with pinned versions. Only USB tools run on the Mac.
