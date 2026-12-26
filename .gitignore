@@ -1,0 +1,9 @@
+backups/
+logs/
+tools/rda5981_ram_stub.bin
+*.bin
+!firmware/keepalive/keepalive.bin
+*.dec
+third_party/
+__pycache__/
+.DS_Store
