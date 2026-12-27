@@ -8,7 +8,7 @@ Pick by what changed (`git status --short`), or by the argument: $ARGUMENTS
 | Changed | Run |
 |---|---|
 | `firmware/inverter/`, `tests/`, Python tools | `tools/check.sh tests` |
-| `web/solar.html`, `web_mock.py`, `web_shots.py` | `tools/check.sh page` |
+| `web/solar.html`, `web_mock.py`, `web_shots.py`, `web_probe.js` | `tools/check.sh page` |
 | `lsw3_guard*` | `tools/check.sh` |
 | `firmware/tester/` | `tools/check.sh tests`, then `tools/check.sh install` |
 | `driver/`, `lsw3/`, `patches/`, `web/`, `build.sh`, `upstream.env` | the two above that apply, then `firmware/openbeken/build.sh lsw3`, then `tools/check.sh install` |

@@ -1,0 +1,314 @@
+// The checks of the logger's web page, run by tools/web_shots.py in Playwright's container:
+//   node web_probe.js URL OUT WIDTHS JOB,JOB,...
+// A job is a scene of tools/web_mock.py, looked at in every width, or a behaviour from the list below, tried once.
+const { chromium } = require('playwright');
+
+const [url, out, widthList, jobs] = process.argv.slice(2);
+const widths = widthList.split(',').map(Number);
+
+let where = '';
+const fail = (check, what) => console.log(`FAIL ${where} ${check}: ${typeof what === 'string' ? what : JSON.stringify(what)}`);
+const expect = (good, check, what = '') => { if (!good) fail(check, what); };
+
+// ---- What has to be true for every scene and width. Runs in the page, returns [check, text] pairs.
+function layoutProblems() {
+  const bad = [], add = (check, text) => bad.push([check, text]);
+  const all = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const box = e => e.getBoundingClientRect();
+  const overlap = (a, b, by = 1) => a.left < b.right - by && a.right > b.left + by && a.top < b.bottom - by && a.bottom > b.top + by;
+  const short = e => '"' + e.textContent.trim().slice(0, 30) + '"';
+  const texts = all('body *').filter(e => !e.closest('.sr-only, #loading, #unreachable, script, style') && e.checkVisibility()
+    && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && box(e).width);
+  const isSvg = e => !!e.closest('svg');
+
+  for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
+    const a = texts[i], b = texts[j];
+    if (!a.contains(b) && !b.contains(a) && overlap(box(a), box(b))) add('text-overlap', short(a) + ' and ' + short(b));
+  }
+  const channel = v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const light = c => 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2]);
+  const color = s => { const c = (s.match(/[\d.]+/g) || []).map(Number); return c.length < 3 || c[3] === 0 ? null : c; };
+  for (const e of texts) {
+    const style = getComputedStyle(e), size = parseFloat(style.fontSize);
+    if (size < 11) add('small-text', short(e) + ' ' + size);
+    if (isSvg(e)) continue;
+    if (e.scrollWidth > e.clientWidth + 1 && style.display !== 'inline') add('text-cut', short(e));
+    let back = null;
+    for (let p = e; p && !back; p = p.parentElement) back = color(getComputedStyle(p).backgroundColor);
+    const [x, y] = [light(color(style.color) || [0, 0, 0]), light(back || [255, 255, 255])];
+    const ratio = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    if (ratio < (size >= 24 ? 3 : 4.5)) add('contrast', short(e) + ' ' + ratio.toFixed(2));
+  }
+
+  for (const svg of all('svg')) {
+    const frame = box(svg);
+    if (!frame.width) continue;
+    const shapes = all('path, rect, circle, line, polyline, polygon, text', svg)
+      .filter(e => !e.matches('.crosshair-line, .crosshair-dot, .crosshair-readout, .flow-shine'));
+    for (const e of shapes) {
+      let r = box(e);
+      if (!r.width && !r.height) continue;
+      if (e.tagName === 'circle') {	// the box of a rotated circle is larger than the circle
+        const m = e.getScreenCTM(), c = new DOMPoint(e.cx.baseVal.value, e.cy.baseVal.value).matrixTransform(m);
+        const radius = e.r.baseVal.value * Math.hypot(m.a, m.b);
+        r = { left: c.x - radius, right: c.x + radius, top: c.y - radius, bottom: c.y + radius };
+      }
+      const edge = (parseFloat(getComputedStyle(e).strokeWidth) || 0) / 2 - 1;
+      if (r.left - edge < frame.left || r.top - edge < frame.top || r.right + edge > frame.right || r.bottom + edge > frame.bottom)
+        add('outside-svg', e.tagName + ' ' + (e.getAttribute('class') || '') + ' ' + short(e));
+    }
+    for (const t of texts.filter(t => svg.contains(t))) for (const e of shapes) {
+      if (e.tagName === 'text' || e.parentElement === t.parentElement || !color(getComputedStyle(e).fill)) continue;
+      const a = box(t), b = box(e);
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (w > 0 && h > 0 && w * h > a.width * a.height / 2) add('text-covered', short(t) + ' by ' + e.tagName);
+    }
+  }
+  for (const icon of all('.icon')) {
+    if (box(icon).width > 25 || box(icon).height > 25) add('icon-size', '' + box(icon).width);
+    for (const t of texts) if (!t.contains(icon) && !icon.contains(t) && overlap(box(icon), box(t))) add('icon-on-text', short(t));
+  }
+  for (const label of all('#flow-sec .flow-text')) for (const e of all('#flow-sec .flow-bar, #flow-sec .flow-ribbon'))
+    if (overlap(box(label), box(e))) add('flow-label', short(label));
+  for (const end of ['from', 'to']) {
+    const spans = all('#flow-sec .flow-ribbon').map(r => [+r.getAttribute(`data-${end}-y0`), +r.getAttribute(`data-${end}-y1`)]).sort((a, b) => a[0] - b[0]);
+    spans.forEach((s, i) => { if (i && s[0] < spans[i - 1][1] - 1.5) add('flow-ribbons', end + ' ' + spans[i - 1] + ' and ' + s); });
+  }
+  const home = document.querySelector('#chart .home-line');
+  if (home) {
+    const m = home.getScreenCTM(), peaks = all('#chart .peak-text').map(box);
+    for (let d = 0; d < home.getTotalLength(); d += 2) {
+      const p = home.getPointAtLength(d).matrixTransform(m);
+      if (peaks.some(r => r.left < p.x && r.right > p.x && r.top < p.y && r.bottom > p.y)) { add('peak-on-line', ''); break; }
+    }
+  }
+  if (document.documentElement.scrollWidth > innerWidth + 2) add('scrolls-sideways', '' + document.documentElement.scrollWidth);
+  for (const word of ['undefined', 'NaN', 'null']) if (new RegExp('\\b' + word + '\\b').test(document.body.innerText)) add('bad-word', word);
+  return bad;
+}
+
+// ---- What single scenes have to show. Runs in the page.
+const text = selector => { const e = document.querySelector(selector); return e ? e.textContent : ''; };
+const topUp = () => { const e = document.querySelector('.bat-range i'); return text('#bat-topup') + '|' + (e ? e.getAttribute('style') : ''); };
+const facts = () => text('#fact-strategy .v') + '|' + text('#fact-timeout .v');
+const healthWarns = () => {	// null without a gauge
+  const arc = document.querySelector('[data-gauge="health"] circle:nth-child(2)'), probe = document.body.appendChild(document.createElement('i'));
+  probe.style.color = 'var(--warn)';
+  const warn = getComputedStyle(probe).color;
+  probe.remove();
+  return arc && { shown: getComputedStyle(arc).stroke === warn, wanted: window.S.data.values.battery_soh < 80 };
+};
+const ribbons = () => [...document.querySelectorAll('#flow-box .flow-ribbon')].map(r => r.dataset.from + '>' + r.dataset.to).join();
+const TOP_UP = { 'control-active-saver': 'Tops up from 60% to 85%', 'control-loop': 'Tops up from 60% to 85%', 'control-topup': 'Topping up to 85%' };
+const FACTS = { 'control-active-saver': 'Inverter by itself|None', 'control-topup': 'Topping up|None', 'control-loop': 'Logger adjusts|1 h, then as before' };
+const NO_CHART = ['unknown', 'table-only', 'fresh'];
+
+async function sceneChecks(page, scene) {
+  const shown = await page.evaluate(`(() => { const text = ${text}; return { topUp: (${topUp})(), facts: (${facts})(), health: (${healthWarns})(), ribbons: (${ribbons})(),
+    banner: text('#banner'), chart: [...document.querySelectorAll('#chart path')].length >= 2 && !!document.querySelector('#chart .peak-text') }; })()`);
+  // The levels between which the battery is topped up, and only then
+  expect(TOP_UP[scene] ? shown.topUp.startsWith(TOP_UP[scene]) && shown.topUp.includes('left:60%;width:25%') : shown.topUp === '|', 'top-up', shown.topUp);
+  if (FACTS[scene]) expect(shown.facts === FACTS[scene], 'facts', shown.facts);
+  if (!NO_CHART.includes(scene)) expect(shown.chart, 'chart', 'no line or no peak');
+  if (scene === 'fault') expect(shown.banner.includes('ID002'), 'fault', shown.banner);
+  if (scene === 'all-sources') for (const part of ['solar>home', 'battery>home', 'grid>home']) expect(shown.ribbons.includes(part), 'all-sources', shown.ribbons);
+  expect(!shown.health || shown.health.shown === shown.health.wanted, 'health-colour', shown.health);
+}
+
+// ---- What the page does. Each starts with its scene freshly opened.
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const field = (page, name) => page.locator(`input[aria-label="${name}"]`);
+const apply = '.ctrl-actions .apply';
+const values = posts => posts.map(p => new URL(p.url)).map(u => u.searchParams.get('key') + '=' + u.searchParams.get('value')).join(' ');
+
+const behaviours = {
+  // The energy flows for every mix of sun, battery, grid and use. Below 30 W is noise, and not shown.
+  flows: ['day', async page => {
+    const problem = await page.evaluate(() => {
+      for (const pv of [0, 40, 600, 5000]) for (const battery of [-3000, -1500, -40, 0, 800]) for (const load of [100, 900, 3600, 9000]) for (const loss of [0, 20, 140]) {
+        const grid = pv - battery - loss - load, f = window.flows({ pv_power: pv, load_power: load, grid_power: grid, battery_power: battery });
+        const want = [pv >= 30 && 'solar', battery <= -30 && 'battery', grid <= -30 && 'grid'].filter(Boolean).join();
+        const got = f.sources.map(s => s.id).join(), home = f.links.filter(l => l.to === 'home').reduce((sum, l) => sum + l.w, 0);
+        const sink = f.sinks.find(s => s.id === 'home');
+        if (got !== want || Math.abs(home - (sink ? sink.w : 0)) >= 30) return [pv, battery, load, loss, want, got, home];
+      }
+    });
+    expect(!problem, 'sources', problem);
+  }],
+
+  'open-parts': ['day', async page => {	// an opened part stays open through a poll
+    await page.click('#all-values > summary');
+    await page.waitForTimeout(6000);
+    expect(await page.evaluate(() => document.getElementById('all-values').open), 'closed after a poll');
+  }],
+
+  'hidden-page': ['day', async (page, posts, requests) => {	// nobody looks: nothing is asked
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { get: () => true });
+      Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(1000);
+    const before = requests.length;
+    await page.waitForTimeout(7000);
+    expect(requests.length === before, 'still asks', requests.slice(before));
+  }],
+
+  model: ['day', async (page, posts) => {
+    await page.click('#logger-sec > summary');
+    for (const id of ['deye-hybrid', 'auto']) {
+      await page.click('#model-change-btn');
+      await page.selectOption('#model-select', id);
+      await page.click('#model-use-btn');
+      await page.waitForTimeout(1000);
+      expect(posts.some(p => p.url.endsWith('/solar/model?use=' + id)), 'not sent', id);
+    }
+  }],
+
+  'turn-on': ['control-off', async (page, posts) => {	// asks first, and sends nothing by itself
+    await page.waitForTimeout(6000);
+    await button(page, 'Turn on').first().click();
+    await page.waitForTimeout(300);
+    expect(!posts.length, 'sent too early', values(posts));
+    await page.click('.ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'control=on', 'sent', values(posts));
+    expect(posts.every(p => p.marked), 'header', 'no X-Requested-With');
+  }],
+
+  apply: ['control-active-saver', async (page, posts) => {	// only Apply sends, and only what changed
+    await button(page, 'Battery saver').click();
+    await field(page, 'Top up from').fill('50');
+    await field(page, 'Up to').fill('80');
+    await page.waitForTimeout(500);
+    expect(!posts.length, 'sent too early', values(posts));
+    await page.click(apply);
+    await page.waitForTimeout(3000);
+    expect(values(posts) === 'charge_floor=50 charge_target=80', 'sent', values(posts));
+  }],
+
+  // The logger refuses a step that does not fit the settings before it. Every order of changes has to pass.
+  order: ['control-active-saver', async page => {
+    const problem = await page.evaluate(() => {
+      const fits = s => s.top_up_power <= s.saver_max_power && s.charge_target >= s.charge_floor + 5;
+      const pairs = [[0, 5], [20, 60], [60, 85], [70, 80], [95, 100]], powers = [[0, 0], [500, 1000], [2000, 20000], [1000, 1000]];
+      for (const a of pairs) for (const b of pairs) for (const p of powers) for (const q of powers) {
+        const state = (levels, watts) => ({ charge_floor: levels[0], charge_target: levels[1], top_up_power: watts[0], saver_max_power: watts[1] });
+        const live = { mode: 'battery_saver', charge_power: 0, auto_limit: 5000, ...state(a, p) }, want = state(b, q);
+        const typed = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, '' + v]));
+        for (const [key, value] of window.controlSends({ mode: 'battery_saver', discharge: false, charge_power: 'x', auto_limit: '', ...typed }, live) || []) {
+          live[key] = value;
+          if (!fits(live)) return [a, b, p, q, key];
+        }
+        if (Object.keys(want).some(k => live[k] !== want[k])) return ['not all sent', a, b, p, q];
+      }
+    });
+    expect(!problem, 'order', problem);
+  }],
+
+  'typing-saver': ['control-active-saver', page => typing(page, 'Top-up power')],
+  'typing-charge': ['control-charge', page => typing(page, 'Charge power')],
+
+  direction: ['control-charge', async (page, posts) => {	// changing only the direction is enough
+    const halves = await page.locator('.ctrl-toggle button').evaluateAll(all => all.map(b => b.getBoundingClientRect().width));
+    expect(halves.length === 2 && Math.abs(halves[0] - halves[1]) <= 1, 'halves', halves);
+    await button(page, 'Discharge').click();
+    await page.click(apply);
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'charge_power=-3000', 'sent', values(posts));
+  }],
+
+  theme: ['control-charge', async page => {	// what the browser draws by itself follows, too
+    const look = () => page.evaluate(() => ['.ctrl-field .step', '.ctrl-field input'].map(s => getComputedStyle(document.querySelector(s)))
+      .flatMap(s => [s.backgroundColor, s.color]).concat(getComputedStyle(document.documentElement).colorScheme));
+    const before = await look();
+    await page.click('#b-theme');
+    const after = await look();
+    expect(before.at(-1) !== after.at(-1) && before[0] !== after[0] && before[1] !== after[1] && before[3] !== after[3], 'colours', [before, after]);
+    for (const [check, what] of await page.evaluate(layoutProblems)) fail(check, what);
+    await page.screenshot({ path: `${out}/theme.png`, fullPage: true });
+  }],
+
+  refused: ['control-refuse', async page => {
+    await button(page, 'Automatic').click();
+    await field(page, 'Automatic limit').fill('5000');
+    await page.click(apply);
+    await page.waitForTimeout(1500);
+    const message = await page.locator('.ctrl-msg').first().textContent();
+    expect(message.includes('refused'), 'message', message);
+  }],
+};
+
+// The field keeps the focus and the text after every key and through a poll
+async function typing(page, name) {
+  const input = field(page, name), step = async (what, wanted) => {
+    const value = await input.inputValue(), focused = await input.evaluate(e => e === document.activeElement);
+    expect(value === wanted && focused, what, { value, focused });
+  };
+  await input.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  for (const typed of ['1', '17', '175', '1750']) {
+    await page.keyboard.press(typed.at(-1));
+    await step('key', typed);
+  }
+  await page.waitForTimeout(6000);
+  await step('poll', '1750');
+  await page.keyboard.press('ArrowUp');
+  await step('arrow', '1800');
+  await page.click(`button[aria-label="Less: ${name}"]`);
+  expect(await input.inputValue() === '1700', 'less', await input.inputValue());
+  for (const bad of ['', '12.5', '99999', '-5', 'abc']) {
+    await input.fill(bad);
+    expect(!await page.isEnabled(apply), 'can apply', bad);
+  }
+  await input.fill('1700');
+  expect(await page.isEnabled(apply), 'cannot apply', '1700');
+}
+
+async function open(browser, scene, width, use) {
+  const context = await browser.newContext({ viewport: { width, height: 850 } }), page = await context.newPage();
+  const posts = [], requests = [];
+  let running = 0;
+  const polls = r => r.resourceType() === 'fetch' && r.method() === 'GET';
+  page.setDefaultTimeout(15000);
+  page.on('console', m => { if (m.type() === 'error' && !(scene === 'control-refuse' && m.text().includes('400'))) fail('console', m.text().slice(0, 100)); });
+  page.on('pageerror', e => fail('page error', e.message));
+  page.on('request', r => {
+    requests.push(r.url());
+    expect(r.url().startsWith(url), 'asks another host', r.url());
+    if (r.method() === 'POST') posts.push({ url: r.url(), marked: r.headers()['x-requested-with'] === 'solar' });
+    if (polls(r)) expect(++running === 1, 'polls at once', running);
+  });
+  for (const end of ['requestfinished', 'requestfailed']) page.on(end, r => { if (polls(r)) running--; });
+  try {
+    await page.goto(`${url}/?scene=${scene}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.S.data && window.S.history && !window.S.busy, null, { timeout: 30000 });
+    await page.waitForTimeout(300);
+    await use(page, posts, requests);
+  } catch (e) {
+    fail('stopped', e.message.split('\n')[0]);
+  }
+  await context.close();
+}
+
+(async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  for (const job of jobs.split(',')) {
+    if (behaviours[job]) {
+      where = job;
+      const [scene, run] = behaviours[job];
+      await open(browser, scene, 1200, run);
+      continue;
+    }
+    for (const width of widths) {
+      where = `${job} ${width}`;
+      await open(browser, job, width, async page => {
+        for (const [check, what] of await page.evaluate(layoutProblems)) fail(check, what);
+        await sceneChecks(page, job);
+        await page.screenshot({ path: `${out}/${job}-${width}.png`, fullPage: true });
+      });
+    }
+  }
+  await browser.close();
+  console.log('DONE');
+})();

@@ -172,9 +172,9 @@ int main(int argc, char** argv)
 	InverterServer server(port, { static_cast<uint16_t>(atoi(argv[1])), static_cast<uint16_t>(atoi(argv[2])), 2000 });
 	server.setOwnSerial(0x80000001);
 	std::atomic<bool> running{ true };
+	monitor.start(millisNow());	// before the threads, which share it
 	std::thread ticks([&]
 	{
-		monitor.start(millisNow());
 		while(running)
 		{
 			{

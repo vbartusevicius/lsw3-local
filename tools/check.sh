@@ -42,6 +42,8 @@ finish() {
 
 tests() {
 	image lsw3-tester firmware/tester/Dockerfile
+	# The flash-writing tests are skipped without this helper. It is downloaded once, and its hash is checked.
+	python3 -B -c 'import sys; sys.path.insert(0, "tools"); import lsw3; lsw3.load_stub()' || fail "no RAM helper"
 	local file part
 	for file in tests/test_*.py; do
 		file="$(basename "$file" .py)"
@@ -64,7 +66,7 @@ page() {
 	[ "$parts" -le 4 ] || parts=4
 	[ "$parts" -ge 1 ] || parts=1
 	for ((n = 1; n <= parts; n++)); do
-		start "page-$n-of-$parts" python3 tools/web_shots.py --part "$n/$parts" --port $((8190 + n)) --out "build/reports/web/$n"
+		start "page-$n-of-$parts" python3 tools/web_shots.py --part "$n/$parts" --out "build/reports/web/$n"
 	done
 	start browser_guard python3 tests/browser_guard.py
 	finish

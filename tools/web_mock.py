@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Mock logger serving solar.html and the /solar/*.json endpoints.
 
-Stdlib only. Scenes: day, night, charging, discharging, no-battery,
-single-phase, fault, silent, unknown, table-only, fresh, unreachable.
-Switch scene at runtime via /?scene=<name>. unreachable returns 503 for
-the JSON endpoints but still serves the page.
+Stdlib only. The scenes are in SCENES; open one with /?scene=<name>. unreachable
+returns 503 for the JSON endpoints but still serves the page.
 
 Physics: every scene satisfies
   inverter_power = pv - battery - loss
@@ -53,27 +51,26 @@ CONTROL_DEFAULTS = {
     "top_up_power": 2000,
 }
 
-# Per-scene control state overrides (condition, text, reason, strategy, lowest, highest, writes)
+# What a scene changes: "state" are the settings, the rest goes into the answer
+TEXT_OFF = "Off. A battery window written before stays in force"
+TEXT_MONITORING = "Monitoring only. Nothing is written. A battery window written before stays in force"
+SAVER = {"enabled": True, "mode": "battery_saver"}
 CONTROL_SCENES = {
-    "control-off": {"condition": "off", "text": "Off. A battery window written before stays in force",
-                    "writes": 0},
-    "control-active-saver": {"condition": "active", "text": "Active",
+    "control-off": {"state": {"enabled": False}},
+    "control-active-saver": {"state": SAVER, "condition": "active", "text": "Active",
                              "strategy": "window", "lowest": 0, "highest": 20000, "writes": 1},
-    "control-charge": {"condition": "active", "text": "Active",
-                       "lowest": 3000, "highest": 3000, "writes": 12},
-    "control-not-passive": {"condition": "not_passive",
+    "control-charge": {"state": {"enabled": True, "mode": "charge", "charge_power": 3000},
+                       "condition": "active", "text": "Active", "lowest": 3000, "highest": 3000, "writes": 12},
+    "control-not-passive": {"state": {"enabled": True, "mode": "auto"}, "condition": "not_passive",
                             "text": "The inverter is not in passive mode, so nothing is written",
-                            "writes": 0, "storage_mode": "self_use"},
-    "control-stopped": {"condition": "stopped",
-                        "text": "Stopped. The last battery window stays in force",
-                        "reason": "refused", "writes": 3,
-                        "lowest": 0, "highest": 20000},
-    "control-topup": {"condition": "active", "text": "Active", "strategy": "topup",
+                            "storage_mode": "self_use"},
+    "control-stopped": {"state": SAVER, "condition": "stopped", "text": "Stopped. The last battery window stays in force",
+                        "reason": "refused", "writes": 3, "lowest": 0, "highest": 20000},
+    "control-topup": {"state": SAVER, "condition": "active", "text": "Active", "strategy": "topup",
                       "lowest": 2000, "highest": 20000, "writes": 2},
-    "control-loop": {"condition": "active", "text": "Active", "strategy": "loop", "lowest": 600, "highest": 600,
+    "control-loop": {"state": SAVER, "condition": "active", "text": "Active", "strategy": "loop", "lowest": 600, "highest": 600,
                      "writes": 31, "passive_timeout_s": 3600, "timeout_action": "previous"},
-    "control-refuse": {"condition": "monitoring", "text": "Monitoring only. Nothing is written. A battery window written before stays in force",
-                       "writes": 0, "refuse_all": True},
+    "control-refuse": {"state": {"enabled": True, "mode": "monitor"}, "refuse_all": True},
 }
 
 CONTROL_STATE = dict(CONTROL_DEFAULTS)
@@ -98,6 +95,13 @@ def control_is_valid(s):
     if not (0 <= s["top_up_power"] <= s["saver_max_power"]):
         return False
     return True
+
+
+def open_scene(scene):
+    """Starts it from the beginning: what was changed in another one must not be left over."""
+    STATE.update(scene=scene, chosen=None)
+    CONTROL_STATE.clear()
+    CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0)
 
 
 def apply_control_command(key, value):
@@ -151,56 +155,19 @@ def apply_control_command(key, value):
 
 def control_json(scene):
     """Return the /solar/control.json payload for the scene."""
-    base = dict(CONTROL_STATE)
-    sc = CONTROL_SCENES.get(scene, {})
-    if scene in CONTROL_SCENES:
-        # For control scenes, reflect the scene's condition/text/writes
-        base["enabled"] = scene != "control-off"
-        if scene in ("control-active-saver", "control-topup", "control-loop"):
-            base["mode"] = "battery_saver"
-        elif scene == "control-charge":
-            base["mode"] = "charge"
-            base["charge_power"] = 3000
-        elif scene == "control-not-passive":
-            base["enabled"] = True
-            base["mode"] = "auto"
-        elif scene == "control-stopped":
-            base["enabled"] = True
-            base["mode"] = "battery_saver"
-        elif scene == "control-refuse":
-            base["enabled"] = True
-            base["mode"] = "monitor"
-    out = {
-        "enabled": base["enabled"],
-        "mode": base["mode"],
-        "charge_power": base["charge_power"],
-        "auto_limit": base["auto_limit"],
-        "saver_max_power": base["saver_max_power"],
-        "charge_floor": base["charge_floor"],
-        "charge_target": base["charge_target"],
-        "top_up_power": base["top_up_power"],
-        "condition": sc.get("condition", "off" if not base["enabled"] else "monitoring"),
-        "text": sc.get("text", "Off. A battery window written before stays in force" if not base["enabled"]
-                       else "Monitoring only. Nothing is written. A battery window written before stays in force"),
-        "writes_hour": sc.get("writes", 0),
-        "writes": sc.get("writes", 0),
-    }
-    if "reason" in sc:
-        out["reason"] = sc["reason"]
-    if "strategy" in sc:
-        out["strategy"] = sc["strategy"]
-    if "lowest" in sc:
-        out["lowest"] = sc["lowest"]
-        out["highest"] = sc["highest"]
-    if base["enabled"]:
-        out["passive_timeout_s"] = sc.get("passive_timeout_s", 0)
-        if "timeout_action" in sc:
-            out["timeout_action"] = sc["timeout_action"]
-    if "storage_mode" in sc:
-        out["storage_mode"] = sc["storage_mode"]
-    else:
-        out["storage_mode"] = "passive"
+    state = dict(CONTROL_STATE)
+    sc = dict(CONTROL_SCENES.get(scene, {}))
+    state.update(sc.pop("state", {}))
+    sc.pop("refuse_all", None)
+    writes = sc.pop("writes", 0)
+    out = {key: state[key] for key in CONTROL_DEFAULTS}
+    out.update(condition="monitoring" if state["enabled"] else "off", text=TEXT_MONITORING if state["enabled"] else TEXT_OFF,
+               writes_hour=writes, writes=writes, storage_mode="passive")
+    if state["enabled"]:
+        out["passive_timeout_s"] = 0
+    out.update(sc)
     return out
+
 
 # Real model list from firmware/inverter/definitions/definitions.cpp
 MODELS = [
@@ -691,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
 
         if "scene" in qs and qs["scene"][0] in SCENES:
-            STATE["scene"] = qs["scene"][0]
+            open_scene(qs["scene"][0])
         scene = STATE["scene"]
 
         if path == "/" or path == "/solar.html":
