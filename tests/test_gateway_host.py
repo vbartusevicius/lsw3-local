@@ -36,6 +36,15 @@ def solarman(rtu, sequence=0x1234, serial=0):
     return b"\xA5" + body + bytes([sum(body) & 0xFF, 0x15])
 
 
+def solarman_client(port):
+    class Client(PySolarmanV5):
+        """The library expects an answer only after sending, and throws away one that is faster. Ours to a write is."""
+        def _send_receive_v5_frame(self, frame):
+            self._data_wanted.set()
+            return super()._send_receive_v5_frame(frame)
+    return Client("127.0.0.1", 0x80000001, port=port, mb_slave_id=1, socket_timeout=6)
+
+
 @unittest.skipUnless(gateway_host.COMPILER and ModbusTcpClient, "needs a C++ compiler, pymodbus and pysolarmanv5")
 class NetworkServerTest(unittest.TestCase):
     sanitizer = "address,undefined"
@@ -95,7 +104,7 @@ class NetworkServerTest(unittest.TestCase):
             self.assertEqual(answer.exception_code, 1)
 
     def test_pysolarmanv5(self):
-        client = PySolarmanV5("127.0.0.1", 0x80000001, port=self.host.solarman, mb_slave_id=1, socket_timeout=6)
+        client = solarman_client(self.host.solarman)
         self.addCleanup(client.disconnect)
         self.assertEqual(client.read_holding_registers(0x1000, 125), list(range(0x1000, 0x107D)))
         with self.assertRaisesRegex(Exception, "(?i)function"):
