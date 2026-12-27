@@ -1,6 +1,7 @@
 #include "history.h"
 
 #include <math.h>
+#include <string.h>
 
 namespace inverter {
 
@@ -70,6 +71,43 @@ bool History::get(Series series, uint32_t step, int32_t& value) const
 		return false;
 	value = values[index][step % Steps] * (isPercent(index) ? 1 : WattsPerUnit);
 	return true;
+}
+
+bool History::Step::isEmpty() const
+{
+	for(const int16_t value : values)
+		if(value != Unknown)
+			return false;
+	return true;
+}
+
+History::Step History::stepAt(uint32_t step) const
+{
+	Step result;
+	for(size_t i = 0; i < SeriesCount; i++)
+		result.values[i] = step >= begin() && step < end() ? values[i][step % Steps] : Unknown;
+	return result;
+}
+
+uint32_t History::restore(uint32_t ago, const Step& step)
+{
+	if(ago >= Steps || (written > Steps && ago >= written))
+		return 0;
+	const uint32_t room = ago < written ? 0 : ago + 1 - written;
+	for(size_t i = 0; i < SeriesCount; i++)
+	{
+		if(room)
+		{
+			memmove(values[i] + room, values[i], written * sizeof(values[i][0]));
+			for(uint32_t k = 0; k < room; k++)
+				values[i][k] = Unknown;
+		}
+		int16_t& slot = values[i][(written + room - 1 - ago) % Steps];
+		if(slot == Unknown)
+			slot = step.values[i];
+	}
+	written += room;
+	return room;
 }
 
 const char* nameOf(History::Series series) { return Sources[static_cast<size_t>(series)].name; }

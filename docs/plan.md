@@ -3,8 +3,8 @@
 Only what is still open. What was done, and when, is in the [lab log](lab-log.md).
 
 ## Not on the logger yet
-Built and tested with a simulated inverter: the network server, calculated values, the overview page, battery control and
-the guard against other websites. Next: install the current build, and let it run for days.
+Built and tested with a simulated inverter: the network server, calculated values, the overview page, battery control,
+the guard against other websites, and the history on the second flash chip. Next: install the current build, and let it run for days.
 
 ## Before a sealed logger
 1. Does it run for days, through nights and lost Wi-Fi?
@@ -28,27 +28,16 @@ the guard against other websites. Next: install the current build, and let it ru
   owner decided on 2026-12-27 to publish builds anyway.
 - Offer them the seven patches.
 
-## History on the 8 MB chip
-The logger's second flash chip is not used by OpenBeken. Reading it is built, and it was read twice: both reads are the same,
-and every byte is `FF`. **Before anything is written,** compare the id at `/spiflash` with the chip's (BoyaMicro 25Q64): a chip
-that does not answer also reads as `FF`.
+## History
+Saving, the chart over restarts and sending what MQTT missed are built, and tested with a simulated chip. **Nothing has been written to a real
+chip yet.** On the logger, check:
 
-Then, in 6 MB:
+1. Does it write and read back? How long do an erase and a snapshot hold up the main loop?
+2. Does the chart come back after a restart, and does a broker get everything after an hour away?
+3. Does the stock firmware mind that the chip is not empty any more? It was empty when it left. Until this is known, `inverterStorage clear`
+   before going back.
 
-| Use | Size |
-|---|---|
-| One record of 16 bytes every 5 minutes: time, solar, home, grid, battery, charge, state | 4.6 KB a day, about 3.7 years |
-| Daily totals | tiny, kept for good |
-| Events: faults, inverter on and off, restarts, every control write | 256 KB ring |
-
-- It gives week, month and year charts, a CSV download, and history that survives restarts, without Home Assistant.
-- A ring of 4 KB sectors with a sequence number and a checksum. Written once an hour, so a power cut costs at most an hour.
-- Needs the real time: from the network, else from the inverter. Without either, a record is marked "time unknown".
-- Settings and updates stay in the internal flash: the bootloader cannot read this chip.
-- Done when tests on a simulated chip cover power loss at every step, a full ring, damaged sectors and an unknown chip, and
-  going back to stock still works.
-
-There is little room for it: see the sizes in [AGENTS.md](../AGENTS.md#facts-that-brick-loggers).
+Then: week, month and year charts, and a CSV download. The data for them is saved already.
 
 ## More control
 From sofar-modbus 0.35, solax-modbus, evcc and sofarsolar-mqtt. "Now" was read from the real inverter.

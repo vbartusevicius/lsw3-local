@@ -38,6 +38,7 @@ is an ordinary Wi-Fi module that can run other software.
 
 - **Local.** The web page, MQTT and Home Assistant work without internet and without an account.
 - **Home Assistant finds it by itself**, with 44 common values and 86 more on the Sofar.
+- **It remembers.** Everything is saved on the stick. When MQTT was away, it gets what it missed, with the time.
 - **Your other tools keep working.** ha-solarman and Modbus TCP programs can read through it, on ports 8899 and 502.
 - **Reads only, unless you say otherwise.** Battery control for Sofar G3 is off until you turn it on.
 - **There is a way back**, over the web, to the original firmware.
@@ -77,7 +78,8 @@ seconds.
 
 1. **If you used battery control, undo it first.** The inverter keeps the last limits, also when the logger is gone.
    Choose **Automatic**, press **Apply**, wait for **Active**, then press **Turn off**. If the logger switched your inverter to
-   passive mode, set the mode you had before on the inverter as well.
+   passive mode, set the mode you had before on the inverter as well. Then erase the saved history with `inverterStorage clear` in
+   OpenBeken's console and wait 5 minutes: nobody has tried yet whether the original firmware minds it.
 2. Get [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin) and check that it is complete:
    ```sh
    shasum -a 256 LSW3_15_270A_1.53.bin
@@ -156,6 +158,7 @@ and why the original can come back.
 | Read a real Sofar HYD three-phase | works; the owner compared the values |
 | Home Assistant finds the device | works |
 | Longest run without a restart | 7 hours 26 minutes, with a simulated inverter |
+| Saved history, and sending what MQTT missed | with a simulated memory chip and broker only |
 | Other inverters | tables checked against ha-solarman's code, none on real hardware |
 | Modbus TCP, port 8899, battery control | with a simulated inverter only |
 

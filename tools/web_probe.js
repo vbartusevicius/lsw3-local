@@ -101,15 +101,17 @@ const healthWarns = () => {	// null without a gauge
 const ribbons = () => [...document.querySelectorAll('#flow-box .flow-ribbon')].map(r => r.dataset.from + '>' + r.dataset.to).join();
 const TOP_UP = { 'control-active-saver': 'Tops up from 60% to 85%', 'control-loop': 'Tops up from 60% to 85%', 'control-topup': 'Topping up to 85%' };
 const FACTS = { 'control-active-saver': 'Inverter by itself|None', 'control-topup': 'Topping up|None', 'control-loop': 'Logger adjusts|1 h, then as before' };
-const NO_CHART = ['unknown', 'table-only', 'fresh'];
+const NO_CHART = ['unknown', 'table-only'];
 
 async function sceneChecks(page, scene) {
   const shown = await page.evaluate(`(() => { const text = ${text}; return { topUp: (${topUp})(), facts: (${facts})(), health: (${healthWarns})(), ribbons: (${ribbons})(),
+    note: text('#chart-note'), times: [...document.querySelectorAll('#chart .axis-text')].filter(e => /^[0-9]{2}:[0-9]{2}$/.test(e.textContent)).length,
     banner: text('#banner'), chart: [...document.querySelectorAll('#chart path')].length >= 2 && !!document.querySelector('#chart .peak-text') }; })()`);
   // The levels between which the battery is topped up, and only then
   expect(TOP_UP[scene] ? shown.topUp.startsWith(TOP_UP[scene]) && shown.topUp.includes('left:60%;width:25%') : shown.topUp === '|', 'top-up', shown.topUp);
   if (FACTS[scene]) expect(shown.facts === FACTS[scene], 'facts', shown.facts);
   if (!NO_CHART.includes(scene)) expect(shown.chart, 'chart', 'no line or no peak');
+  if (scene === 'fresh' || scene === 'first-hour') expect((scene === 'fresh' || shown.times >= 2) && shown.note.includes('min so far'), 'short-chart', shown);
   if (scene === 'fault') expect(shown.banner.includes('ID002'), 'fault', shown.banner);
   if (scene === 'all-sources') for (const part of ['solar>home', 'battery>home', 'grid>home']) expect(shown.ribbons.includes(part), 'all-sources', shown.ribbons);
   expect(!shown.health || shown.health.shown === shown.health.wanted, 'health-colour', shown.health);

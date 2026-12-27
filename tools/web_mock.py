@@ -26,7 +26,7 @@ PAGE = DEFAULT_PAGE
 
 SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "export", "no-battery", "single-phase", "fault", "silent",
-          "unknown", "table-only", "fresh", "hot", "unreachable",
+          "unknown", "table-only", "fresh", "first-hour", "hot", "unreachable",
           "control-off", "control-active-saver", "control-charge",
           "control-not-passive", "control-stopped", "control-refuse",
           "control-topup", "control-loop", "all-sources"]
@@ -255,7 +255,7 @@ def scene_values(scene):
         pv, load, bat, soc = 0, 0, 0, 80
     elif scene == "silent":
         pv, load, bat, soc = 0, 0, 0, 80
-    elif scene == "fresh":
+    elif scene in ("fresh", "first-hour"):
         pv, load, bat, soc = 470, 870, 0, 80
     elif scene == "hot":
         pv, load, bat, soc = 3000, 1200, 1500, 70
@@ -368,7 +368,7 @@ def scene_values(scene):
         if has_battery:
             v["charge_today"] = 0.0; v["charge_total"] = 88000.0
             v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
-    elif scene == "fresh":
+    elif scene in ("fresh", "first-hour"):
         v["solar_today"] = 0.83; v["solar_total"] = 79918.5
         v["load_today"] = 12.83; v["load_total"] = 410200.0
         v["import_today"] = 13.38; v["import_total"] = 150200.0
@@ -575,6 +575,9 @@ def solar_json(scene):
         "uptime_s": int(now_s()) + 1003,
         "rssi": -61,
         "mqtt": "connected",
+        "storage": {"fault": "failed", "fresh": "no_chip"}.get(scene, "working"),
+        "behind": scene == "night",
+        **({} if scene in ("silent", "fresh") else {"time": int(time.time())}),
         "clients": 1,
         "client_reads": 120,
         "answers": 1007,
@@ -587,13 +590,10 @@ def solar_json(scene):
 
 
 def history_json(scene):
-    if scene == "fresh":
-        c = history_curves(scene)
-        return {"step_s": 300, "newest_age_s": 120,
-                "pv": c["pv"][-5:], "load": c["load"][-5:],
-                "grid": c["grid"][-5:], "battery": c["battery"][-5:],
-                "soc": c["soc"][-5:]}
     curves = history_curves(scene)
+    points = {"fresh": 2, "first-hour": 10}.get(scene)  # the logger has just started
+    if points:
+        curves = {key: values[-points:] for key, values in curves.items()}
     return {"step_s": 300, "newest_age_s": 120,
             "pv": curves["pv"], "load": curves["load"],
             "grid": curves["grid"], "battery": curves["battery"],

@@ -21,6 +21,9 @@ public:
 	bool save(const RegisterRange& range, const uint16_t* values);
 	void forget(const RegisterRange& range);
 	bool get(Register source, uint16_t& value) const;
+	// Everything that is known, range by range. nullptr for one that is not.
+	size_t ranges() const { return slotCount; }
+	const uint16_t* range(size_t index, RegisterRange& range) const;
 
 protected:
 	RegisterStore(Slot* slots, size_t maxSlots, uint16_t* values, size_t maxValues)

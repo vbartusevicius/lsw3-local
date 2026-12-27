@@ -4,6 +4,7 @@
 #include "src/new_cfg.h"
 #include "src/logging/logging.h"
 #include "src/driver/drv_public.h"
+#include "src/driver/drv_inverter_storage.h"
 #include "gpio_api.h"
 #include "rda_sys_wrapper.h"
 #include "lsw3.h"
@@ -74,10 +75,15 @@ void __wrap_HAL_Run_WDT(void)
 	rda_thread_new((const r_u8*)"leds", LedThread, NULL, 1024, osPriorityNormal);
 	if(!bSafeMode)
 	{
-		DRV_StartDriver("Inverter");
 		LSW3_SpiFlash_Init();
+		DRV_StartDriver("Inverter");
+		DRV_StartDriver("NTP");		// what is recorded needs the time
 	}
 }
+
+// The system timer, which also wakes up the threads. Starts over after half a minute.
+uint32_t InverterClock_Read(void) { return osKernelSysTick(); }
+uint32_t InverterClock_PerSecond(void) { return osKernelSysTickFrequency; }
 
 // The serial port leads to the inverter. OpenBeken's own serial commands could send it a write, so only the inverter
 // driver may use the port.

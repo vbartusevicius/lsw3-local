@@ -878,9 +878,9 @@ function renderChart(){
   var chart=document.getElementById("chart"),box=document.getElementById("chart-box"),hist=S.history;
   if(!chart)return;
   S.chart=null;S.cross=null;clear(chart);
-  var n=hist&&hist.pv?hist.pv.length:0,W=Math.floor(box.clientWidth),few=n<12;
-  setText("chart-note",!hist||!few?"":"Fills up while the logger runs. "+Math.round(n*hist.step_s/60)+" min so far.");
-  show("chart-note",!!hist&&few);show("chart-box",!few);
+  var n=hist&&hist.pv?hist.pv.length:0,W=Math.floor(box.clientWidth),few=n<2;
+  setText("chart-note",!hist||n>=12?"":few?"The chart starts 10 minutes after the logger.":"The logger has just started: "+Math.round((n-1)*hist.step_s/60)+" min so far.");
+  show("chart-note",!!hist&&n<12);show("chart-box",!few);
   if(few||W<200)return;
   var left=46,right=W-10,top=24,bottom=top+(W<500?140:170),charge=hist.soc&&hist.soc.some(function(x){return x!=null});
   var bandTop=bottom+12,bandBottom=bandTop+(charge?26:-12),H=bandBottom+22;
@@ -907,17 +907,18 @@ function renderChart(){
     add(svg("path",{d:areaPath(hist.soc,x,yCharge),fill:"var(--bat)","fill-opacity":.45}));
     text(left-8,(bandTop+bandBottom)/2+4,"end","Charge","axis-text");
   }
-  var every=(right-left)/(n*step/3600000)>26?3:6,first=new Date(time(0));
+  var perMinute=(right-left)/((n-1)*step/60000),first=new Date(time(0));
+  var every=[5,10,15,30,60,180].filter(function(m){return m*perMinute>=78})[0]||360;
   first.setMinutes(0,0,0);
-  for(var t=first;t<=end;t=new Date(t.getTime()+3600000)){
+  for(var t=first;t<=end;t=new Date(t.getTime()+Math.min(every,60)*60000)){
     var tx=right-(end-t)/step/(n-1)*(right-left);
-    if(t.getHours()%every||tx<left+4||tx>W-18)continue;
+    if((t.getHours()*60+t.getMinutes())%every||tx<left+4||tx>W-18)continue;
     text(tx,H-5,"middle",fmtHM(t),"axis-text num");
   }
   marks(shown.filter(function(s){return s.id==="solar"||s.id==="home"}),hist,x,y,time,left,right,text,add);
   S.chart={n:n,x:x,y:y,yCharge:yCharge,time:time,shown:shown,charge:charge,top:top,bottom:charge?bandBottom:bottom,left:left,right:right,
     indexAt:function(px){return Math.max(0,Math.min(n-1,Math.round((px-left)/(right-left)*(n-1))))}};
-  chart.setAttribute("aria-label","Last 24 hours. "+shown.map(function(s){return s.name+" at most "+fmtPow(Math.max.apply(null,hist[s.key].map(function(p){return p||0})))}).join(", "));
+  chart.setAttribute("aria-label",(n>280?"Last 24 hours. ":"Last "+fmtSpan((n-1)*step/60000)+". ")+shown.map(function(s){return s.name+" at most "+fmtPow(Math.max.apply(null,hist[s.key].map(function(p){return p||0})))}).join(", "));
 }
 // A label above the highest point. Nothing of the same line can be there.
 function marks(list,hist,x,y,time,left,right,text,add){
@@ -959,6 +960,7 @@ function crossAt(i){
   });
   chart.appendChild(g);
 }
+function fmtSpan(min){return min<90?Math.round(min)+" minutes":Math.round(min/60)+" hours"}
 function fmtHM(d){return(d.getHours()<10?"0":"")+d.getHours()+":"+(d.getMinutes()<10?"0":"")+d.getMinutes()}
 function runs(data){
   var all=[],run=null;
@@ -1068,7 +1070,8 @@ function renderLogger(d){
   var rssi=lg.rssi,grid=document.getElementById("logger-kv");
   clear(grid);
   [["Wi-Fi",rssi==null?null:(rssi>-50?"Excellent":rssi>-60?"Good":rssi>-70?"Fair":"Poor")+" ("+rssi+" dBm)"],
-   ["MQTT",lg.mqtt,lg.mqtt==="connected"?"ok":lg.mqtt==="disconnected"?"warn":""],["Network clients",lg.clients],["Network reads",lg.client_reads],
+   ["MQTT",lg.mqtt,lg.mqtt==="connected"?"ok":lg.mqtt==="disconnected"?"warn":""],["History",{working:lg.behind?"Saved, not all sent to MQTT yet":"Saved on the logger",clearing:"Being erased",failed:"Memory chip is broken",no_chip:"Not saved: no memory chip"}[lg.storage],lg.storage==="failed"?"warn":""],
+   ["Clock",lg.storage&&!lg.time?"Not set: no time server":null,"warn"],["Network clients",lg.clients],["Network reads",lg.client_reads],
    ["Failed reads",lg.failed==null?null:lg.failed+" ("+(100*lg.failed/Math.max(1,lg.answers+lg.failed)).toFixed(1)+"%)"],
    ["Uptime",lg.uptime_s==null?null:fmtMin(lg.uptime_s/60)],["Free memory",lg.free_memory==null?null:Math.round(lg.free_memory/1024)+" KB"],
    ["Speed",lg.baud==null?null:lg.baud+" baud"],["Version",lg.version],["Name",lg.name]].forEach(function(x){

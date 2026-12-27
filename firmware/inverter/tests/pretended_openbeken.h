@@ -6,6 +6,9 @@
 #include "src/httpserver/new_http.h"
 #include "src/mqtt/new_mqtt.h"
 #include "src/cmnds/cmd_public.h"
+#include "src/driver/drv_ntp.h"
+#include "lwip/tcp.h"
+#include "lwip/tcpip.h"
 
 #include <stdarg.h>
 
@@ -23,6 +26,13 @@ int g_secondsElapsed = 0;
 struct Message { std::string topic, text; bool retained; };
 static std::vector<Message> published;
 static bool mqttConnected = true, publishFails = false;
+static int mqttConnections = 1, mqttErrors = 0;
+static uint32_t deviceTime = 0;	// at the start, 0 while unknown
+static unsigned timeAnswers = 0;
+static tcp_pcb connection = { 1608 };
+static mqtt_client_t client = { &connection, nullptr, { 0, 0 } };
+static bool coreLocked = false;
+mqtt_client_t* mqtt_client = &client;
 static std::string clientId = "logger1", subscribed;
 static int subscriptions = 0;
 static mqtt_callback_fn subscriber = nullptr;
@@ -56,9 +66,12 @@ int OTA_GetProgress() { return otaProgress; }
 
 int MQTT_Publish(const char* topic, const char* channel, const char* text, int flags)
 {
-	CHECK(locked && mqttConnected);
+	CHECK(locked && mqttConnected && !coreLocked);
 	if(publishFails)
+	{
+		mqttErrors++;
 		return OBK_PUBLISH_MEM_FAIL;
+	}
 	published.push_back({ std::string(topic) + "/" + channel, text, (flags & OBK_PUBLISH_FLAG_RETAIN) != 0 });
 	return OBK_PUBLISH_OK;
 }
@@ -70,6 +83,13 @@ int MQTT_RegisterCallback(const char* base, const char* topic, int, mqtt_callbac
 	subscriber = callback;
 	return 0;
 }
+
+int MQTT_GetConnectEvents(void) { return mqttConnections; }
+int MQTT_GetPublishErrorCounter(void) { return mqttErrors; }
+void LOCK_TCPIP_CORE() { CHECK(!coreLocked); coreLocked = true; }
+void UNLOCK_TCPIP_CORE() { CHECK(coreLocked); coreLocked = false; }
+unsigned int NTP_GetSyncCount() { return timeAnswers; }
+uint32_t TIME_GetCurrentTimeWithoutOffset() { return deviceTime ? deviceTime + static_cast<uint32_t>(g_secondsElapsed) : 0; }
 
 int lfs_present() { return fileSystem; }
 byte* LFS_ReadFile(const char* name)

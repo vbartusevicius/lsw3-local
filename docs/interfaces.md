@@ -12,7 +12,7 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `GET /` | goes to `/solar` once Wi-Fi is connected; OpenBeken's own page before that |
 | `GET /solar` | the overview page |
 | `GET /solar.json` | inverter, common and calculated values, facts about the logger |
-| `GET /solar/history.json` | the last 24 hours: 288 steps of 5 minutes |
+| `GET /solar/history.json` | the last 24 hours: 288 steps of 5 minutes. After a restart it needs the time before the older ones are back |
 | `GET /solar/details.json?from=N` | everything else, in parts; `next` is the following `from` |
 | `GET /solar/models.json` | supported models, and the chosen one |
 | `POST /solar/model?use=ID` | choose a model, or `auto` |
@@ -22,7 +22,7 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `GET /inverter` | common values as JSON |
 | `GET /inverter_all`, `POST /inverter_all?use=ID` | all values and the model, as a plain page |
 | `GET /inverter_test` | [line test](bench-guide.md#when-an-inverter-does-not-answer): reads only |
-| `GET /spiflash` | id of the second flash chip. With `?from=0&count=65536`: its contents, at most 64 KB at a time. No way to write |
+| `GET /spiflash` | id of the second flash chip. With `?from=0&count=65536`: its contents, at most 64 KB at a time |
 | `/ota`, `POST /api/ota` | update |
 
 The two `POST /solar/...` need the header `X-Requested-With: solar`. OpenBeken's web password, if set, covers all pages in
@@ -37,6 +37,7 @@ In safe mode, neither the inverter part nor `/spiflash` runs.
 |---|---|
 | `CLIENT/inverter` | common and calculated values, every 10 s |
 | `CLIENT/inverter/0`, `/1`, ... | details, up to 12 per message |
+| `CLIENT/inverter/history`, `/history/0`, `/history/1`, ... | [what MQTT missed](#what-mqtt-missed) |
 | `CLIENT/inverter/control` | battery control, on every change and once a minute while it is on; once more when it is turned off |
 | `CLIENT/inverter/set/KEY` | commands, one [control key](#control-keys) each. Listened to only while control is on |
 
@@ -44,6 +45,24 @@ In safe mode, neither the inverter part nor `/spiflash` runs.
 `cmnd/CLIENT/COMMAND`, also `inverterControl`. Read from its code, not tried. Protect the broker with a password.
 
 Home Assistant discovery is sent under OpenBeken's discovery prefix, one entity every 2 seconds.
+
+### What MQTT missed
+Sent after the connection is back, the oldest first, at most 4 messages a second and only after 10 seconds of live values. On
+a slow connection fewer: live values go first. Each snapshot is one message like `CLIENT/inverter`, and then the details as in
+`CLIENT/inverter/0`, `/1` and so on, with the same numbers. All of them also have:
+
+| Key | Meaning |
+|---|---|
+| `timestamp` | when it was measured, in seconds since 1970, UTC |
+| `age_s` | how long ago that was when it was sent |
+
+- While the logger does not know the time, `timestamp` is left out and `age_s` is right all the same. Both are left out for values from
+  before a restart, when the time was not known until then.
+- Nothing is recorded while the inverter does not answer, or in the first minute after it was found.
+- Live values count as delivered when the connection stays up without an error for a minute, and those sent again when the
+  broker has confirmed them. So nothing is lost when the broker goes away unnoticed, but a snapshot can come twice, with the
+  same `timestamp`.
+- While no broker is set, snapshots are kept but not sent later.
 
 Keys of `control`:
 
@@ -79,6 +98,8 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 |---|---|
 | `inverterProfile ID` | choose a model; `auto` goes back. Kept |
 | `inverterNetwork 0` or `1` | network server off or on. **Not kept:** on again after a restart |
+| `inverterStorage clear` | erases the stored history. Takes minutes |
+| `ntp_setServer ADDRESS` | OpenBeken's own: the time server. Kept |
 | `inverterControl KEY VALUE` | one control key. Kept, except `storage_mode` |
 
 ## Modbus TCP and Solarman V5
@@ -93,4 +114,6 @@ Ports **502** and **8899**, read only, **without a password**, whatever the web 
   `0x80000000` plus the last four bytes of the MAC address, because ha-solarman needs a number above 2^31.
 
 ## Files on the logger
+The history is not a file: it is on the second flash chip, see [Architecture](architecture.md#storage).
+
 `/inverter.cfg` keeps the chosen model, `/battery.cfg` the control settings. A damaged file counts as "automatic" and "off".

@@ -5,6 +5,7 @@
 #include "src/driver/drv_inverter.h"
 #include "src/driver/drv_inverter_control.h"
 #include "src/driver/drv_inverter_net.h"
+#include "src/driver/drv_inverter_storage.h"
 #include "src/driver/drv_inverter_web.h"
 #include "src/driver/inverter/history.h"
 #include "src/driver/inverter/publish.h"
@@ -20,6 +21,9 @@ History& Inverter_History() { return history; }
 bool Inverter_Choose(const char*) { return false; }
 unsigned InverterNetwork_ClientCount(void) { return 0; }
 unsigned InverterNetwork_ReadCount(void) { return 0; }
+const char* InverterStorage_State(void) { return "working"; }
+bool InverterStorage_IsBehind(void) { return false; }
+uint32_t InverterStorage_Time(void) { return 0; }
 extern "C" InverterLink Inverter_GetLink(void) { return link; }
 
 // As the driver does it

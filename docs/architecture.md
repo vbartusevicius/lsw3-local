@@ -32,6 +32,10 @@ small library of its own, and one inverter family is one class in it.
 | `Metric` | the list of things we publish, the same for every inverter |
 | `derived` | values no inverter reports, such as self-sufficiency and time left; calculated once for everybody |
 | `History` | the last 24 hours in 5-minute steps, in memory |
+| `Recorder` | what is stored, and what MQTT still has to get; see [Storage](#storage) |
+| `RecordLog` | a ring of records on a flash chip that survives a power cut at any moment |
+| `snapshot` | all known registers of one moment, packed |
+| `FlashChip` | the interface the board or a test fills in |
 | `publish`, `web` | JSON for MQTT, Home Assistant and the web page |
 | `ControlWrite` | the few things that may be written, and nothing else |
 | `BatteryControl` | the battery modes; `BatterySaver` finds the window for one of them, `WritePolicy` decides when a write is really needed |
@@ -42,13 +46,13 @@ small library of its own, and one inverter family is one class in it.
 | `SerialPort` | the interface the firmware or a test fills in |
 | `gateway` | parses Modbus TCP and Solarman V5 requests and writes the answers; no sockets, no OpenBeken |
 | `inverter_server` | the server loop: one thread, two listening sockets (502 and 8899), up to 3 clients; seats network reads as guests on the Monitor; compiled from the same source on device and host |
-| `drv_inverter*` | the OpenBeken driver: serial port and MQTT, and `_web`, `_control`, `_net`, `_file` for the page, control, the server's port layer and stored settings |
+| `drv_inverter*` | the OpenBeken driver: serial port and MQTT, and `_web`, `_control`, `_net`, `_file`, `_storage` for the page, control, the server's port layer, stored settings and the recorder |
 
 Rules that keep it that way:
 - **Only a `ControlWrite` can be written**, and it cannot be made for any register or value outside its list. Only
   battery control and the storage mode change make them, and only after the owner turned control on.
 - The library includes nothing from OpenBeken. The tests run exactly the code that runs on the logger.
-- No memory is allocated and nothing waits.
+- No memory is allocated. Nothing waits, except a few milliseconds for the second flash chip.
 - Signs are the same everywhere: battery power is positive while charging, grid power is positive while exporting. A
   profile turns the inverter's own sign around if needed.
 - Home Assistant keys in `metric.cpp` never change.
@@ -84,6 +88,24 @@ The tables come from [ha-solarman](https://github.com/davidrapan/ha-solarman) (M
 generates them from a pinned version and then gives the same registers to ha-solarman's own code and to ours. Values must
 be equal. Known, intended differences: we list every active fault instead of only "Problem", and show nothing where
 ha-solarman fills in a default.
+
+## Storage
+On the logger's second flash chip, 8 MB, which the bootloader does not know. A damaged one costs the history, not the logger.
+
+- **Raw registers are stored, not values.** Everything we publish can be calculated from them again, by the same code, also
+  what a later version adds. The profile's id is stored with them.
+- 2 MB hold the steps of the chart, 6 MB the snapshots. Each is a ring of 4 KB sectors with rising numbers; the next sector is
+  erased ahead of time, always anew after a start.
+- Each record has its own checksums, the number of the start and the uptime. **The time is added later** when it was not
+  known yet, and so is the mark that MQTT got it: flash can turn ones into zeros without erasing.
+- A snapshot counts as delivered when the connection was up when it was taken, and had no error for 60 seconds. OpenBeken
+  reports a message without confirmation after 30 to 35. One that was sent again counts as soon as nothing is unconfirmed.
+- What MQTT missed is sent only when the connection has room for it and a live message. The network has 16 KB of memory for
+  everything, so its buffers stay as OpenBeken has them.
+- Time runs on the system timer from the last answer of the time server. OpenBeken's own seconds count the turns of a loop
+  and fall behind.
+- Three failed writes in a row, or a chip that is busy for 10 minutes, stop the recording, and the page says so.
+- The chip's id must be `684017`. With another one, nothing is written.
 
 ## Detection
 1. A profile can have a fingerprint: a few registers to read, and a check whether the answer can only be its family.

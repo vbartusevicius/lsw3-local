@@ -15,9 +15,10 @@ SRC_C += $(LSW3_DIR)/lsw3_guard_http.c
 INVERTER_SRC := $(OBK_DIR)/src/driver/drv_inverter.cpp
 INVERTER_SRC += $(OBK_DIR)/src/driver/drv_inverter_net.cpp $(OBK_DIR)/src/driver/drv_inverter_web.cpp
 INVERTER_SRC += $(OBK_DIR)/src/driver/drv_inverter_control.cpp $(OBK_DIR)/src/driver/drv_inverter_file.cpp
-INVERTER_SRC += $(OBK_DIR)/src/driver/inverter_server.cpp
+INVERTER_SRC += $(OBK_DIR)/src/driver/inverter_server.cpp $(OBK_DIR)/src/driver/drv_inverter_storage.cpp
 INVERTER_SRC += $(wildcard $(OBK_DIR)/src/driver/inverter/*.cpp $(OBK_DIR)/src/driver/inverter/profiles/*.cpp \
-	$(OBK_DIR)/src/driver/inverter/definitions/*.cpp $(OBK_DIR)/src/driver/inverter/gateway/*.cpp $(OBK_DIR)/src/driver/inverter/control/*.cpp)
+	$(OBK_DIR)/src/driver/inverter/definitions/*.cpp $(OBK_DIR)/src/driver/inverter/gateway/*.cpp $(OBK_DIR)/src/driver/inverter/control/*.cpp \
+	$(OBK_DIR)/src/driver/inverter/storage/*.cpp)
 SRC_CPP += $(INVERTER_SRC)
 CC_FLAGS += -DENABLE_DRIVER_INVERTER=1
 CPPC_FLAGS += -DENABLE_DRIVER_INVERTER=1
@@ -28,6 +29,10 @@ INCLUDE_PATHS += -I$(OBK_DIR)/src/driver
 # lwIP: more sockets so the HTTP server and the inverter network server can run at once.
 CC_FLAGS += -DMBED_CONF_LWIP_SOCKET_MAX=13 -DMBED_CONF_LWIP_TCP_SOCKET_MAX=10 -DMAX_SOCKETS_TCP=5
 CPPC_FLAGS += -DMBED_CONF_LWIP_SOCKET_MAX=13 -DMBED_CONF_LWIP_TCP_SOCKET_MAX=10 -DMAX_SOCKETS_TCP=5
+
+# The time, for what is recorded
+CC_FLAGS += -DENABLE_NTP=1
+CPPC_FLAGS += -DENABLE_NTP=1
 
 CC_FLAGS += -DRDA_PADDR_OFST=0x0000C000UL
 CPPC_FLAGS += -DRDA_PADDR_OFST=0x0000C000UL

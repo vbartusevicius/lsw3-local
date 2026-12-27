@@ -54,9 +54,9 @@ void addOptional(Text& out, const char* key, const char* value)
 		out.addFormat(",\"%s\":\"%s\"", key, value);
 }
 
-void writeCommon(const Monitor& monitor, const char* separator, Text& out)
+void writeCommon(const Profile* profile, const RegisterStore& registers, const char* separator, Text& out)
 {
-	if(!monitor.profile())
+	if(!profile)
 		return;
 	const auto add = [&](Metric metric, int32_t value, uint8_t decimals)
 	{
@@ -65,13 +65,46 @@ void writeCommon(const Monitor& monitor, const char* separator, Text& out)
 		separator = ",";
 	};
 	int32_t value;
-	for(const Sensor& sensor : monitor.profile()->sensors())
-		if(readSensor(sensor, monitor.registers(), value))
+	for(const Sensor& sensor : profile->sensors())
+		if(readSensor(sensor, registers, value))
 			add(sensor.metric, value, sensor.decimals);
-	const Readings readings(*monitor.profile(), monitor.registers());
+	const Readings readings(*profile, registers);
 	for(const DerivedSensor& sensor : derivedSensors())
 		if(readDerived(sensor, readings, value))
 			add(sensor.metric, value, sensor.decimals);
+}
+
+void writeRest(const Profile* profile, const RegisterStore& registers, const Status& status, Text& out)
+{
+	if(profile)
+		addOptional(out, "profile", profile->id());
+	for(const TextEntity& entity : TextEntities)
+		addOptional(out, entity.key, knownText(entity, status));
+	if(status.state)
+		out.add(status.fault ? ",\"fault\":true" : ",\"fault\":false");
+	writeCommon(profile, registers, ",", out);
+	out.add("}");
+}
+
+size_t messagesOf(const Details& details)
+{
+	return (details.count() + DetailsPerMessage - 1) / DetailsPerMessage;
+}
+
+size_t writeRows(const Details& details, const RegisterStore& registers, size_t message, const char* separator, Text& out)
+{
+	size_t written = 0;
+	for(size_t i = message * DetailsPerMessage; i < details.count() && i < (message + 1) * DetailsPerMessage; i++)
+	{
+		char buffer[MaxDetailText];
+		Text value(buffer, sizeof(buffer));
+		if(!details.writeValue(i, registers, value))
+			continue;
+		out.addFormat("%s\"", written++ ? "," : separator);
+		writeKey(details.field(i).name, out);
+		out.addFormat(isNumber(details.field(i)) ? "\":%s" : "\":\"%s\"", buffer);
+	}
+	return written;
 }
 
 }
@@ -90,20 +123,12 @@ void writeNumber(Text& out, int32_t value, uint8_t decimals)
 void writeState(const Monitor& monitor, Text& out)
 {
 	out.addFormat("{\"online\":%s", monitor.link() == Link::Online ? "true" : "false");
-	if(monitor.profile())
-		addOptional(out, "profile", monitor.profile()->id());
-	const Status status = monitor.status();
-	for(const TextEntity& entity : TextEntities)
-		addOptional(out, entity.key, knownText(entity, status));
-	if(status.state)
-		out.add(status.fault ? ",\"fault\":true" : ",\"fault\":false");
-	writeCommon(monitor, ",", out);
-	out.add("}");
+	writeRest(monitor.profile(), monitor.registers(), monitor.status(), out);
 }
 
 void writeValues(const Monitor& monitor, Text& out)
 {
-	writeCommon(monitor, "", out);
+	writeCommon(monitor.profile(), monitor.registers(), "", out);
 }
 
 bool writeDetailNamed(const Monitor& monitor, const char* part, Text& out)
@@ -117,26 +142,41 @@ bool writeDetailNamed(const Monitor& monitor, const char* part, Text& out)
 
 size_t detailMessages(const Monitor& monitor)
 {
-	return (monitor.details().count() + DetailsPerMessage - 1) / DetailsPerMessage;
+	return messagesOf(monitor.details());
 }
 
 size_t writeDetails(const Monitor& monitor, size_t message, Text& out)
 {
-	const Details& details = monitor.details();
-	size_t written = 0;
 	out.add("{");
-	for(size_t i = message * DetailsPerMessage; i < details.count() && i < (message + 1) * DetailsPerMessage; i++)
-	{
-		char buffer[MaxDetailText];
-		Text value(buffer, sizeof(buffer));
-		if(!details.writeValue(i, monitor.registers(), value))
-			continue;
-		out.add(written++ ? ",\"" : "\"");
-		writeKey(details.field(i).name, out);
-		out.addFormat(isNumber(details.field(i)) ? "\":%s" : "\":\"%s\"", buffer);
-	}
+	const size_t written = writeRows(monitor.details(), monitor.registers(), message, "", out);
 	out.add("}");
 	return written;
+}
+
+size_t pastMessages(const PastState& past)
+{
+	return 1 + messagesOf(*past.details);
+}
+
+bool writePast(const PastState& past, size_t message, Text& out)
+{
+	out.add("{");
+	if(past.time)
+		out.addFormat("\"timestamp\":%lu,", static_cast<unsigned long>(past.time));
+	if(past.ageKnown)
+		out.addFormat("\"age_s\":%lu,", static_cast<unsigned long>(past.age));
+	if(message)
+	{
+		out.addFormat("\"profile\":\"%s\"", past.profile->id());
+		const size_t written = writeRows(*past.details, *past.registers, message - 1, ",", out);
+		out.add("}");
+		return written > 0;
+	}
+	Status status = {};
+	past.profile->readStatus(*past.registers, status);
+	out.add("\"online\":true");
+	writeRest(past.profile, *past.registers, status, out);
+	return true;
 }
 
 namespace {

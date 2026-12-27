@@ -88,3 +88,9 @@
   count 6, and to the storage mode when asked. Nothing was written to the real inverter.
 - Read the second flash chip twice over Wi-Fi, 8 MB each. Both reads are the same, and every byte is `FF`. The chip's id was not
   noted, so an empty chip and one that does not answer cannot be told apart yet.
+- Asked the running logger for the id of its second flash chip, three times: `684017`, the right one. So it was really empty.
+- The owner saw an empty chart. The logger had been up for 17 minutes and had 3 steps: recording works, but it was only in memory.
+- Built the history on the second chip. Tested with a simulated chip and over 5,000 power cuts. One got a torn record past a
+  16-bit checksum, so records now have 32 bits. Not written to a real chip.
+- A review found that a larger MQTT buffer took half of the network's memory, that sending again could break its own connection,
+  and that OpenBeken's seconds run slow. All fixed, and tested with slow and breaking connections.

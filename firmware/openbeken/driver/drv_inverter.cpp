@@ -21,6 +21,7 @@ void DRV_Mutex_Free();
 #include "drv_inverter_control.h"
 #include "drv_inverter_file.h"
 #include "drv_inverter_net.h"
+#include "drv_inverter_storage.h"
 #include "drv_inverter_web.h"
 #include "inverter/history.h"
 #include "inverter/line_test.h"
@@ -72,7 +73,7 @@ private:
 };
 
 // Sends one message a second, so the MQTT buffer never fills up: the common values every ten seconds, and in between
-// the details and the introduction of new entities to Home Assistant
+// the details and the introduction of new entities to Home Assistant. What MQTT missed comes on top, a few a second.
 class MqttPublisher
 {
 public:
@@ -88,17 +89,8 @@ public:
 		link = monitor.link();
 		if(!connected)
 			return;
-		const int turn = second++ % StateSeconds;
-		const bool controlMayGo = turn && !controlWentLast;
-		controlWentLast = controlMayGo && sendControl();
-		if(controlWentLast)
-			return;
-		if(turn == 0)
-			sendState(monitor);
-		else if(turn % 2)
-			announceNext(monitor);
-		else
-			sendDetails(monitor);
+		sendMissed();	// first, because now the network had the most time to take what was sent before
+		sendNow(monitor);
 	}
 
 	void announceAgain()
@@ -115,7 +107,42 @@ public:
 
 private:
 	static const int StateSeconds = 10;
+	static const int MissedAtOnce = 4;
 	static const size_t MaxEntities = 768;
+
+	void sendNow(const Monitor& monitor)
+	{
+		const int turn = second++ % StateSeconds;
+		const bool controlMayGo = turn && !controlWentLast;
+		controlWentLast = controlMayGo && sendControl();
+		if(controlWentLast)
+			return;
+		if(turn == 0)
+			sendState(monitor);
+		else if(turn % 2)
+			announceNext(monitor);
+		else
+			sendDetails(monitor);
+	}
+
+	void sendMissed()
+	{
+		for(int i = 0; i < MissedAtOnce; i++)
+		{
+			char topicBuffer[32];
+			Text topic(topicBuffer, sizeof(topicBuffer)), text(buffer, sizeof(buffer));
+			if(!InverterStorage_NextMessage(topic, text))
+				continue;
+			if(!InverterStorage_MqttHasRoom(topic.length() + text.length()) || !publish(CFG_GetMQTTClientId(), topicBuffer, 0))
+				return;
+			InverterStorage_MessageSent();
+		}
+	}
+
+	bool publish(const char* topic, const char* channel, int flags)
+	{
+		return MQTT_Publish(topic, channel, buffer, flags) == OBK_PUBLISH_OK;
+	}
 
 	bool isAnnounced(size_t index) const { return announced[index / 8] >> index % 8 & 1; }
 
@@ -136,7 +163,7 @@ private:
 		Text text(buffer, sizeof(buffer));
 		writeState(monitor, text);
 		if(text.fits())
-			MQTT_Publish(CFG_GetMQTTClientId(), "inverter", buffer, 0);
+			publish(CFG_GetMQTTClientId(), "inverter", 0);
 	}
 
 	void sendDetails(const Monitor& monitor)
@@ -150,7 +177,7 @@ private:
 			char topicBuffer[24];
 			Text topic(topicBuffer, sizeof(topicBuffer));
 			topic.addFormat("inverter/%u", static_cast<unsigned>(message));
-			MQTT_Publish(CFG_GetMQTTClientId(), topicBuffer, buffer, 0);
+			publish(CFG_GetMQTTClientId(), topicBuffer, 0);
 			return;
 		}
 	}
@@ -170,7 +197,7 @@ private:
 			char url[32];
 			writeDiscovery(monitor, i, describeUs(url), text);
 			if(!text.fits() || !topic.fits()
-				|| MQTT_Publish(prefix, topicBuffer, buffer, OBK_PUBLISH_FLAG_RETAIN) == OBK_PUBLISH_OK)
+				|| publish(prefix, topicBuffer, OBK_PUBLISH_FLAG_RETAIN))
 				announced[i / 8] = static_cast<uint8_t>(announced[i / 8] | 1 << i % 8);
 			return;
 		}
@@ -480,6 +507,7 @@ void Inverter_Init(void)
 	InverterControl_Init();
 	InverterNetwork_Init();
 	InverterWeb_Init();
+	InverterStorage_Init();
 }
 
 void Inverter_Stop(void)
@@ -515,6 +543,7 @@ void Inverter_OnEverySecond(void)
 	char line[LongestLine];
 	modelFile.everySecond(lineOfChoice(line), false);
 	InverterControl_OnEverySecond();
+	InverterStorage_OnEverySecond();
 	publisher.everySecond(monitor);
 }
 

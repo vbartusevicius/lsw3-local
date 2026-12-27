@@ -31,6 +31,25 @@
 - What the lights mean: [LEDs](leds.md).
 - Energy dashboard, cards and automations: [Home Assistant](home-assistant.md).
 
+## History
+The logger saves everything it reads on its own memory chip, so the chart survives restarts and updates.
+
+| Saved | How often | Kept, on a Sofar G3 |
+|---|---|---|
+| the lines of the chart | every 5 minutes | about 180 days. The page shows the last 24 hours |
+| all values | every 5 minutes; every minute while MQTT is away | about 32 days, or 6 days of a broker that is away |
+
+Then the oldest is overwritten. Inverters with more values are kept for a shorter time: a Deye three-phase about 5 days.
+
+- **When MQTT comes back, what it missed is sent with the time it was measured**, on [topics of its
+  own](interfaces.md#what-mqtt-missed), a few messages a second. Home Assistant does not put these into its history by
+  itself: see [there](home-assistant.md#after-an-outage).
+- **It needs the time.** The logger asks a time server on the internet. Without internet, give it one at home, for example
+  your router: `ntp_setServer 192.168.1.1` in OpenBeken's console. It takes an address, not a name.
+  Until the time is known, the chart starts empty after a restart.
+- The logger section of the page says whether saving works, and whether the clock is set.
+- `inverterStorage clear` in the console erases it all. Do this before you give the logger away. It takes a few minutes.
+
 ## Other websites are kept out
 Any website you visit could otherwise send commands to a device in your home. The logger answers a browser only when the
 request comes from its own pages, or when it opens a page that changes nothing. This covers all pages, also OpenBeken's.

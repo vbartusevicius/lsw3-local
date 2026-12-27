@@ -16,6 +16,7 @@ int __wrap_http_fn_empty_url(http_request_t* request);
 #include "drv_inverter.h"
 #include "drv_inverter_control.h"
 #include "drv_inverter_net.h"
+#include "drv_inverter_storage.h"
 #include "drv_inverter_web.h"
 #include "solar_page.h"
 #include "inverter/history.h"
@@ -89,9 +90,10 @@ int sendOverview(http_request_t* request)
 {
 	const char* mqtt = !CFG_GetMQTTHost()[0] ? "off" : Main_HasMQTTConnected() ? "connected" : "disconnected";
 	const LoggerFacts logger = { CFG_GetShortDeviceName(), USER_SW_VER, mqtt, static_cast<uint32_t>(g_secondsElapsed),
-		HAL_GetWifiStrength(), InverterNetwork_ClientCount(), InverterNetwork_ReadCount(), static_cast<unsigned>(xPortGetFreeHeapSize()) };
+		HAL_GetWifiStrength(), InverterNetwork_ClientCount(), InverterNetwork_ReadCount(), static_cast<unsigned>(xPortGetFreeHeapSize()),
+		InverterStorage_State(), InverterStorage_IsBehind(), InverterStorage_Time() };
 	http_setup(request, httpMimeTypeJson);
-	sendPart<2560>(request, [&](Text& out) { writeOverview(Inverter_Monitor(), logger, g_timeMs, out); });
+	sendPart<2688>(request, [&](Text& out) { writeOverview(Inverter_Monitor(), logger, g_timeMs, out); });
 	return finish(request);
 }
 

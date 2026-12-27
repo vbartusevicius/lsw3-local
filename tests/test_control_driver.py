@@ -70,6 +70,11 @@ enum { OBK_PUBLISH_OK, OBK_PUBLISH_MUTEX_FAIL, OBK_PUBLISH_WAS_DISCONNECTED, OBK
 typedef struct { const unsigned char* received; int receivedLen; char topic[128]; } obk_mqtt_request_t;
 typedef int (*mqtt_callback_fn)(obk_mqtt_request_t* request);
 extern "C" int MQTT_RegisterCallback(const char* base, const char* topic, int id, mqtt_callback_fn callback);
+extern "C" int MQTT_GetConnectEvents(void);
+extern "C" int MQTT_GetPublishErrorCounter(void);
+struct mqtt_request_t { mqtt_request_t* next; };
+#define MQTT_OUTPUT_RINGBUF_SIZE 2048
+typedef struct { struct tcp_pcb* conn; mqtt_request_t* pend_req_queue; struct { unsigned short put, get; } output; } mqtt_client_t;
 extern "C" int MQTT_Publish(const char* topic, const char* channel, const char* text, int flags);
 """,
     "httpserver/new_http.h": """
@@ -93,6 +98,9 @@ int http_getArg(const char* url, const char* name, char* value, int size);
 int my_strnicmp(const char* a, const char* b, int length);
 }
 """,
+    "driver/drv_ntp.h": "#pragma once\nextern \"C\" unsigned int NTP_GetSyncCount();\n",
+    "../lwip/tcp.h": "#pragma once\nstruct tcp_pcb { unsigned short snd_buf; };\n#define tcp_sndbuf(pcb) ((pcb)->snd_buf)\n",
+    "../lwip/tcpip.h": "#pragma once\nextern \"C\" { void LOCK_TCPIP_CORE(); void UNLOCK_TCPIP_CORE(); }\n",
     "driver/drv_uart.h": """
 #pragma once
 void UART_InitReceiveRingBuffer(int size);
@@ -123,7 +131,7 @@ class ControlDriverTest(unittest.TestCase):
     def build(self, test, *driver):
         self.program = self.folder / "program"
         sources = [*(self.folder / "src" / "driver" / name for name in driver), self.library / "tests" / test,
-                   *(p for folder in (".", "profiles", "definitions", "control") for p in (self.library / folder).glob("*.cpp"))]
+                   *(p for folder in (".", "profiles", "definitions", "control", "storage") for p in (self.library / folder).glob("*.cpp"))]
         subprocess.run([COMPILER, *OPTIONS, "-I", str(self.folder), "-I", str(self.library / "tests"), *map(str, sources), "-o", str(self.program)],
                        check=True)
 
@@ -144,7 +152,9 @@ class ControlDriverTest(unittest.TestCase):
         self.assertEqual(self.run_program(saved[:-3]), off)
 
     def test_model(self):
-        self.build("test_model_driver.cpp", "drv_inverter.cpp", "drv_inverter_control.cpp", "drv_inverter_file.cpp", "drv_inverter_web.cpp")
+        self.build("test_model_driver.cpp", "drv_inverter.cpp", "drv_inverter_control.cpp", "drv_inverter_file.cpp", "drv_inverter_web.cpp",
+                   "drv_inverter_storage.cpp")
+        self.assertIn("missed values arrived", self.run_program("storage"))
         name, fixed = self.run_program().split("FILE ")[1].split(" ", 1)
         fixed = fixed.strip()
         self.assertEqual((name, fixed[:11]), ("/inverter.cfg", "1 sofar-g3 "))

@@ -4,6 +4,7 @@
 #include "simulated_sofar.h"
 #include "src/driver/drv_inverter.h"
 #include "src/driver/drv_inverter_net.h"
+#include "src/driver/drv_inverter_storage.h"
 #include "src/driver/inverter/monitor.h"
 
 static SimulatedInverter simulated = sofar();
@@ -38,6 +39,34 @@ void Inverter_OnEverySecond(void);
 
 }
 
+// ---- The second flash chip. An erase takes a while.
+static Bytes chip;	// empty: it does not answer
+static int erasing = 0;
+static uint32_t ticks = 0xFFFF0000;	// starts over soon
+
+extern "C" {
+
+uint32_t InverterClock_Read(void) { return ticks; }
+uint32_t InverterClock_PerSecond(void) { return 1000; }
+bool InverterFlash_IsThere(void) { return !chip.empty() && !erasing; }
+bool InverterFlash_IsBusy(void) { return erasing && erasing--; }
+void InverterFlash_Read(uint32_t address, void* data, uint32_t count)
+{
+	CHECK(locked && !erasing && address + count <= chip.size());
+	memcpy(data, &chip[address], count);
+}
+bool InverterFlash_Program(uint32_t address, const void* data, uint32_t count)
+{
+	CHECK(locked && !erasing && address + count <= chip.size());
+	for(uint32_t i = 0; i < count; i++)
+		chip[address + i] &= static_cast<const uint8_t*>(data)[i];
+	return true;
+}
+void InverterFlash_EraseSector(uint32_t address) { CHECK(locked && !erasing); std::fill_n(chip.begin() + address, 4096, 0xFF); erasing = 2; }
+void InverterFlash_EraseAll(void) { CHECK(locked && !erasing); std::fill(chip.begin(), chip.end(), 0xFF); erasing = 60; }
+
+}
+
 void InverterNetwork_Init(void) {}
 void InverterNetwork_Stop(void) {}
 unsigned InverterNetwork_ClientCount(void) { return 0; }
@@ -55,6 +84,9 @@ static void run(int seconds)
 		CHECK(DRV_Mutex_Take(100));
 		Inverter_OnEverySecond();
 		DRV_Mutex_Free();
+		ticks += 1000;
+		if(second % 20)	// OpenBeken's own seconds fall behind
+			g_secondsElapsed++;
 	}
 }
 
@@ -127,6 +159,91 @@ static void repeatingWritesNothing()
 	CHECK(fileWrites == 3);
 }
 
+static size_t missedMessages(const char* topic)
+{
+	size_t found = 0;
+	for(const Message& message : published)
+		found += message.topic == topic && message.text.find("{\"timestamp\":18000") == 0 && !message.retained;
+	return found;
+}
+
+// What the page shows
+static uint32_t shownTime()
+{
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	const size_t at = answer.find("\"time\":18");
+	return at == std::string::npos ? 0 : static_cast<uint32_t>(strtoul(answer.c_str() + at + 7, nullptr, 10));
+}
+
+// Exact although OpenBeken's own seconds fall behind, and not taken in by a time server that answers with nothing
+static void keepsTheTime()
+{
+	const uint32_t before = shownTime(), told = deviceTime;
+	CHECK(before);
+	run(1000);
+	CHECK(shownTime() == before + 1000);
+	deviceTime = 2085978496;
+	timeAnswers++;
+	run(100);
+	CHECK(shownTime() == before + 1100);
+	deviceTime = told + 5000;
+	timeAnswers++;
+	run(1);
+	CHECK(shownTime() == TIME_GetCurrentTimeWithoutOffset() - 1 || shownTime() == TIME_GetCurrentTimeWithoutOffset());
+}
+
+static void sendsWhatMqttMissed()
+{
+	// Without the chip everything else works
+	mqttConnected = true;
+	run(700);
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	CHECK(answer.find("\"storage\":\"no_chip\",\"behind\":false}") != std::string::npos && !command("inverterStorage", "clear"));
+	chip.assign(8 * 1024 * 1024, 0xFF);
+	deviceTime = 1800000000;
+	run(700);
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	CHECK(answer.find("\"storage\":\"working\",\"behind\":false,\"time\":18000") != std::string::npos);
+	CHECK(missedMessages("logger1/inverter/history") == 0);
+	keepsTheTime();
+	mqttConnected = false;
+	run(620);
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	CHECK(answer.find("\"behind\":true") != std::string::npos);
+	mqttConnected = true;
+	mqttConnections++;
+	run(15);
+	publishFails = true;	// nothing is lost
+	run(20);
+	publishFails = false;
+	// The network does not take anything for a while: what was missed waits, and causes no errors
+	const size_t before = missedMessages("logger1/inverter/history") + missedMessages("logger1/inverter/history/0");
+	connection.snd_buf = 0;
+	run(20);
+	mqtt_request_t requests[8] = {};
+	for(int i = 0; i < 7; i++)
+		requests[i].next = &requests[i + 1];
+	connection.snd_buf = 1608;
+	client.pend_req_queue = requests;
+	run(20);
+	CHECK(missedMessages("logger1/inverter/history") + missedMessages("logger1/inverter/history/0") == before);
+	client.pend_req_queue = nullptr;
+	run(200);
+	const size_t missed = missedMessages("logger1/inverter/history");
+	CHECK(missed >= 10 && missed <= 13 && missedMessages("logger1/inverter/history/0") == missed);
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	CHECK(answer.find("\"behind\":false") != std::string::npos);
+	CHECK(!command("inverterStorage", "") && command("inverterStorage", "clear"));
+	run(5);
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	CHECK(answer.find("\"storage\":\"clearing\"") != std::string::npos);
+	run(120);
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	CHECK(answer.find("\"storage\":\"working\"") != std::string::npos);
+	if(!failures)
+		puts("missed values arrived");
+}
+
 // The model, whether it answers, and what the start wrote
 static void printState(const char* title)
 {
@@ -159,6 +276,8 @@ int main(int count, char** arguments)
 		onlyOwnPagesChoose();
 		repeatingWritesNothing();
 	}
+	else if(mode == "storage")
+		sendsWhatMqttMissed();
 	else
 	{
 		if(mode == "startup")	// what somebody has in the startup command

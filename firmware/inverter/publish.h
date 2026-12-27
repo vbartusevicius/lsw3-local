@@ -17,6 +17,21 @@ size_t detailMessages(const Monitor& monitor);
 // Returns how many values it holds
 size_t writeDetails(const Monitor& monitor, size_t message, Text& out);
 
+// An inverter at some moment in the past, read back from storage
+struct PastState
+{
+	const Profile* profile;
+	const RegisterStore* registers;
+	const Details* details;
+	uint32_t time;		// seconds since 1970, 0 while unknown
+	bool ageKnown;
+	uint32_t age;		// seconds
+};
+// The first message is like writeState(), the others like writeDetails(). Each also says when it was. False when that message
+// would be empty.
+size_t pastMessages(const PastState& past);
+bool writePast(const PastState& past, size_t message, Text& out);
+
 struct Device
 {
 	const char* id;		// used in unique ids

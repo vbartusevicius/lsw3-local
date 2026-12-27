@@ -43,6 +43,12 @@ void RegisterStore::forget(const RegisterRange& range)
 		slot->known = false;
 }
 
+const uint16_t* RegisterStore::range(size_t index, RegisterRange& range) const
+{
+	range = slots[index].range;
+	return slots[index].known ? values + slots[index].offset : nullptr;
+}
+
 bool RegisterStore::get(Register source, uint16_t& value) const
 {
 	for(size_t i = 0; i < slotCount; i++)

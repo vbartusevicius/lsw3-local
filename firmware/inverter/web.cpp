@@ -69,6 +69,10 @@ void writeOverview(const Monitor& monitor, const LoggerFacts& logger, Millis now
 	add(out, "name", logger.name);
 	add(out, "version", logger.version);
 	add(out, "mqtt", logger.mqtt);
+	add(out, "storage", logger.storage);
+	out.add(logger.behind ? ",\"behind\":true" : ",\"behind\":false");
+	if(logger.time)
+		out.addFormat(",\"time\":%lu", static_cast<unsigned long>(logger.time));
 	out.add("}}");
 }
 

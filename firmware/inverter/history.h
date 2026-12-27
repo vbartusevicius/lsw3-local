@@ -5,7 +5,7 @@
 
 namespace inverter {
 
-// The last 24 hours in steps of 5 minutes. Kept in memory only.
+// The last 24 hours in steps of 5 minutes. In memory; storage/recorder.h keeps the steps over a restart.
 class History
 {
 public:
@@ -23,8 +23,19 @@ public:
 	bool get(Series series, uint32_t step, int32_t& value) const;
 	Millis newestAge(Millis now) const { return now - stepStart; }
 
-private:
 	static constexpr size_t SeriesCount = static_cast<size_t>(Series::Count);
+	// One step as it is stored: in units of 10 W, or in %
+	struct Step
+	{
+		int16_t values[SeriesCount];
+		bool isEmpty() const;
+	};
+	Step stepAt(uint32_t step) const;
+	// Puts back a step from before the restart, `ago` steps before the newest one. Returns by how much the numbers of all
+	// steps grew to make room for it.
+	uint32_t restore(uint32_t ago, const Step& step);
+
+private:
 	static constexpr int16_t Unknown = INT16_MIN;
 	static constexpr int32_t WattsPerUnit = 10;		// so that 327 kW fit
 

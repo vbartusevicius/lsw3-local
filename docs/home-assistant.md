@@ -194,6 +194,15 @@ actions:
     data: {message: "Battery at {{ states('sensor.NAME_battery_charge') }} %, close to its reserve."}
 ```
 
+## After an outage
+When the broker or Home Assistant was away, the entities continue with the present values.
+
+- **Energy dashboard:** nothing is lost, because the totals in the logger went on. All that was missed is counted in the hour of the return.
+- **Curves keep a gap.** The logger sends the missed values to the broker with their time, but an MQTT sensor in Home Assistant
+  has no way to take a value from the past. They are for programs that store a time with each value, such as Telegraf with
+  InfluxDB: subscribe to `CLIENT/inverter/history` and use `timestamp`. [What is in them](interfaces.md#what-mqtt-missed).
+- If only Home Assistant was away and the broker was not, the logger does not notice, and sends nothing again.
+
 ## Other integrations at the same time
 **MQTT alone is enough.** The logger can also be read over the network, for example by an integration you already use.
 Each source makes its own device, so the same value appears twice. Use only one of them in the Energy dashboard.

@@ -56,7 +56,7 @@ if [ "$MODE" = lsw3 ]; then
 	cp -R "$HERE/lsw3" platforms/RDA5981/boards/lsw3
 	cp "$HERE"/driver/* src/driver/
 	cp "$REPO"/firmware/inverter/*.cpp "$REPO"/firmware/inverter/*.h src/driver/inverter/
-	for part in definitions profiles gateway control; do
+	for part in definitions profiles gateway control storage; do
 		cp -R "$REPO/firmware/inverter/$part" src/driver/inverter/
 	done
 	python3 "$HERE/web/embed.py" "$HERE/web/solar.html" src/driver/solar_page.h
