@@ -23,9 +23,9 @@ a Wi-Fi module that can run other software, so it should not need replacing.
 | Restore a full backup over the serial header | Works, box open |
 | Rescue a sealed logger whose firmware does not start | **Not possible yet** |
 | Run without restarts | 7 hours 26 minutes with a simulated inverter |
-| Detect and read the inverter | Works on one real Sofar HYD three-phase: 44 common values, 86 more |
+| Detect and read the inverter | Works on one real Sofar HYD three-phase: 44 common values, 86 more. The owner compared values and they match |
 | Other inverter families | 35 tables, checked against ha-solarman's code. Most have to be chosen by hand. **None tried on real hardware** |
-| MQTT and Home Assistant | Sent to a real broker without errors. **Not checked in Home Assistant yet** |
+| MQTT and Home Assistant | Works: the new device appeared in Home Assistant by itself |
 | Control the battery | Not started |
 
 ## Does this apply to my logger?

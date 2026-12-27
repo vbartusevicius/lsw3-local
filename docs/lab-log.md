@@ -76,3 +76,5 @@
 - 44 common values and 86 details. Timed charge times read as impossible values such as 58:88; not understood yet.
 - One build was installed although a unit test had failed. The fault was in the test's own simulator. Installing now
   requires unit tests and firmware tester to pass.
+- The owner checked: Home Assistant found the new device by itself, and the values match. Which values were compared was
+  not noted.

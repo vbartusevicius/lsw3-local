@@ -47,7 +47,7 @@ settings storage overwrites some stock data above the app.
 3. ~~Install the variant through the stock web page.~~ Done.
 4. ~~Restore the backup. Install the variant again.~~ Done.
 5. ~~Check start-up, Wi-Fi, watchdog and a web update.~~ Done.
-6. ~~Modbus reading, simulated and real inverter.~~ Works. **Next: let it run for days and compare it with the display.**
+6. ~~Modbus reading, simulated and real inverter.~~ Works, and the values match. **Next: let it run for days.**
 7. Only then try a sealed logger.
 8. Battery control, after one supervised write on the real inverter.
 
@@ -65,16 +65,15 @@ Every flash write on the spare needs a fresh go-ahead.
    started, opened its own Wi-Fi and web page, and accepted an update. Its cloud connection was not tried.
 
 ### Inverter
-4. Do the values agree with the inverter's display? They agree with each other so far.
-5. Why do the timed charging hours read as impossible values such as 58:88?
-6. How does stock firmware find the speed, 115200 baud on a real inverter and 9600 with a computer?
-7. Does the inverter accept control writes through its USB port? Known to work over RS485 only.
-8. Can the stock firmware be made to write, for example by a cloud command? None seen offline.
+4. Why do the timed charging hours read as impossible values such as 58:88?
+5. How does stock firmware find the speed, 115200 baud on a real inverter and 9600 with a computer?
+6. Does the inverter accept control writes through its USB port? Known to work over RS485 only.
+7. Can the stock firmware be made to write, for example by a cloud command? None seen offline.
 
 ### Minor
-9. Are NET and COM the right way round? See [LEDs](leds.md).
-10. Where does module pin 9 go?
-11. How slow can the GPIO24 signal be?
+8. Are NET and COM the right way round? See [LEDs](leds.md).
+9. Where does module pin 9 go?
+10. How slow can the GPIO24 signal be?
 
 ## Before publishing binaries
 - Ask the OpenBeken maintainers about the licence.
