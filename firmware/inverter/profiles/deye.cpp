@@ -1,0 +1,125 @@
+#include "deye.h"
+
+namespace inverter {
+
+namespace {
+
+constexpr uint16_t DeviceType = 0;
+constexpr uint16_t SerialNumber = 3;
+constexpr uint16_t State = 500;
+
+// The first register of each family. Newer inverters use the first form, the published protocol the second.
+constexpr uint16_t StringTypes[] = { 0x0002, 0x0200 };
+constexpr uint16_t OnePhaseTypes[] = { 0x0003, 0x0300, 0x0103, 0x0104 };
+constexpr uint16_t MicroTypes[] = { 0x0004, 0x0400 };
+constexpr uint16_t LowVoltageTypes[] = { 0x0005, 0x0500 };
+constexpr uint16_t HighVoltageTypes[] = { 0x0006, 0x0007, 0x0008, 0x0600, 0x0601 };
+
+const char* const States[] = { "Standby", "Checking", "On grid", "Alarm", "Fault" };
+constexpr uint16_t StateCount = sizeof(States) / sizeof(States[0]);
+constexpr uint16_t FaultState = 4;
+
+constexpr RegisterRange Fingerprint[] = {
+	{ FunctionCode::ReadHolding, DeviceType, 8 },
+};
+
+constexpr Block Blocks[] = {
+	{ { FunctionCode::ReadHolding, 586, 15 }, Period::Fast, 0 },
+	{ { FunctionCode::ReadHolding, 609, 17 }, Period::Fast, 0 },
+	{ { FunctionCode::ReadHolding, 636, 18 }, Period::Fast, 0 },
+	{ { FunctionCode::ReadHolding, 672, 8 }, Period::Fast, 0 },
+	{ { FunctionCode::ReadHolding, State, 1 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, 514, 28 }, Period::Slow, 0 },
+};
+
+// Stored as tenths of a degree plus 1000
+bool temperature(const RegisterStore& registers, Register source, int32_t& value)
+{
+	if(!unsigned16(registers, source, value) || !value)
+		return false;
+	value -= 1000;
+	return true;
+}
+
+bool withNext(const RegisterStore& registers, Register source, int32_t& value)
+{
+	int32_t second;
+	const Register next = { source.function, static_cast<uint16_t>(source.address + 1) };
+	if(!unsigned16(registers, source, value) || !unsigned16(registers, next, second))
+		return false;
+	value += second;
+	return true;
+}
+
+// Deye counts discharging and importing as positive, so those get a negative factor
+constexpr Sensor Sensors[] = {
+	{ Metric::PvPower, holding(672), withNext, 1, 0 },
+	{ Metric::LoadPower, holding(653), signed16, 1, 0 },
+	{ Metric::GridPower, holding(625), signed16, -1, 0 },
+	{ Metric::BatteryPower, holding(590), signed16, -1, 0 },
+	{ Metric::BatteryCharge, holding(588), unsigned16, 1, 0 },
+	{ Metric::InverterPower, holding(636), signed16, 1, 0 },
+	{ Metric::SolarToday, holding(529), unsigned16, 1, 1 },
+	{ Metric::SolarTotal, holding(534), unsigned32LowFirst, 1, 1 },
+	{ Metric::LoadToday, holding(526), unsigned16, 1, 1 },
+	{ Metric::LoadTotal, holding(527), unsigned32LowFirst, 1, 1 },
+	{ Metric::ImportToday, holding(520), unsigned16, 1, 1 },
+	{ Metric::ImportTotal, holding(522), unsigned32LowFirst, 1, 1 },
+	{ Metric::ExportToday, holding(521), unsigned16, 1, 1 },
+	{ Metric::ExportTotal, holding(524), unsigned32LowFirst, 1, 1 },
+	{ Metric::ChargeToday, holding(514), unsigned16, 1, 1 },
+	{ Metric::ChargeTotal, holding(516), unsigned32LowFirst, 1, 1 },
+	{ Metric::DischargeToday, holding(515), unsigned16, 1, 1 },
+	{ Metric::DischargeTotal, holding(518), unsigned32LowFirst, 1, 1 },
+	{ Metric::Pv1Voltage, holding(676), unsigned16, 1, 1 },
+	{ Metric::Pv1Current, holding(677), unsigned16, 1, 1 },
+	{ Metric::Pv1Power, holding(672), unsigned16, 1, 0 },
+	{ Metric::Pv2Voltage, holding(678), unsigned16, 1, 1 },
+	{ Metric::Pv2Current, holding(679), unsigned16, 1, 1 },
+	{ Metric::Pv2Power, holding(673), unsigned16, 1, 0 },
+	{ Metric::GridFrequency, holding(609), unsigned16, 1, 2 },
+	{ Metric::L1Voltage, holding(598), unsigned16, 1, 1 },
+	{ Metric::L2Voltage, holding(599), unsigned16, 1, 1 },
+	{ Metric::L3Voltage, holding(600), unsigned16, 1, 1 },
+	{ Metric::BatteryVoltage, holding(587), unsigned16, 1, 2 },
+	{ Metric::BatteryCurrent, holding(591), signed16, -1, 2 },
+	{ Metric::BatteryTemperature, holding(586), temperature, 1, 1 },
+	{ Metric::HeatsinkTemperature, holding(541), temperature, 1, 1 },
+};
+
+constexpr Deye Family[] = {
+	{ "deye-string", "Deye string inverter (untested)", StringTypes, "deye-string", {}, {} },
+	{ "deye-1p-hybrid", "Deye single-phase hybrid (untested)", OnePhaseTypes, "deye-hybrid", {}, {} },
+	{ "deye-micro", "Deye microinverter (untested)", MicroTypes, "deye-micro", {}, {} },
+	{ "deye-3p-lv", "Deye three-phase hybrid, 48 V battery (untested)", LowVoltageTypes, "deye-p3", Blocks, Sensors },
+	{ "deye-3p-hv", "Deye three-phase hybrid, high-voltage battery (untested)", HighVoltageTypes, "deye-p3-v2", {}, {} },
+};
+
+}
+
+Span<Deye> deyeProfiles() { return Family; }
+
+Span<RegisterRange> Deye::fingerprint() const { return Fingerprint; }
+
+bool Deye::recognise(const RegisterStore& registers, Identity& identity) const
+{
+	uint16_t type;
+	if(!registers.get(holding(DeviceType), type)
+		|| !readSerial(registers, holding(SerialNumber), 10, identity.serial, sizeof(identity.serial)))
+		return false;
+	for(const uint16_t known : types)
+		if(type == known)
+			return true;
+	return false;
+}
+
+void Deye::readStatus(const RegisterStore& registers, Status& status) const
+{
+	uint16_t value;
+	if(!ownSensors.size() || !registers.get(holding(State), value))
+		return;
+	status.state = value < StateCount ? States[value] : "Unknown";
+	status.fault = value == FaultState;
+}
+
+}

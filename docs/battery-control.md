@@ -57,7 +57,7 @@ measured grid power.
 - Limits must fit the inverter, not only the 20 kW model.
 
 ## Order of work
-1. Read-only Modbus driver, tested on the simulated inverter, then the real one.
+1. Read-only Modbus driver. Done on the simulated inverter; the real one is next.
 2. The decision logic as plain C with the same test cases as the original, including clock wrap and lost replies.
 3. The simulated inverter accepts writes to `0x1187`-`0x118C` only, counts them, and can ignore the window, fail or reply
    late.

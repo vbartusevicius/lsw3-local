@@ -8,7 +8,7 @@
  #undef connect
  bool g_bOpenAccessPointMode = 0;
  static void (*g_wifiStatusCallback)(int code);
-@@ -123,6 +124,58 @@
+@@ -123,6 +124,56 @@
  	wifi.connect(oob_ssid, connect_key, NULL, NSAPI_SECURITY_NONE, 0);
  }
  
@@ -19,12 +19,10 @@
 +	return ((const rda59xx_scan_result*)b)->RSSI - ((const rda59xx_scan_result*)a)->RSSI;
 +}
 +
-+static const char* SecurityName(int type)
++// The library leaves secure_type empty, so this uses the privacy bit every access point sends
++static const char* SecurityName(const rda59xx_scan_result* ap)
 +{
-+	// bit 0: WPA2, bit 1: WPA, bit 2: WEP
-+	if(type & 1)
-+		return type & 2 ? "WPA/WPA2" : "WPA2";
-+	return type & 2 ? "WPA" : type & 4 ? "WEP" : "Open";
++	return ap->capability & 0x10 ? "Secured" : "Open";
 +}
 +
 +void HAL_WiFi_Scan_HTML(http_request_t* request)
@@ -58,7 +56,7 @@
 +		// Names come from strangers' routers
 +		poststr_escaped(request, *ssid ? ssid : (char*)"<hidden>");
 +		hprintf255(request, "</td><td>%i</td><td>%i</td><td>%s</td></tr>",
-+			list[i].channel, list[i].RSSI, SecurityName(list[i].secure_type));
++			list[i].channel, list[i].RSSI, SecurityName(&list[i]));
 +	}
 +	poststr(request, "</table><br>");
 +	free(list);

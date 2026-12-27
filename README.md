@@ -4,7 +4,7 @@ Research towards open firmware for the Solarman LSW-3 Wi-Fi stick logger: read t
 MQTT, and need no cloud.
 
 > **Do not install this on a logger you need.** OpenBeken runs on one test logger, installed through the stock web page.
-> It cannot talk to an inverter yet. If a build ever fails to start, rescue needs the box opened.
+> It has only read a simulated inverter, never a real one. If a build ever fails to start, rescue needs the box opened.
 
 ![Antenna board with the Wi-Fi module](photos/antenna-board-module-side.jpg)
 
@@ -26,7 +26,10 @@ a Wi-Fi module that can run other software, so it should not need replacing.
 | Go back to the stock firmware over the web | Done: it starts and asks for its inverter again |
 | Recover a sealed logger over USB | Tried, not working yet |
 | Firmware: a small [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) variant | Starts, passes the watchdog, joins Wi-Fi and updates itself over the web |
-| Read the inverter over Modbus | Not started |
+| Detect and read the inverter | Works with a simulated Sofar G3 and Deye. **Not tried on a real inverter** |
+| Other inverter families | 35 tables, checked against ha-solarman's code. Most have to be chosen by hand. **None tried on real hardware** |
+| MQTT and Home Assistant | Messages checked with a test broker. **Not tried with Home Assistant** |
+| Control the battery | Not started |
 
 ## Does this apply to my logger?
 Everything was measured on **one** unit: an LSW-3 with a USB plug, firmware `LSW3_15_270A_1.53`, and an
@@ -36,6 +39,8 @@ Everything was measured on **one** unit: an LSW-3 with a USB plug, firmware `LSW
 - [Hardware](docs/hardware.md): boards, full pin map, watchdog, button
 - [Stock firmware](docs/stock-firmware.md): memory layout, update format, bootloader
 - [Inverter protocol](docs/inverter-protocol.md): what the logger asks, and how that maps to Home Assistant
+- [Architecture](docs/architecture.md): how inverters are detected and read, and how to add one
+- [LEDs](docs/leds.md): what they mean
 - [Battery control](docs/battery-control.md): design for charge and discharge modes, not built yet
 - [Bench guide](docs/bench-guide.md): wiring, backup, simulated inverter
 - [Plan](docs/plan.md): firmware base, requirements, open questions
@@ -50,5 +55,6 @@ Everything was measured on **one** unit: an LSW-3 with a USB plug, firmware `LSW
 - Never choose "erase" or "unlock" on the Nuvoton chip. There is no copy of its program.
 
 ## Licence
+The inverter tables in `firmware/inverter/definitions` come from ha-solarman, MIT, © its authors. The rest is
 [MIT](LICENSE). This project is not affiliated with Solarman, Hi-Flying or
 Sofar. No vendor firmware is included.

@@ -33,6 +33,7 @@ matches the official release apart from build times.
 | Our update code never touches the bootloader or stock settings | the real C code on simulated flash, with failures injected |
 | The app starts at its new address | emulator, up to the start of its operating system |
 | Install from the stock web page, start-up, watchdog, Wi-Fi, factory MAC address, web update | on the test logger |
+| Detecting and reading a simulated Sofar G3 and Deye, MQTT messages | on the test logger |
 | Going back to the stock firmware over serial | on the test logger |
 | Going back over the web, by sending OpenBeken the stock 1.53 file | on the test logger |
 
@@ -44,9 +45,11 @@ The port also copies the module's MAC address and radio calibration from the sto
 3. ~~Install the variant through the stock web page.~~ Done.
 4. ~~Restore the backup.~~ Done. Install the variant again.
 5. ~~Check start-up, Wi-Fi, watchdog and a web update.~~ Done.
-6. Add Modbus reading, tested against the simulated inverter, then the real one.
+6. Modbus reading: ~~simulated inverter~~ done; **next, the real one, reading only**.
 7. Only then try a sealed logger.
 8. Battery control, after one supervised write on the real inverter.
+
+Later, if wanted: Modbus TCP or Solarman's port 8899 for existing integrations, and more inverter families.
 
 Every flash write on the spare needs a fresh go-ahead.
 
@@ -67,7 +70,7 @@ Every flash write on the spare needs a fresh go-ahead.
 6. Does the inverter accept control writes through its USB port? Known to work over RS485 only.
 
 ### Minor
-7. Which LEDs do module pins 7, 13 and 14 drive, by board label (D1 to D3)?
+7. Do NET, COM and READY light as described in [LEDs](leds.md)?
 8. Where does module pin 9 go?
 9. How slow can the GPIO24 signal be?
 

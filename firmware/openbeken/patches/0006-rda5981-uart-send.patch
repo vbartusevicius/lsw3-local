@@ -1,0 +1,10 @@
+--- a/src/hal/rda5981/hal_uart_rda5981.c
++++ b/src/hal/rda5981/hal_uart_rda5981.c
+@@ -28,7 +28,6 @@
+ 
+ void HAL_UART_SendByte(byte b)
+ {
+-	while(!serial_writable(&sobj));
+ 	serial_putc(&sobj, b);
+ }
+ 

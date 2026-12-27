@@ -7,13 +7,22 @@ SRC_C := $(filter-out %/hal_ota_rda5981.c,$(SRC_C))
 SRC_C += $(LSW3_DIR)/lsw3_board.c
 SRC_C += $(LSW3_DIR)/lsw3_flash.c
 SRC_C += $(LSW3_DIR)/lsw3_ota.c
+SRC_C += $(LSW3_DIR)/lsw3_leds.c
+
+INVERTER_SRC := $(OBK_DIR)/src/driver/drv_inverter.cpp
+INVERTER_SRC += $(wildcard $(OBK_DIR)/src/driver/inverter/*.cpp $(OBK_DIR)/src/driver/inverter/profiles/*.cpp \
+	$(OBK_DIR)/src/driver/inverter/definitions/*.cpp)
+SRC_CPP += $(INVERTER_SRC)
+CC_FLAGS += -DENABLE_DRIVER_INVERTER=1
+CPPC_FLAGS += -DENABLE_DRIVER_INVERTER=1
+$(INVERTER_SRC:.cpp=.o): CPPC_FLAGS += -std=gnu++14 -fno-rtti -fno-threadsafe-statics
 INCLUDE_PATHS += -I$(OBK_DIR)
 
 CC_FLAGS += -DRDA_PADDR_OFST=0x0000C000UL
 CPPC_FLAGS += -DRDA_PADDR_OFST=0x0000C000UL
 # Turns on OpenBeken's own upload page at /ota
 CC_FLAGS += -DOBK_OTA_EXTENSION='".bin"'
-LD_FLAGS += -Wl,--wrap,HAL_Run_WDT -Wl,-Map,OpenBeken.map
+LD_FLAGS += -Wl,--wrap,HAL_Run_WDT -Wl,--wrap,HAL_UART_SendByte -Wl,-Map,OpenBeken.map
 
 # The SDK's own linker script with only the flash region changed
 override LINKER_SCRIPT := lsw3.ld

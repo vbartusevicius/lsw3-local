@@ -1,7 +1,6 @@
 backups/
 logs/
 build/
-firmware/original/
 *.dec
 third_party/
 __pycache__/

@@ -80,6 +80,11 @@ apply_lsw3() {
 	done
 	mkdir -p platforms/RDA5981/boards
 	cp -R "$HERE/lsw3" platforms/RDA5981/boards/lsw3
+	cp "$HERE"/driver/* src/driver/
+	mkdir src/driver/inverter src/driver/inverter/profiles src/driver/inverter/definitions
+	cp "$REPO"/firmware/inverter/definitions/* src/driver/inverter/definitions/
+	cp "$REPO"/firmware/inverter/*.cpp "$REPO"/firmware/inverter/*.h src/driver/inverter/
+	cp "$REPO"/firmware/inverter/profiles/* src/driver/inverter/profiles/
 }
 
 build_in_docker() {

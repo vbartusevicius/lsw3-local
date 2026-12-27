@@ -25,11 +25,12 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
   | feed the external watchdog | linker `--wrap` on `HAL_Run_WDT`, which OpenBeken calls every second, also in safe mode |
   | replace web updates | `board.mk` leaves out `hal_ota_rda5981.c` and builds `lsw3_ota.c` |
   | upload page at `/ota` | `OBK_OTA_EXTENSION`, OpenBeken's own switch for it |
-  | inverter and MQTT features | an OpenBeken driver |
+  | inverter and MQTT features | an OpenBeken driver, `firmware/openbeken/driver/` |
 
-- Four patches remain in `firmware/openbeken/patches/`, all general and meant for upstream: OpenBeken can load a board
-  file, the SDK accepts another code offset, the device name uses the full MAC address, and the Wi-Fi page can scan. **No `#if LSW3` in upstream files.** A new patch needs a reason why no
-  extension point works.
+- Six patches remain in `firmware/openbeken/patches/`, all general and meant for upstream: load a board file, another code
+  offset in the SDK, the full MAC address in the device name, the Wi-Fi scan, the entry for our driver, and sending on the
+  serial port, which used to hang. **No `#if LSW3` in upstream files.** A new patch needs a reason why no extension point
+  works.
 - Never edit `build/`. It is recreated by every build.
 - To move to a new release: change the pin, run `build.sh baseline`, then `build.sh lsw3`, then the firmware tester. If a
   patch no longer applies, fix the patch. Do not add fuzz or skip it.
@@ -45,7 +46,8 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 | Flash backup | `tools/backup_flash.py` | read-only, verified |
 | Flash restore | `tools/write_flash.py` | the only tool that writes flash; asks first, writes only what differs |
 | Hardware and protocol facts | `docs/` | each marked measured, code or guess |
-| Modbus driver | planned | reads the inverter first; battery control later |
+| Inverter library | `firmware/inverter/` | detects and reads inverters; see `docs/architecture.md` |
+| OpenBeken driver | `firmware/openbeken/driver/` | connects the library to the serial port, web page and MQTT |
 
 ## Facts that brick loggers
 1. **The SDK assumes 1 MB flash and masks addresses.** Until `rda5981_set_flash_size(0x200000)` has succeeded, a write to
@@ -66,6 +68,17 @@ docker build -t lsw3-tester firmware/tester
 docker run --rm --network none -v "$PWD:/r:ro" lsw3-tester \
   python -B /r/firmware/tester/test_firmware.py install /r/build/out/lsw3/FILE.bin --flash /r/backups/DUMP.bin
 ```
+
+## Code
+- `firmware/inverter/definitions/definitions.cpp` is generated. Change `tools/gen_definitions.py` or the pinned version in
+  `tools/update_definitions.sh`, and run that script: it must end with "0 differences".
+- Inverter knowledge goes into one `Profile` class. If supporting an inverter needs a change anywhere else, the design is
+  wrong: fix that first.
+- The library is C++14 without exceptions, allocation or OpenBeken headers. Use `enum class` and small types, not bare
+  numbers. One class, one job. Interfaces only where something really has two implementations.
+- lwIP turns names like `send` and `read` into macros. `write` is one too. Do not use them for methods.
+- Unknown is not zero. Never publish a value that was not read.
+- New behaviour gets a test with a simulated inverter first.
 
 ## Rules
 - **Never write to a logger's flash without the owner's clear go-ahead for that exact step.** Reading is fine.

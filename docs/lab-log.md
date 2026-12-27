@@ -45,3 +45,23 @@
   34 s of the restart and sent its usual inverter request twice, 63 s apart. No wires were used. Its own Wi-Fi and web
   page after this have not been checked yet.
 - Added a Wi-Fi scan to OpenBeken for this chip. Builds and passes the tester. Not tried on hardware.
+- The Wi-Fi scan works on hardware while joined to a network: 1.5 s, three times in a row, page complete. It showed every
+  network as open, because the SDK library leaves `secure_type` empty. Changed to the privacy bit in the next build, installed over the web: protected networks now show as secured.
+- After stock and back to OpenBeken, the old OpenBeken settings were still there and it rejoined the Wi-Fi by itself.
+- Wrote the inverter library, its OpenBeken driver and the LED rules. The first build found the simulated inverter only
+  after a fix: OpenBeken's serial send on RDA5981 waits for the send buffer to be **full**, so the first byte hung.
+- On the test logger, with the Mac as the inverter: Sofar found about 1 s after start, all values as simulated. Switched
+  off: shown as offline after 5 s. Replaced by a simulated Deye: found after 4 s.
+- With 25 % of replies lost or damaged, 150 s of checks showed no wrong value and one short offline.
+- With a test MQTT broker: 45 Home Assistant entities announced, all valid JSON, state every 10 s. Broker setting removed
+  again afterwards.
+- OpenBeken's own `uartSendHex` command no longer reaches the inverter line.
+- Known gap: swapping one inverter for another without any silence in between is not noticed at once.
+- LEDs as designed: all three lit, READY with a short gap every 5 s. NET and COM not told apart yet.
+- Ran 7 h 26 min overnight with the simulated inverter, no restart.
+- Added every value from 30 published inverter definitions as generated tables. 12 rounds of random registers per table:
+  about 57,500 values compared with ha-solarman's own code, no unexplained difference. About 5,600 more had no counterpart to
+  compare with: repeated names, and values a variant does not have. Dates and raw lists were not compared.
+- On the test logger: Sofar with 88 details, Deye with 1,104 registers in 30 reads and 10 % bad replies. The power values
+  still came every 5 s. About 122 KB memory free at the lowest point.
+- For this test the logger was moved to a test broker, so no simulated values reached the real one.

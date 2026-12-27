@@ -1,0 +1,41 @@
+--- a/src/driver/drv_main.c
++++ b/src/driver/drv_main.c
+@@ -713,6 +713,22 @@
+ 	NULL,                                    // stopFunction
+ 	NULL,                                    // onChannelChanged
+ 	NULL,                                    // onHassDiscovery
++	false,                                   // loaded
++	},
++#endif
++#if ENABLE_DRIVER_INVERTER
++	//drvdetail:{"name":"Inverter",
++	//drvdetail:"title":"Solar inverters over Modbus RTU",
++	//drvdetail:"descr":"Detects a supported solar inverter on the serial port and publishes it to MQTT and Home Assistant. Read only.",
++	//drvdetail:"requires":""}
++	{ "Inverter",                            // Driver Name
++	Inverter_Init,                           // Init
++	Inverter_OnEverySecond,                  // onEverySecond
++	Inverter_AppendInformationToHTTPIndexPage, // appendInformationToHTTPIndexPage
++	Inverter_RunQuickTick,                   // runQuickTick
++	Inverter_Stop,                           // stopFunction
++	NULL,                                    // onChannelChanged
++	Inverter_OnHassDiscovery,                // onHassDiscovery
+ 	false,                                   // loaded
+ 	},
+ #endif
+--- a/src/driver/drv_local.h
++++ b/src/driver/drv_local.h
+@@ -366,6 +366,13 @@
+ void TinyIR_NEC_Deinit();
+ void TinyIR_NEC_RunFrame();
+ 
++void Inverter_Init(void);
++void Inverter_OnEverySecond(void);
++void Inverter_AppendInformationToHTTPIndexPage(http_request_t* request, int bPreState);
++void Inverter_RunQuickTick(void);
++void Inverter_Stop(void);
++void Inverter_OnHassDiscovery(const char* topic);
++
+ void DRV_ESPHome_API_Init();
+ void DRV_ESPHome_API_Deinit();
+ void DRV_ESPHome_API_OnEverySecond();

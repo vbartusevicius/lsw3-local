@@ -66,6 +66,7 @@ Use 115200 for any future write. Finish it within 3 minutes of a restart, or the
 | `tools/watchdog_test.py PORT` | times how long the logger runs without the keep-alive signal |
 | `tools/keepalive_test.py PORT` | runs `firmware/keepalive` from RAM and flips GPIO24 every second |
 | `tools/usb_menu_test.py` | tries to open the bootloader menu over USB; sends only a space and `G` |
+| `tools/fake_inverter.py --model deye --trouble 25` | pretends to be another inverter, on a bad line |
 | `tools/serial_log.py PORT` | records what the firmware prints; never sends anything |
 
 None of these writes to flash.
@@ -94,7 +95,13 @@ docker run --rm --network none -v "$PWD:/r:ro" lsw3-tester \
 `DUMP.bin` is your own backup. The tester only reads it. **A pass does not mean the firmware works on hardware.**
 
 ## Update a logger that already runs this firmware
-Open `http://LOGGER/ota`, choose the file and press **START OTA**. Do not use OpenBeken's separate Web App for this. Or:
+Open `http://LOGGER/ota`, choose the file and press **START OTA**. Do not use OpenBeken's separate Web App for this.
+
+To go back to stock, choose the stock 1.53 file on the same page. It warns that the name does not match; that is expected.
+The logger checks the contents, not the name. OpenBeken's settings can survive a visit to stock, so it may rejoin your
+Wi-Fi straight away instead of opening its own network.
+
+Or from a terminal:
 ```sh
 curl --data-binary @build/out/lsw3/OpenRDA5981_LSW3_1.18.331.bin http://LOGGER/api/ota
 curl -X POST http://LOGGER/api/reboot

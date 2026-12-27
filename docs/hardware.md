@@ -56,14 +56,14 @@ Pin 1 is by the white dot. The numbering skips the two `RX`/`TX` pads on the sho
 | 4 | 5 | flash 1 `CS` | external flash |
 | 5 | 2 | J7 pin 2 | inverter serial, TX |
 | 6 | 1 | J7 pin 1 | inverter serial, RX |
-| 7 | 22 | "LED2" in the trace notes | on, off or blinking by state |
+| 7 | 22 | LED2, `COM` | inverter connection |
 | 8 | 23 | flash 7 `HOLD`, and through a resistor to flash 8 `VCC` | **keep high** while using the flash |
 | 9 | ? | not traced | |
 | 10 `EXT_RESETn` | - | Nuvoton 19 | module reset, 3.3 V when running |
 | **11 `nReady`** | **24** | **Nuvoton 16** | **keep-alive signal** |
 | 12 `nReload` | 25 | Nuvoton 20 | button signal, active low; 3.3 V when idle |
-| 13 `nLink` | 8 | "third LED" in the trace notes | Wi-Fi state |
-| 14 | 3 | measured to 3.3 V, doubtful | switched by the firmware, so probably an LED |
+| 13 `nLink` | 8 | an LED, `NET` by its use in the code | Wi-Fi state |
+| 14 | 3 | measured to 3.3 V, doubtful | flips every second in stock firmware, so probably `READY` |
 | 15 | - | flash 3 `WP` | 3.3 V supply |
 | 16 | - | Nuvoton 7, `GND` header pin | ground |
 | `RX` / `TX` | 26 / 27 | 3-pin header | flashing and debug serial |

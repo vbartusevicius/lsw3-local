@@ -1,0 +1,81 @@
+#pragma once
+
+#include "decode.h"
+#include "definitions/definitions.h"
+#include "metric.h"
+#include "types.h"
+
+namespace inverter {
+
+enum class Period : uint8_t
+{
+	Fast,	// power
+	Medium,	// everything, for inverters without blocks of their own
+	Slow,	// totals, temperatures, state, details
+};
+
+struct Block
+{
+	RegisterRange range;
+	Period period;
+	uint8_t shorterCount;	// older inverter firmware may refuse the full range; 0 when there is no shorter one
+};
+
+struct Sensor
+{
+	Metric metric;
+	Register source;
+	Decoder decode;
+	int16_t factor;		// raw value to the last shown digit; negative where the inverter's sign is the other way round
+	uint8_t decimals;
+};
+
+struct Identity
+{
+	char serial[24];
+};
+
+struct Status
+{
+	const char* state;	// nullptr while unknown
+	const char* mode;
+	bool fault;
+	char faults[48];
+};
+
+// One inverter family. To support another one, add a class like this and list it in profiles.cpp.
+class Profile
+{
+public:
+	virtual const char* id() const = 0;
+	virtual const char* name() const = 0;
+	virtual UnitAddress unit() const { return { 1 }; }
+	virtual BaudRate baud() const { return { 9600 }; }
+
+	// Everything else this family can tell, from the generated tables. nullptr when there are none.
+	virtual const Definition* definition() const { return nullptr; }
+
+	// What detection reads, and whether the answers can only come from this family. Be strict: a wrong "yes" publishes
+	// wrong numbers, a wrong "no" only means the owner has to choose by hand.
+	virtual Span<RegisterRange> fingerprint() const = 0;
+	virtual bool recognise(const RegisterStore& registers, Identity& identity) const = 0;
+
+	virtual Span<Block> blocks() const = 0;
+	virtual Span<Sensor> sensors() const = 0;
+	virtual void readStatus(const RegisterStore& registers, Status& status) const = 0;
+
+protected:
+	~Profile() = default;
+};
+
+using ProfileList = Span<const Profile* const>;
+
+// Inverters that can be recognised without help
+ProfileList detectableProfiles();
+// Those, and all that the owner has to choose by name
+ProfileList allProfiles();
+const Profile* findProfile(ProfileList profiles, const char* id);
+
+bool readSensor(const Sensor& sensor, const RegisterStore& registers, int32_t& value);
+
+}
