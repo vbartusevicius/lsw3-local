@@ -64,7 +64,7 @@ function layoutProblems() {
       if (w > 0 && h > 0 && w * h > a.width * a.height / 2) add('text-covered', short(t) + ' by ' + e.tagName);
     }
   }
-  for (const icon of all('.icon')) {
+  for (const icon of all('.icon').filter(e => e.checkVisibility())) {
     if (box(icon).width > 25 || box(icon).height > 25) add('icon-size', '' + box(icon).width);
     for (const t of texts) if (!t.contains(icon) && !icon.contains(t) && overlap(box(icon), box(t))) add('icon-on-text', short(t));
   }
@@ -99,7 +99,7 @@ const healthWarns = () => {	// null without a gauge
   return arc && { shown: getComputedStyle(arc).stroke === warn, wanted: window.S.data.values.battery_soh < 80 };
 };
 const ribbons = () => [...document.querySelectorAll('#flow-box .flow-ribbon')].map(r => r.dataset.from + '>' + r.dataset.to).join();
-const TOP_UP = { 'control-active-saver': 'Tops up from 60% to 85%', 'control-loop': 'Tops up from 60% to 85%', 'control-topup': 'Topping up to 85%' };
+const TOP_UP = { 'control-active-saver': 'Tops up from 60% to 85%', 'control-limited': 'Tops up from 60% to 85%', 'control-loop': 'Tops up from 60% to 85%', 'control-topup': 'Topping up to 85%' };
 const FACTS = { 'control-active-saver': 'Inverter by itself|None', 'control-topup': 'Topping up|None', 'control-loop': 'Logger adjusts|1 h, then as before' };
 const NO_CHART = ['unknown', 'table-only'];
 
@@ -121,6 +121,9 @@ async function sceneChecks(page, scene) {
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const field = (page, name) => page.locator(`input[aria-label="${name}"]`);
 const apply = '.ctrl-actions .apply';
+const SETTINGS = ['bat-mode', 'inv-mode', 'export'];
+const openAll = page => page.evaluate(ids => ids.forEach(id => { document.getElementById(id).open = true; }), [...SETTINGS, 'logger-sec']);
+const states = page => page.evaluate(ids => ids.map(id => document.getElementById(id + '-state').textContent).join('|'), SETTINGS);
 const values = posts => posts.map(p => new URL(p.url)).map(u => u.searchParams.get('key') + '=' + u.searchParams.get('value')).join(' ');
 
 const behaviours = {
@@ -167,15 +170,27 @@ const behaviours = {
     }
   }],
 
-  'turn-on': ['control-off', async (page, posts) => {	// asks first, and sends nothing by itself
+  allow: ['control-off', async (page, posts) => {	// from a setting: asks there, sends nothing by itself
+    expect(await states(page) === 'Off|Passive|No limit' && !await page.locator('#bat-link').isVisible(), 'at first', await states(page));
+    expect(await page.locator('.setting select, .setting input').count() === 0, 'offers changes while they are not allowed');
+    await page.click('#export .allow');
     await page.waitForTimeout(6000);
-    await button(page, 'Turn on').first().click();
-    await page.waitForTimeout(300);
-    expect(!posts.length, 'sent too early', values(posts));
+    expect(!posts.length && await page.locator('.ctrl-confirm').count() === 1 && await page.locator('#export .ctrl-confirm').isVisible(), 'question', values(posts));
     await page.click('.ctrl-confirm button.primary');
     await page.waitForTimeout(1500);
     expect(values(posts) === 'control=on', 'sent', values(posts));
     expect(posts.every(p => p.marked), 'header', 'no X-Requested-With');
+    expect(await page.locator('#export .export-apply').isVisible(), 'still locked');
+  }],
+
+  stop: ['control-limited', async (page, posts) => {	// for all settings, so it is with the logger
+    await page.click('#logger-ctrl .switch');
+    await page.waitForTimeout(300);
+    expect(!posts.length, 'sent too early', values(posts));
+    await page.click('#logger-ctrl .ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'control=off', 'sent', values(posts));
+    expect(await states(page) === 'Off|Passive|5.0 kW' && await page.locator('.setting .allow').count() === 3, 'still on', await states(page));
   }],
 
   apply: ['control-active-saver', async (page, posts) => {	// only Apply sends, and only what changed
@@ -212,7 +227,7 @@ const behaviours = {
   'typing-charge': ['control-charge', page => typing(page, 'Charge power')],
 
   direction: ['control-charge', async (page, posts) => {	// changing only the direction is enough
-    const halves = await page.locator('.ctrl-toggle button').evaluateAll(all => all.map(b => b.getBoundingClientRect().width));
+    const halves = await page.locator('#ctrl-fields .ctrl-toggle button').evaluateAll(all => all.map(b => b.getBoundingClientRect().width));
     expect(halves.length === 2 && Math.abs(halves[0] - halves[1]) <= 1, 'halves', halves);
     await button(page, 'Discharge').click();
     await page.click(apply);
@@ -231,12 +246,71 @@ const behaviours = {
     await page.screenshot({ path: `${out}/theme.png`, fullPage: true });
   }],
 
+  settings: ['control-active-saver', async (page, posts) => {	// closed at first, with what the inverter has now; the battery leads to its setting
+    const opened = () => page.evaluate(ids => ids.filter(id => document.getElementById(id).open).join(), SETTINGS);
+    const link = () => page.textContent('#bat-link-text');
+    expect(await opened() === '' && await states(page) === 'Battery saver|Passive|No limit', 'at first', [await opened(), await states(page)]);
+    const order = await page.evaluate(() => [...document.querySelectorAll('#content > section, #content > details')].map(e => e.id).join());
+    expect(order.endsWith('chart-sec,bat-mode,inv-mode,export,all-values,logger-sec'), 'order', order);
+    await page.click('#bat-link');
+    expect(await opened() === 'bat-mode' && await page.locator('#ctrl-modes').isVisible() && await link() === 'Battery saver', 'link', await opened());
+    await button(page, 'Charge').click();
+    await page.waitForTimeout(6000);
+    expect(await opened() === 'bat-mode' && await states(page) === 'Battery saver|Passive|No limit', 'shows a choice that was not sent', await states(page));
+    await page.evaluate(() => fetch('/solar/control?key=storage_mode&value=time_of_use', { method: 'POST', headers: { 'X-Requested-With': 'solar' } }));
+    await page.waitForTimeout(6000);
+    await page.click('#bat-link');	// now the inverter decides over the battery
+    expect(await link() === 'Time of use' && await opened() === 'bat-mode,inv-mode', 'link to the inverter mode', [await link(), await opened()]);
+  }],
+
+  'inverter-mode': ['control-active-saver', async (page, posts) => {	// asks first; cancelling sends nothing
+    expect(await page.inputValue('#inv-select') === 'passive' && !await page.isEnabled('.mode-apply'), 'at first');
+    await page.selectOption('#inv-select', 'time_of_use');
+    await page.waitForTimeout(6000);
+    expect(await page.inputValue('#inv-select') === 'time_of_use', 'lost in a poll', await page.inputValue('#inv-select'));
+    await page.click('.mode-apply');
+    await button(page, 'Cancel').click();
+    expect(!posts.length && !await page.locator('.ctrl-confirm').count(), 'sent too early', values(posts));
+    await page.click('.mode-apply');
+    await page.selectOption('#inv-select', 'timing');	// a question about another mode does not stay
+    expect(!await page.locator('.ctrl-confirm').count(), 'old question');
+    await page.click('.mode-apply');
+    await page.click('.ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'storage_mode=timing' && !await page.isEnabled('.mode-apply'), 'sent', values(posts));
+    const offered = await page.locator('#inv-select option').evaluateAll(all => all.map(o => o.value).join());
+    expect(!/off_grid|generator/.test(offered), 'offers what can cut off the house', offered);
+  }],
+
+  'export-limit': ['control-active-saver', async (page, posts) => {
+    const limit = field(page, 'Most to the grid');
+    expect(!await limit.isVisible() && !await page.isEnabled('.export-apply'), 'at first');
+    await button(page, 'Limited').click();
+    for (const bad of ['', '150', '20100', '-100', 'x']) {
+      await limit.fill(bad);
+      expect(!await page.isEnabled('.export-apply'), 'can apply', bad);
+    }
+    await limit.fill('5000');
+    await page.waitForTimeout(6000);
+    expect(await limit.inputValue() === '5000' && await limit.evaluate(e => e === document.activeElement), 'lost in a poll');
+    await page.click('.export-apply');
+    expect(!posts.length, 'sent too early', values(posts));
+    await page.click('.ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'export_limit=5000' && !await page.isEnabled('.export-apply'), 'sent', values(posts));
+    await button(page, 'No limit').click();
+    await page.click('.export-apply');
+    await page.click('.ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'export_limit=5000 export_limit_on=off', 'lifted', values(posts));
+  }],
+
   refused: ['control-refuse', async page => {
     await button(page, 'Automatic').click();
     await field(page, 'Automatic limit').fill('5000');
     await page.click(apply);
     await page.waitForTimeout(1500);
-    const message = await page.locator('.ctrl-msg').first().textContent();
+    const message = await page.locator('#bat-mode .ctrl-msg').textContent();
     expect(message.includes('refused'), 'message', message);
   }],
 };
@@ -299,7 +373,10 @@ async function open(browser, scene, width, use) {
     if (behaviours[job]) {
       where = job;
       const [scene, run] = behaviours[job];
-      await open(browser, scene, 1200, run);
+      await open(browser, scene, 1200, async (page, ...rest) => {
+        if (scene.startsWith('control-') && job !== 'settings') await openAll(page);
+        await run(page, ...rest);
+      });
       continue;
     }
     for (const width of widths) {
@@ -308,6 +385,10 @@ async function open(browser, scene, width, use) {
         for (const [check, what] of await page.evaluate(layoutProblems)) fail(check, what);
         await sceneChecks(page, job);
         await page.screenshot({ path: `${out}/${job}-${width}.png`, fullPage: true });
+        if (!job.startsWith('control-')) return;
+        await openAll(page);
+        for (const [check, what] of await page.evaluate(layoutProblems)) fail(check + ', opened', what);
+        await page.screenshot({ path: `${out}/${job}-${width}-open.png`, fullPage: true });
       });
     }
   }

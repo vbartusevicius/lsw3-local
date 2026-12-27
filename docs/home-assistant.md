@@ -227,8 +227,8 @@ These ports have no password. Both integrations also offer switches or settings.
 To rename safely, do it in Home Assistant, not in the logger.
 
 ## Control
-For Sofar G3 only, and **never tried on a real inverter**: read [Battery control](battery-control.md) first. Turn it on on the
-logger's own page. These entities then appear, and disappear when it is turned off:
+For Sofar G3 only. **Only charging with a fixed power was tried on a real inverter:** read [Battery control](battery-control.md) first. Allow changes on the
+logger's own page. These entities then appear, and disappear when changes are stopped:
 
 | Entity | Values |
 |---|---|
@@ -239,6 +239,8 @@ logger's own page. These entities then appear, and disappear when it is turned o
 | Top up from, Top up to | in %. **The battery saver charges from the grid** from 60 % up to 85 %, unless you change it. "Top up from" 0 turns that off |
 | Top-up power | 0 up to the battery saver maximum, 0 = from the sun only |
 | Change storage mode | `self_use`, `time_of_use`, `timing`, `passive`, `peak_shaving`, `export_first`. **Written to the inverter at once** |
+| Limit grid export | on, off |
+| Grid export limit | 0 to 20000 W in steps of 100. A new value also turns the limit on. **Written to the inverter at once** |
 | Battery control, Battery saver strategy, Passive timeout | what it is doing now |
 
 Do not change the mode often from automations: more than 20 writes in an hour, or 200 in a day, stops control.

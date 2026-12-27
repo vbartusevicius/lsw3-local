@@ -8,9 +8,6 @@ namespace {
 
 constexpr uint16_t StorageModeRegister = 0x1110;
 constexpr uint16_t PassiveTimeoutRegister = 0x1184;
-// The loop leaves the other half of the allowed writes for stopping and for the owner
-constexpr size_t LoopWritesPerHour = WriteBudget::MostPerHour / 2;
-constexpr uint16_t LoopWritesPerDay = WriteBudget::MostPerDay * 3 / 4;
 
 // Both batteries together, where there are two
 bool readBatteries(const Readings& readings, Metric first, Metric second, double share, double& value)
@@ -176,9 +173,7 @@ bool BatteryControl::chooseWindow(Millis now)
 		return fixedWindow(wanted, window);
 	if(!policy.isRetrying())	// first the last decision has to arrive
 	{
-		const WriteBudget& budget = turn.budget();
-		const bool sparing = budget.lastHour() >= LoopWritesPerHour || budget.lastDay() >= LoopWritesPerDay;
-		saver.watch(wanted, sample(), policy.isInForce(saver.window(wanted)), sparing, now);
+		saver.watch(wanted, sample(), policy.isInForce(saver.window(wanted)), !turn.budget().leavesRoom(), now);
 	}
 	window = saver.window(wanted);
 	return saver.isReady(wanted);

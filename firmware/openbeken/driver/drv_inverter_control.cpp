@@ -29,6 +29,7 @@ namespace {
 
 BatteryControl battery(Inverter_Monitor());
 StorageModeControl storage(battery, Inverter_Monitor());
+ExportLimitControl exportLimit(battery, Inverter_Monitor());
 
 // The settings over a restart. Without a file, or with a damaged one, control is off.
 class SettingsFile
@@ -141,7 +142,7 @@ private:
 	bool sendState(char* buffer, size_t size, bool always)
 	{
 		Text text(buffer, size);
-		writeControl(battery, storage, Inverter_Monitor(), text);
+		writeControl(battery, storage, exportLimit, Inverter_Monitor(), text);
 		if(!text.fits())
 			return false;
 		const uint16_t mark = modbusCrc(reinterpret_cast<const uint8_t*>(buffer), text.length());
@@ -237,12 +238,17 @@ bool execute(const char* key, const char* value)
 		StorageMode mode;
 		return parseStorageMode(value, mode) && storage.request(mode);
 	}
+	if(!strncmp(key, "export_limit", 12))
+		return commandExportLimit(key, value, exportLimit);
 	ControlSettings settings = battery.settings();
 	if(!applyCommand(key, value, settings))
 		return false;
 	battery.apply(settings);
 	if(!settings.enabled)
+	{
 		storage.cancel();
+		exportLimit.cancel();
+	}
 	return true;
 }
 
@@ -262,7 +268,7 @@ bool InverterControl_Command(const char* key, const char* value)
 
 void InverterControl_WriteState(Text& out)
 {
-	writeControl(battery, storage, Inverter_Monitor(), out);
+	writeControl(battery, storage, exportLimit, Inverter_Monitor(), out);
 }
 
 bool InverterControl_SendNext(const char* discoveryPrefix, const Device& device, char* buffer, size_t size)
@@ -279,7 +285,7 @@ void InverterControl_Init(void)
 	loaded = true;
 	battery.apply(file.load());
 	//cmddetail:{"name":"inverterControl","args":"[key] [value]",
-	//cmddetail:"descr":"Battery control. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode. Off until turned on.",
+	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on. Off until turned on.",
 	//cmddetail:"fn":"controlCommand","file":"driver/drv_inverter_control.cpp","requires":"",
 	//cmddetail:"examples":"inverterControl battery_mode standby"}
 	CMD_RegisterCommand("inverterControl", controlCommand, NULL);
@@ -288,6 +294,7 @@ void InverterControl_Init(void)
 void InverterControl_OnEverySecond(void)
 {
 	storage.tick(g_timeMs);
+	exportLimit.tick(g_timeMs);
 	battery.tick(g_timeMs);
 	commandTopic.everySecond(battery.settings().enabled);
 	file.everySecond(battery.settings());

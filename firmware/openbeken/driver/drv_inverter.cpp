@@ -562,7 +562,7 @@ void Inverter_AppendInformationToHTTPIndexPage(http_request_t* request, int bPre
 	else
 		printSearch(request);
 	hprintf255(request, "<h5>%s, %u baud. %u answers, %u failed reads. Modbus TCP: %u clients, %u reads. <a href='/solar'>Overview</a>, <a href='/inverter_all'>all values and models</a>, <a href='/inverter'>JSON</a></h5>",
-		InverterControl_IsOn() ? "Battery control is on" : "Read only", static_cast<unsigned>(monitor.speed().value), static_cast<unsigned>(monitor.answers()), static_cast<unsigned>(monitor.failures()),
+		InverterControl_IsOn() ? "Changes allowed" : "Read only", static_cast<unsigned>(monitor.speed().value), static_cast<unsigned>(monitor.answers()), static_cast<unsigned>(monitor.failures()),
 		InverterNetwork_ClientCount(), InverterNetwork_ReadCount());
 }
 

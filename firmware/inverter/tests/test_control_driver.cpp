@@ -104,7 +104,7 @@ static void turnedOn()
 	CHECK(command("control on") && InverterControl_IsOn() && !locked);
 	run(20);
 	CHECK(subscriptions == 1 && subscribed == "logger1/inverter/set/+");
-	CHECK(count("homeassistant/") == 11 && count("logger1/inverter/control") == 1);
+	CHECK(count("homeassistant/") == 13 && count("logger1/inverter/control") == 1);
 	CHECK(count("homeassistant/select/Logger_1_control_battery_mode/config") == 1 && count("homeassistant/number/Logger_1_control_charge_floor/config") == 1);
 	for(const Message& message : published)
 		CHECK(message.retained == (message.topic.find("homeassistant/") == 0) && !message.text.empty());
@@ -115,7 +115,7 @@ static void turnedOn()
 	published.clear();
 	InverterControl_AnnounceAgain();
 	run(20);
-	CHECK(count("homeassistant/") == 11 && subscriptions == 1);
+	CHECK(count("homeassistant/") == 13 && subscriptions == 1);
 }
 
 static void commandsOverMqtt()
@@ -213,6 +213,21 @@ static void storageModeByCommand()
 	modeWritesAllowed = false;
 }
 
+static void exportLimitByCommand()
+{
+	exportWritesAllowed = true;
+	const size_t before = simulated.writes.size();
+	CHECK(stateHas("\"export_limit_on\":false,\"export_limit\":0"));
+	CHECK(!command("export_limit 150") && !command("export_limit_on on") && command("export_limit 5000"));
+	run(60);
+	CHECK(simulated.writes.size() == before + 1 && simulated.registers[0x1023] == 1 && simulated.registers[0x1024] == 50);
+	CHECK(stateHas("\"export_limit_on\":true,\"export_limit\":5000,\"export_request\":\"done\""));
+	CHECK(command("export_limit_on off"));
+	run(60);
+	CHECK(simulated.writes.size() == before + 2 && simulated.registers[0x1023] == 0 && simulated.registers[0x1024] == 50);
+	exportWritesAllowed = false;
+}
+
 static void turnedOff()
 {
 	published.clear();
@@ -228,7 +243,7 @@ static void turnedOff()
 	CHECK(fileWrites == saves + 1 && files["/battery.cfg"].find("1 0 ") == 0);	// at once
 	publishFails = false;
 	run(60);
-	CHECK(count("homeassistant/", true) == 11 && count("homeassistant/") == 11 && count("inverter/control") == 1);
+	CHECK(count("homeassistant/", true) == 13 && count("homeassistant/") == 13 && count("inverter/control") == 1);
 	CHECK(published[0].text.find("\"enabled\":false") != std::string::npos);
 	for(const Message& message : published)
 		CHECK(message.retained == message.text.empty());
@@ -272,6 +287,7 @@ int main(int count, char** arguments)
 	savingIsSlow();
 	onlyOurPageMayPost();
 	storageModeByCommand();
+	exportLimitByCommand();
 	turnedOff();
 	CHECK(forbiddenRequests == 0);
 	printf("FILE %s", files["/battery.cfg"].c_str());

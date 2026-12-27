@@ -11,6 +11,17 @@
 
 **The web page has no password by default**, so anyone on your network can open it.
 
+## The button
+| Hold it for | What happens when you let go |
+|---|---|
+| 1 second | the logger restarts. Not in the first 5 minutes after a start |
+| 12 seconds, until all three lights are on | the settings are reset, and the logger restarts with its own setup Wi-Fi |
+
+- The reset clears Wi-Fi, MQTT, the web password, the chosen inverter and battery control. The history stays.
+- **The inverter keeps its last battery limits and its export limit.** Undo them first if you no longer want them.
+- Letting go between 5 and 12 seconds does nothing.
+- **Tested in software only, not yet on a logger.**
+
 ## Read the values
 
 | Page | Shows |
@@ -86,14 +97,23 @@ The logger also serves the inverter's registers over the network, read only. Two
 - The logger keeps reading by itself in between. Writes are refused and never reach the inverter.
 - `inverterNetwork 0` turns the server off until the next restart. To keep it off, put it into the startup command.
 
-## Battery control
-For Sofar G3, on the overview page. **Off until you turn it on, and never tried on a real inverter:** see
-[Battery control](battery-control.md).
+## Settings of the inverter
+For Sofar G3, below the chart on the overview page: **Battery mode**, **Inverter mode** and **Export limit**. Closed, each
+shows what the inverter has now. **The logger only reads until you allow changes**, in one of them or under **Logger**. On a
+real inverter, only charging with a fixed power was tried: see [Battery control](battery-control.md).
 
-- With **Watch only**, nothing is sent. A new mode is sent when you press **Apply**.
-- **Turn on** goes on with the mode you used last, so it can send at once. So does a restart of the logger while control is on.
-- **Switch to passive mode** changes a setting of the inverter at once.
-- **Turn off** sends nothing: the inverter keeps the last limits.
+- **Allow changes** goes on with the battery mode you used last, so it can send at once. So does a restart of the logger while
+  changes are allowed.
+- **Battery mode** is what the logger makes the battery do. With **Watch only**, nothing is sent. A new mode is sent when you
+  press **Apply**.
+- **Inverter mode** lets the inverter follow its own rules, such as time of use. The battery mode pauses until the inverter is
+  back in passive mode. The rules themselves are set on the inverter or in its app.
+- **Export limit** is the most that is sold to the grid. The inverter keeps it, also without the logger. Compare the first
+  one with the inverter's screen: [why](battery-control.md#export-limit).
+- **Stop**, under **Logger**, takes the permission back for all three. It sends nothing: the inverter keeps its mode and its
+  last limits.
+
+The battery's own section names the mode that decides over it, and leads to that setting. It turns red when the logger stopped.
 
 | Shown | Meaning |
 |---|---|
@@ -101,6 +121,6 @@ For Sofar G3, on the overview page. **Off until you turn it on, and never tried 
 | Saver strategy: Logger adjusts | the inverter ignores the limits, so the logger changes the power as the sun changes: more writes |
 | Saver strategy: Topping up | charge fell to "Top up from"; it charges up to "Up to", also from the grid |
 | Passive timeout | how long the inverter keeps limits that are not repeated. None = for good |
-| Writes | orders sent since the logger started. More than 20 in an hour, or 200 in a day, stops control |
+| Writes to the inverter, under Logger | orders sent since the logger started. More than 20 in an hour, or 200 in a day, stops control |
 
 When the battery saver is set to top up, a bracket above the battery bar shows the two levels.

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../stored_line.h"
-#include "storage_mode_control.h"
+#include "setting_control.h"
 
 namespace inverter {
 
@@ -29,6 +29,8 @@ struct StorageModeName
 	const char* name;
 };
 Span<StorageModeName> storageModeNames();
+// "export_limit" with whole watts, "export_limit_on" with on or off. False when it was refused, or is another key.
+bool commandExportLimit(const char* key, const char* value, ExportLimitControl& limit);
 bool parseStorageMode(const char* name, StorageMode& mode);
 
 // One line for storing, with a checksum. Anything that is not exactly what writeSettings() makes gives the defaults, which
@@ -37,6 +39,7 @@ void writeSettings(const ControlSettings& settings, Text& out);
 bool parseSettings(const char* text, ControlSettings& settings);
 
 // Everything about control as one JSON object. Unknown members are left out.
-void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const Monitor& monitor, Text& out);
+void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const ExportLimitControl& exportLimit,
+	const Monitor& monitor, Text& out);
 
 }

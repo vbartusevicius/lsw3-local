@@ -8,7 +8,6 @@ constexpr uint16_t PassiveWindowRegister = 0x1187;	// wanted grid power, lowest 
 constexpr uint16_t StorageModeRegister = 0x1110;
 constexpr uint16_t PassiveTimeoutRegister = 0x1184;
 constexpr uint16_t ExportLimitRegister = 0x1023;
-constexpr int32_t ExportLimitStep = 100;
 
 bool isWithin(int32_t value, int32_t low, int32_t high) { return value >= low && value <= high; }
 

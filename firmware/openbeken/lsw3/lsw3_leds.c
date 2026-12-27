@@ -44,5 +44,7 @@ LedLights LSW3_Leds_Step(LedState* state, const LedInputs* in)
 	lights.net = Net(state, in, sinceBeat);
 	lights.com = Com(state, in);
 	lights.ready = problem ? Fast(state) : in->inverterFault ? Slow(state) : sinceBeat == 0;
+	if(in->willReset)
+		lights.net = lights.com = lights.ready = true;
 	return lights;
 }

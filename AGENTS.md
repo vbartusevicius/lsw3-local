@@ -67,7 +67,7 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
    minutes.
 4. Never write below `0x1800C000`, except the update request in the boot settings at `0x18004000`.
 5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 512 KB. On
-   2026-12-27: 771 KB and 400 KB.
+   2026-12-27: 774 KB and 403 KB.
 6. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
 
 ## Commands

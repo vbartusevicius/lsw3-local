@@ -19,6 +19,7 @@ class ControlWrite
 public:
 	static constexpr int32_t MostWatts = 20000;
 	static constexpr uint16_t ShortestTimeout = 300, LongestTimeout = 21600;	// seconds
+	static constexpr int32_t ExportLimitStep = 100;	// W
 	static constexpr size_t MaxRegisters = 6;
 
 	// Each returns false, and changes nothing, when a value is out of range.

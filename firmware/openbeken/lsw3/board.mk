@@ -8,6 +8,7 @@ SRC_C += $(LSW3_DIR)/lsw3_board.c
 SRC_C += $(LSW3_DIR)/lsw3_flash.c
 SRC_C += $(LSW3_DIR)/lsw3_ota.c
 SRC_C += $(LSW3_DIR)/lsw3_leds.c
+SRC_C += $(LSW3_DIR)/lsw3_button.c
 SRC_C += $(LSW3_DIR)/lsw3_spiflash.c
 SRC_C += $(LSW3_DIR)/lsw3_guard.c
 SRC_C += $(LSW3_DIR)/lsw3_guard_http.c

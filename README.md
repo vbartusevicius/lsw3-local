@@ -40,7 +40,7 @@ is an ordinary Wi-Fi module that can run other software.
 - **Home Assistant finds it by itself**, with 44 common values and 86 more on the Sofar.
 - **It remembers.** Everything is saved on the stick. When MQTT was away, it gets what it missed, with the time.
 - **Your other tools keep working.** ha-solarman and Modbus TCP programs can read through it, on ports 8899 and 502.
-- **Reads only, unless you say otherwise.** Battery control for Sofar G3 is off until you turn it on.
+- **Reads only, unless you say otherwise.** Changing settings of a Sofar G3 is off until you allow it.
 - **There is a way back**, over the web, to the original firmware.
 
 ## Does it fit my logger?
@@ -77,7 +77,7 @@ Works from the web page, without wires. It was done on the test logger, which st
 seconds.
 
 1. **If you used battery control, undo it first.** The inverter keeps the last limits, also when the logger is gone.
-   Choose **Automatic**, press **Apply**, wait for **Active**, then press **Turn off**. If the logger switched your inverter to
+   Choose **Automatic**, press **Apply**, wait for **Active**, then press **Stop** under **Logger**. If the logger switched your inverter to
    passive mode, set the mode you had before on the inverter as well. Then erase the saved history with `inverterStorage clear` in
    OpenBeken's console and wait 5 minutes: nobody has tried yet whether the original firmware minds it.
 2. Get [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin) and check that it is complete:
@@ -108,20 +108,20 @@ emulator only.
 
 </details>
 
-## Battery control
+## Change settings of the inverter
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/control-dark.png">
-    <img alt="Battery control with the modes Watch only, Automatic, Battery saver, Charge and Standby, and the settings of the battery saver" src="docs/images/control-light.png" width="620">
+    <img alt="Three settings: battery mode, opened, with Watch only, Automatic, Battery saver, Charge and Standby; inverter mode; export limit" src="docs/images/control-light.png" width="620">
   </picture>
 </p>
 
 Keep the battery for an outage, top it up between two levels, or charge with a fixed power. From the page, MQTT or Home
-Assistant. It writes to the inverter as rarely as it can, because its memory may wear out.
+Assistant. The export limit and the inverter's own mode can be changed, too. It writes to the inverter as rarely as it can, because its memory may wear out.
 
 > [!IMPORTANT]
-> Tested against a simulated Sofar G3 only. **No write has ever been sent to a real inverter.** Read
-> [how it works](docs/battery-control.md) before you turn it on.
+> On a real inverter, **only charging with a fixed power was tried**, once. The rest ran against a simulated one. Read
+> [how it works](docs/battery-control.md) before you allow changes.
 
 ## How it works
 
@@ -158,9 +158,12 @@ and why the original can come back.
 | Read a real Sofar HYD three-phase | works; the owner compared the values |
 | Home Assistant finds the device | works |
 | Longest run without a restart | 7 hours 26 minutes, with a simulated inverter |
-| Saved history, and sending what MQTT missed | with a simulated memory chip and broker only |
+| Saved history | works on the logger's memory chip |
+| Sending what MQTT missed | with a simulated broker only |
 | Other inverters | tables checked against ha-solarman's code, none on real hardware |
-| Modbus TCP, port 8899, battery control | with a simulated inverter only |
+| Battery control | charging with 2 kW worked on a real Sofar; everything else with a simulated inverter only |
+| Modbus TCP, port 8899 | with a simulated inverter only |
+| Restart and reset with the button | **not tried** on a logger |
 
 The [lab log](docs/lab-log.md) says what was done, and when.
 

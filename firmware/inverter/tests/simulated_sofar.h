@@ -42,6 +42,7 @@ struct RecordedWrite
 // Over all requests of all simulated inverters in this program
 static uint64_t allRequests = 0, allWrites = 0, allModeWrites = 0, forbiddenRequests = 0;
 static bool modeWritesAllowed = false;	// only while the owner asks for another storage mode
+static bool exportWritesAllowed = false;	// or for another export limit
 
 class SimulatedInverter : public SerialPort
 {
@@ -158,7 +159,8 @@ private:
 			const bool window = request.size() == 21 && request[2] == 0x11 && request[3] == 0x87 && request[4] == 0 && request[5] == 6;
 			const bool mode = request.size() == 11 && request[2] == 0x11 && request[3] == 0x10 && request[4] == 0 && request[5] == 1;
 			allModeWrites += mode;
-			forbiddenRequests += !(window || (mode && modeWritesAllowed));
+			const bool limit = request.size() == 13 && request[2] == 0x10 && request[3] == 0x23 && request[4] == 0 && request[5] == 2;
+			forbiddenRequests += !(window || (mode && modeWritesAllowed) || (limit && exportWritesAllowed));
 		}
 		else
 			forbiddenRequests += !(request.size() == 8 && (request[1] == 3 || request[1] == 4));

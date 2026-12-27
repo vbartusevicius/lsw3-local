@@ -163,6 +163,15 @@ bool parseStorageMode(const char* name, StorageMode& mode)
 	return false;
 }
 
+bool commandExportLimit(const char* key, const char* value, ExportLimitControl& limit)
+{
+	int32_t watts;
+	if(!strcmp(key, "export_limit"))
+		return parseWhole(value, watts) && limit.limit(watts);
+	const bool on = !strcmp(value, "on");
+	return !strcmp(key, "export_limit_on") && (on || !strcmp(value, "off")) && limit.turn(on);
+}
+
 void writeSettings(const ControlSettings& settings, Text& out)
 {
 	const char* const start = out.c_str() + out.length();
@@ -201,7 +210,8 @@ bool parseSettings(const char* text, ControlSettings& settings)
 	return true;
 }
 
-void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const Monitor& monitor, Text& out)
+void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const ExportLimitControl& exportLimit,
+	const Monitor& monitor, Text& out)
 {
 	const ControlSettings& settings = battery.settings();
 	const ControlReport report = battery.report();
@@ -225,6 +235,11 @@ void writeControl(const BatteryControl& battery, const StorageModeControl& stora
 	addPassiveTimeout(monitor, out);
 	addName("storage_mode", storageModeName(monitor));
 	addName("storage_request", resultName(storage.result()));
+	bool limited;
+	int32_t watts;
+	if(exportLimit.stored(limited, watts))
+		out.addFormat(",\"export_limit_on\":%s,\"export_limit\":%ld", limited ? "true" : "false", static_cast<long>(watts));
+	addName("export_request", resultName(exportLimit.result()));
 	out.add("}");
 }
 

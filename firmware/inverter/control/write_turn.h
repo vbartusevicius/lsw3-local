@@ -14,6 +14,8 @@ public:
 	void tick(Millis now);
 	void count(Millis now);
 	bool allowsAnother() const { return hourCount < MostPerHour && lastDay() < MostPerDay; }
+	// Half of them for what the loop and the owner's settings write, so that charging can always be ended
+	bool leavesRoom() const { return hourCount < MostPerHour / 2 && lastDay() < MostPerDay * 3 / 4; }
 	size_t lastHour() const { return hourCount; }
 	uint16_t lastDay() const;	// up to an hour more, never less
 	uint32_t total() const { return all; }
@@ -34,7 +36,7 @@ private:
 class WriteTurn
 {
 public:
-	enum class Writer : uint8_t { Nobody, Battery, StorageMode };
+	enum class Writer : uint8_t { Nobody, Battery, StorageMode, ExportLimit };
 
 	explicit WriteTurn(Monitor& monitor) : monitor(monitor) {}
 

@@ -116,3 +116,18 @@ watches GPIO24 and is wired to reset. The reset pulse itself has not been captur
 
 The stock firmware acts when the button is **released**. The manual's separate 5 s reboot is not in that code, so the
 Nuvoton may do it (**guess**). Treat any press over 4 s as a settings reset.
+
+This firmware reads GPIO25 too, and also acts when the button is released. **Not tried on a logger yet:** if the Nuvoton
+restarts the module by itself after 5 s, the settings reset cannot be reached.
+
+| Press | This firmware (**code**) |
+|---|---|
+| under 0.5 s | nothing |
+| 0.5 to 5 s | restarts |
+| 5 to 12 s | nothing, so there is time to change one's mind |
+| 12 to 60 s | all three LEDs light up; letting go resets the settings and restarts |
+| over 60 s | nothing: a stuck button or a broken line |
+
+A press counts only after 2 s without one, and only when the line is steady: the SDK cannot give the pin a pull-up. In the first
+5 minutes after a start, a restart is not done, and a reset only if a Wi-Fi network is set. So a faulty line always leaves
+time for an update.

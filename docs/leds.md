@@ -20,6 +20,8 @@ So a healthy logger flashes NET and READY together every 3 seconds, and COM in i
 COM also flickers when another program reads through the logger, and more in the first minutes, while everything is read once.
 An inverter chosen by hand makes it flash as soon as anything replies, even if the choice was wrong.
 
+**All three lit while you hold the button:** let go now, and the [settings are reset](user-guide.md#the-button).
+
 All three stay dark for the first moments after power-on.
 
 | LED | Pin | Checked by looking |

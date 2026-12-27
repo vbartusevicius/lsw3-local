@@ -131,8 +131,18 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
 .gauge-num{font-size:14px;font-weight:650;fill:var(--ink)}
 .bat-arc .cap{font-size:11px;color:var(--ink3);margin-top:-2px;white-space:nowrap}
 
-/* Battery control */
-#ctrl-sec .sec-body{padding:10px 18px 14px}
+/* Settings of the inverter */
+details.drawer>summary .state{margin-left:auto;padding:0 12px;font-weight:400;color:var(--ink3)}
+details.drawer>summary .state.warn{color:var(--warn)}
+.setting .drawer-body{padding-top:10px}
+.setting .model-pick{margin:4px 0 6px}
+#logger-ctrl:not(:empty){margin-bottom:12px}
+.sec-top{display:flex;align-items:flex-start;justify-content:space-between}
+.bat-link{font:inherit;font-size:12px;line-height:18px;border:0;background:none;color:var(--ink2);cursor:pointer;margin:8px 12px -8px 0;padding:3px 6px;border-radius:6px;
+  display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+.bat-link:hover{color:var(--ink);background:var(--surf2)}
+.bat-link.warn{color:var(--warn)}
+.bat-link svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}
 .ctrl-row{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;min-height:36px}
 .ctrl-status{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2)}
 .ctrl-status.warn{color:var(--warn)}
@@ -237,7 +247,7 @@ details.drawer[open] .chv-box{transform:rotate(180deg);border-color:var(--line2)
 .model-row .lbl{font-size:13px;color:var(--ink2)}
 .model-row b{font-size:14px;font-weight:650}
 .model-row .tag{font-size:11px;color:var(--ink2);background:var(--surf2);padding:2px 9px;border-radius:10px}
-#model-change-btn{margin-left:auto}
+#model-change-btn,#logger-ctrl .switch{margin-left:auto}
 .model-panel{padding:14px;background:var(--surf2);border-radius:8px;margin-bottom:12px}
 .model-pick{display:flex;gap:8px;flex-wrap:wrap}
 .model-pick select{flex:1 1 220px;min-width:0;font:inherit;font-size:13px;padding:7px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--surf);color:var(--ink)}
@@ -256,7 +266,7 @@ details.drawer[open] .chv-box{transform:rotate(180deg);border-color:var(--line2)
   .wrap{padding:12px 12px 40px}
   .sec-h{padding:12px 14px 0}
   details.drawer>summary{padding:0 14px}
-  .sec-body,#cond-sec .sec-body,#ctrl-sec .sec-body,.flow-body,.drawer-body{padding-left:14px;padding-right:14px}
+  .sec-body,#cond-sec .sec-body,.flow-body,.drawer-body{padding-left:14px;padding-right:14px}
   .cond-strip{gap:6px 14px;font-size:12px}
   .cond-strip>span{gap:4px}
   .flow-power{font-size:16px}
@@ -402,7 +412,7 @@ var S={data:null,history:null,details:null,models:null,inFlight:0,
   unreachSince:null,lastSeen:null,opened:false,
   chart:null,cross:null,flow:null,
   control:null,controlAt:0,controlVisible:false,controlBusy:false,
-  controlDraft:null,controlBase:null,controlConfirm:null,controlMsg:"",controlSent:0};
+  controlDraft:null,controlBase:null,controlConfirm:null,controlFrom:"",controlMsg:"",controlSent:0};
 
 /* --- Theme --- */
 function isDark(){var t=document.documentElement.getAttribute("data-theme");
@@ -548,12 +558,13 @@ function render(){
   renderLogger(d);
   if(!S.chart&&S.history)renderChart();
 
-  // Battery control: visible only when the profile can be controlled
+  // Settings of the inverter: visible only when the profile can be controlled
   var cond=S.control&&S.control.condition;
   var ctrlVisible=!!cond&&cond!=="not_supported"&&cond!=="not_recognised"&&!silent&&!unknown;
   S.controlVisible=ctrlVisible;
-  show("ctrl-sec",ctrlVisible);
-  if(ctrlVisible&&S.control)renderControl();
+  ["bat-mode","inv-mode","logger-ctrl"].forEach(function(id){show(id,ctrlVisible)});
+  show("export",ctrlVisible&&S.control.export_limit!=null);
+  if(ctrlVisible)renderControl();else show("bat-link",false);
 }
 function srSentence(d){
   var inv=d.inverter||{},v=d.values;
@@ -598,15 +609,23 @@ function buildFrame(){
   // Now + Battery row
   var nbRow=h("div",{class:"nb-row",id:"nb-row"});
   var flowSec=h("section",{class:"sheet",id:"flow-sec"},[h("h2",{class:"sec-h"},"Now"),h("div",{class:"sec-body flow-body"},h("div",{id:"flow-box"}))]);
-  var batSec=h("section",{class:"sheet",id:"bat-sec"},[h("h2",{class:"sec-h"},"Battery"),h("div",{class:"sec-body"})]);
+  var batSec=h("section",{class:"sheet",id:"bat-sec"},[h("div",{class:"sec-top"},[h("h2",{class:"sec-h"},"Battery"),
+    h("button",{type:"button",class:"bat-link",id:"bat-link",style:"display:none",onclick:openRuler},[h("span",{id:"bat-link-text"}),svg("svg",{viewBox:"0 0 24 24","aria-hidden":"true"},svg("polyline",{points:"9 6 15 12 9 18"}))])]),h("div",{class:"sec-body"})]);
   nbRow.appendChild(flowSec);nbRow.appendChild(batSec);
   content.appendChild(nbRow);
-  // Battery control
-  section("ctrl-sec","Battery control",[h("div",{id:"ctrl-body"})]);
   // Today
   section("today-sec","Today");
   // Chart
   section("chart-sec","Last 24 hours",[renderChartSection()]);
+  // One row for each setting of the inverter. Closed, it shows what the inverter has now.
+  function setting(id,title,parts){
+    var box=drawer(id,title,parts.map(function(x){return h("div",{id:x})}).concat(h("div",{class:"ctrl-msg",role:"status"})));
+    box.classList.add("setting");box.style.display="none";
+    box.querySelector("summary").insertBefore(h("span",{class:"state num",id:id+"-state"}),box.querySelector(".chv-box"));
+  }
+  setting("bat-mode","Battery mode",["ctrl-top","ctrl-modes","ctrl-fields","ctrl-end","ctrl-facts"]);
+  setting("inv-mode","Inverter mode",["ctrl-inv"]);
+  setting("export","Export limit",["ctrl-export"]);
   // Drawers
   drawer("all-values","All values",[
     h("input",{class:"search",id:"val-search",type:"text",placeholder:"Search values...","aria-label":"Search values",oninput:filterValues}),
@@ -920,9 +939,17 @@ function renderChart(){
     indexAt:function(px){return Math.max(0,Math.min(n-1,Math.round((px-left)/(right-left)*(n-1))))}};
   chart.setAttribute("aria-label",(n>280?"Last 24 hours. ":"Last "+fmtSpan((n-1)*step/60000)+". ")+shown.map(function(s){return s.name+" at most "+fmtPow(Math.max.apply(null,hist[s.key].map(function(p){return p||0})))}).join(", "));
 }
-// A label above the highest point. Nothing of the same line can be there.
+// A label above the highest point. Nothing of the same line can be there, but the line of the house can: then only the dot.
 function marks(list,hist,x,y,time,left,right,text,add){
-  var placed=[];
+  var placed=[],home=list.some(function(s){return s.id==="home"})?hist.load:[],n=home.length;
+  function homeAt(px){
+    var at=(px-left)/(right-left)*(n-1),i=Math.max(0,Math.min(n-2,Math.floor(at)));
+    return n<2||home[i]==null||home[i+1]==null?null:y(home[i]+(home[i+1]-home[i])*(at-i));
+  }
+  function onHome(tx,ty,half){
+    for(var px=tx-half;px<=tx+half;px++){var h=homeAt(px);if(h!=null&&h>ty-14&&h<ty+5)return true}
+    return false;
+  }
   list.forEach(function(s){
     var data=hist[s.key],best=-1;
     data.forEach(function(p,i){if(p!=null&&(best<0||p>data[best]))best=i});
@@ -930,7 +957,7 @@ function marks(list,hist,x,y,time,left,right,text,add){
     var label=fmtPow(data[best])+" \u00b7 "+fmtHM(time(best)),half=label.length*3.1+3,px=x(best),py=y(data[best]);
     var tx=Math.max(left+half,Math.min(right-half,px)),ty=py-9;
     add(svg("circle",{cx:px,cy:py,r:3.5,fill:s.color,stroke:"var(--surf)","stroke-width":1.5}));
-    if(placed.some(function(o){return Math.abs(o[0]-tx)<o[2]+half+4&&Math.abs(o[1]-ty)<16}))return;
+    if(placed.some(function(o){return Math.abs(o[0]-tx)<o[2]+half+4&&Math.abs(o[1]-ty)<16})||s.id!=="home"&&onHome(tx,ty,half))return;
     placed.push([tx,ty,half]);
     text(tx,ty,"middle",label,"peak-text num").style.fill=s.color;
   });
@@ -1061,6 +1088,8 @@ function renderLogger(d){
     body.appendChild(h("div",{class:"model-panel",id:"model-panel",style:"display:none"},[
       h("div",{class:"model-pick"},[h("select",{id:"model-select","aria-label":"Inverter model"}),h("button",{type:"button",class:"btn",id:"model-use-btn",onclick:useModel},"Use this model")]),
       h("p",{class:"note",id:"model-err"},"Fixing a wrong model shows wrong values.")]));
+    body.appendChild(h("div",{id:"logger-ctrl"}));
+    body.appendChild(h("div",{class:"ctrl-msg",role:"status"}));
     body.appendChild(h("div",{class:"kv-grid",id:"logger-kv"}));
     body.appendChild(h("div",{class:"links"},[h("a",{href:"/index"},"OpenBeken"),h("a",{href:"/cfg"},"Settings"),h("a",{href:"/ota"},"Update")]));
   }
@@ -1073,6 +1102,7 @@ function renderLogger(d){
    ["MQTT",lg.mqtt,lg.mqtt==="connected"?"ok":lg.mqtt==="disconnected"?"warn":""],["History",{working:lg.behind?"Saved, not all sent to MQTT yet":"Saved on the logger",clearing:"Being erased",failed:"Memory chip is broken",no_chip:"Not saved: no memory chip"}[lg.storage],lg.storage==="failed"?"warn":""],
    ["Clock",lg.storage&&!lg.time?"Not set: no time server":null,"warn"],["Network clients",lg.clients],["Network reads",lg.client_reads],
    ["Failed reads",lg.failed==null?null:lg.failed+" ("+(100*lg.failed/Math.max(1,lg.answers+lg.failed)).toFixed(1)+"%)"],
+   ["Writes to the inverter",S.control&&S.control.enabled?S.control.writes+(S.control.writes_hour?" ("+S.control.writes_hour+" this hour)":""):null],
    ["Uptime",lg.uptime_s==null?null:fmtMin(lg.uptime_s/60)],["Free memory",lg.free_memory==null?null:Math.round(lg.free_memory/1024)+" KB"],
    ["Speed",lg.baud==null?null:lg.baud+" baud"],["Version",lg.version],["Name",lg.name]].forEach(function(x){
     if(x[1]==null)return;
@@ -1098,7 +1128,7 @@ function useModel(){
   }).catch(function(){setText("model-err","The logger did not accept this. Try again.")});
 }
 
-/* --- Battery control --- */
+/* --- Settings of the inverter --- */
 var MODES=[
   {id:"monitor",name:"Watch only",exp:"Changes nothing.",fields:[]},
   {id:"auto",name:"Automatic",exp:"Charges from the sun, supplies the house.",fields:["auto_limit"]},
@@ -1113,14 +1143,26 @@ var FIELDS={
   saver_max_power:{lo:0,hi:20000,step:100,name:"Maximum",unit:"W"},
   charge_floor:{lo:0,hi:95,step:1,name:"Top up from",unit:"%",hint:"0 = never"},
   charge_target:{lo:5,hi:100,step:1,name:"Up to",unit:"%"},
-  top_up_power:{lo:0,hi:20000,step:100,name:"Top-up power",unit:"W",hint:"0 = from the sun only"}
+  top_up_power:{lo:0,hi:20000,step:100,name:"Top-up power",unit:"W",hint:"0 = from the sun only"},
+  export_limit:{lo:0,hi:20000,step:100,name:"Most to the grid",unit:"W",hint:"0 = sell nothing"}
 };
+// The modes of the inverter itself. Its schedules are set on the inverter or in its app.
+var INVERTER_MODES=[
+  {id:"passive",name:"Passive (the logger controls the battery)",exp:"The inverter keeps to the battery mode of the logger."},
+  {id:"self_use",name:"Self use",exp:"The sun supplies the house first, then the battery, then the grid."},
+  {id:"time_of_use",name:"Time of use (by date and time)",exp:"The inverter follows the time-of-use rules stored in it."},
+  {id:"timing",name:"Timing (by time of day)",exp:"The inverter follows the charging times stored in it."},
+  {id:"peak_shaving",name:"Peak shaving",exp:"The battery keeps what is bought and sold within the limits stored in the inverter."},
+  {id:"export_first",name:"Export first",exp:"Sells to the grid before it charges the battery. Older inverters may refuse it."}
+];
+function inverterMode(id){return INVERTER_MODES.filter(function(m){return m.id===id})[0]}
 function modeOf(id){return MODES.filter(function(m){return m.id===id})[0]||MODES[0]}
 function whole(text){return/^\d{1,6}$/.test(text)?+text:null}
 // What the fields show: text, as it is typed. The direction of charging is separate from its power.
 function draftOf(c){
   var d={mode:c.mode,discharge:c.charge_power<0};
-  for(var k in FIELDS)d[k]=String(Math.abs(c[k]));
+  for(var k in FIELDS)d[k]=String(Math.abs(c[k]||0));
+  d.storage_mode=c.storage_mode||"";d.export_limit_on=!!c.export_limit_on;
   return d;
 }
 // Takes over what changed in the logger, except where the owner has changed something here
@@ -1136,6 +1178,7 @@ function fieldError(draft,k){
   if(v<f.lo||v>f.hi)return f.lo+" to "+f.hi+" "+f.unit;
   if(k==="charge_target"&&floor!=null&&v<floor+5)return"At least "+(floor+5)+" %";
   if(k==="top_up_power"&&most!=null&&v>most)return"At most the maximum";
+  if(k==="export_limit"&&v%f.step)return"In steps of "+f.step+" "+f.unit;
   return"";
 }
 // The commands that lead from what the logger has to what the owner chose. Null when a field is wrong.
@@ -1154,14 +1197,22 @@ function controlSends(draft,live){
   if(draft.mode!==live.mode)sends.push(["battery_mode",draft.mode]);
   return sends;
 }
-function button(text,onclick,cls){return h("button",{type:"button",class:"btn"+(cls?" "+cls:""),onclick:onclick},text)}
-function confirmBox(text,yes,sends){
-  return h("div",{class:"ctrl-confirm"},[h("div",{},text),h("div",{class:"b"},[
-    button(yes,function(){ctrlSend(sends)},"primary"),button("Cancel",function(){ask(null)})])]);
+// Turning it on is part of setting the watts
+function exportSends(draft,live){
+  if(!draft.export_limit_on)return live.export_limit_on?[["export_limit_on","off"]]:[];
+  if(fieldError(draft,"export_limit"))return null;
+  var watts=whole(draft.export_limit.trim());
+  return live.export_limit_on&&watts===live.export_limit?[]:[["export_limit",watts]];
 }
-function ask(what){
-  S.controlConfirm=what;renderControl();
-  var first=document.querySelector("#ctrl-body .ctrl-confirm button");
+function button(text,onclick,cls){return h("button",{type:"button",class:"btn"+(cls?" "+cls:""),onclick:onclick},text)}
+function confirmBox(text,yes,sends,later){
+  return h("div",{class:"ctrl-confirm"},[h("div",{},text),h("div",{class:"b"},[
+    button(yes,function(){ctrlSend(later?later()||[]:sends)},"primary"),button("Cancel",function(){ask(null)})])]);
+}
+// Asks in the part of the page where the button was pressed. A refusal is shown there, too.
+function ask(what,from){
+  S.controlConfirm=what;S.controlFrom=from||S.controlFrom;S.controlMsg="";renderControl();
+  var first=document.querySelector("#"+S.controlFrom+" .ctrl-confirm button");
   if(first)first.focus();
 }
 // Draws a part again only when it changed. A field that is being typed in must stay the same element.
@@ -1175,36 +1226,77 @@ function redraw(id,key,build){
 }
 function windowText(c){return c.lowest==null||c.highest==null?"":c.lowest===c.highest?fmtPow(c.highest):fmtPow(c.lowest)+" to "+fmtPow(c.highest)}
 function renderControl(){
-  var body=document.getElementById("ctrl-body"),c=S.control;
-  if(!body||!c)return;
-  if(!body.firstChild)["ctrl-top","ctrl-facts","ctrl-modes","ctrl-fields","ctrl-end"].forEach(function(id){body.appendChild(h("div",{id:id}))});
-  if(!document.getElementById("ctrl-msg"))body.appendChild(h("div",{class:"ctrl-msg",id:"ctrl-msg",role:"status"}));
+  var c=S.control;
+  if(!c||!document.getElementById("logger-ctrl"))return;
   updateDraft(c);
-  var draft=S.controlDraft,on=c.enabled,asked=S.controlConfirm;
-  ["ctrl-facts","ctrl-modes","ctrl-fields","ctrl-end"].forEach(function(id){show(id,on)});
-  redraw("ctrl-top",[on,c.condition,c.text,windowText(c),asked==="on"||asked==="passive"?asked:"",S.controlBusy],function(){return controlTop(c,asked)});
+  var draft=S.controlDraft,on=c.enabled,asked=S.controlConfirm,from=S.controlFrom,limits=windowText(c);
+  setState("bat-mode",!on?"Off":modeOf(c.mode).name+(c.condition==="stopped"?", stopped":c.condition==="not_passive"?", paused":""),on&&c.condition==="stopped");
+  setState("inv-mode",c.storage_mode||c.condition==="not_passive"?shortMode(c.storage_mode):"Unknown");
+  setState("export",!c.export_limit_on?"No limit":c.export_limit?fmtPow(c.export_limit):"Nothing is sold");
+  renderBatteryLink(c);
+  ["ctrl-modes","ctrl-fields","ctrl-end","ctrl-facts"].forEach(function(id){show(id,on)});
+  redraw("logger-ctrl",[on,asked==="off"||asked==="on"&&from==="logger-sec"?asked:"",c.mode,limits],function(){return controlSwitch(c,asked)});
+  var locked=!on&&asked==="on"?from+c.mode:"";
+  redraw("ctrl-top",[on,c.condition,c.text,limits,asked==="passive",locked],function(){return on?controlTop(c,asked):readOnly("bat-mode",c)});
+  redraw("ctrl-inv",[on,c.storage_mode,c.storage_request,asked==="mode"?draft.storage_mode:"",locked],function(){return on?inverterModePart(c,asked):readOnly("inv-mode",c)});
+  redraw("ctrl-export",[on,c.export_request,c.export_limit==null,asked==="export",locked],function(){return on?exportPart(c,asked):readOnly("export",c)});
   if(on){
-    redraw("ctrl-facts",[c.strategy,c.passive_timeout_s,c.timeout_action,c.writes,c.writes_hour],function(){return controlFacts(c)});
+    redraw("ctrl-facts",[c.strategy,c.passive_timeout_s,c.timeout_action],function(){return controlFacts(c)});
     redraw("ctrl-modes",0,controlModes);
     document.querySelectorAll("#ctrl-modes button").forEach(function(b){b.setAttribute("aria-pressed",String(b.getAttribute("data-mode")===draft.mode))});
     setText("ctrl-exp",modeOf(draft.mode).exp);
     redraw("ctrl-fields",draft.mode,function(){return controlFields(draft.mode)});
-    redraw("ctrl-end",[asked==="off",asked==="off"?windowText(c):""],function(){return controlEnd(c,asked)});
+    redraw("ctrl-end",0,controlEnd);
     updateFields();
   }
-  if(document.getElementById("ctrl-msg").textContent!==S.controlMsg)setText("ctrl-msg",S.controlMsg);
+  document.querySelectorAll(".ctrl-msg").forEach(function(e){
+    var message=e.closest("details").id===from?S.controlMsg:"";
+    if(e.textContent!==message)e.textContent=message;
+  });
+}
+function setState(id,text,warn){setText(id+"-state",text);document.getElementById(id+"-state").classList.toggle("warn",!!warn)}
+function shortMode(id){var m=inverterMode(id);return m?m.name.replace(/ \(.*/,""):"Another mode"}
+// Next to the battery: what decides over it now. That is the inverter's own mode, unless it is passive.
+function ruler(c){return c.condition==="not_passive"||c.condition!=="stopped"&&c.storage_mode&&c.storage_mode!=="passive"?"inv-mode":"bat-mode"}
+function renderBatteryLink(c){
+  var link=document.getElementById("bat-link"),stopped=c.condition==="stopped";
+  show("bat-link",c.enabled);
+  setText("bat-link-text",ruler(c)==="inv-mode"?shortMode(c.storage_mode):modeOf(c.mode).name+(stopped?" stopped":""));
+  link.setAttribute("aria-label",document.getElementById("bat-link-text").textContent+": open the setting");
+  link.classList.toggle("warn",stopped);
+}
+function openRuler(){
+  var box=document.getElementById(ruler(S.control));
+  box.open=true;
+  box.scrollIntoView({block:"center"});
+  box.querySelector("summary").focus({preventScroll:true});
+}
+// Whether the logger may change the inverter at all
+function askOn(from,c){
+  return S.controlConfirm==="on"&&S.controlFrom===from?confirmBox("The logger may then change the inverter. "+(c.mode==="monitor"?"It changes nothing until you choose something."
+    :"It goes on with the battery mode \u201c"+modeOf(c.mode).name+"\u201d at once. Make sure nothing else controls the battery."),"Allow changes",[["control","on"]]):null;
+}
+function readOnly(id,c){
+  return[h("div",{class:"ctrl-row"},[h("div",{class:"ctrl-status"},"The logger only reads the inverter."),button("Allow changes",function(){ask("on",id)},"allow")]),askOn(id,c)];
+}
+function controlSwitch(c,asked){
+  var on=c.enabled,limits=windowText(c);
+  return[h("div",{class:"model-row"},[h("span",{class:"lbl"},"Changes to the inverter"),h("b",{},on?"Allowed":"Not allowed"),
+      button(on?"Stop":"Allow",function(){ask(on?"off":"on","logger-sec")},"switch")]),
+    askOn("logger-sec",c),
+    on&&asked==="off"?confirmBox("The logger then only reads. The inverter keeps its mode, its export limit and the last battery limits"+(limits?" ("+limits+")":"")+".","Stop changes",[["control","off"]]):null];
+}
+function controlText(c){
+  var cond=c.condition,limits=windowText(c);
+  return cond==="active"?"Active"+(limits?" ("+limits+")":""):cond==="waiting"?"Waiting for the inverter":cond==="monitoring"?"Watching only"
+    :cond==="not_passive"?"The inverter is not in passive mode":c.text||"";
 }
 function controlTop(c,asked){
-  if(!c.enabled)return[
-    h("div",{class:"ctrl-row"},[h("div",{class:"ctrl-status"},[icon("dot",16),h("span",{},"Off")]),button("Turn on",function(){ask("on")},"primary")]),
-    asked==="on"?confirmBox("The logger will change the inverter's battery limits. Make sure nothing else controls the battery.","Turn on",[["control","on"]]):null];
-  var cond=c.condition,warn=cond==="not_passive"||cond==="stopped",limits=windowText(c);
-  var text=cond==="active"?"Active"+(limits?" ("+limits+")":""):cond==="waiting"?"Waiting for the inverter":cond==="monitoring"?"Watching only"
-    :cond==="not_passive"?"The inverter is not in passive mode":c.text||"";
+  var cond=c.condition,warn=cond==="not_passive"||cond==="stopped";
   return[h("div",{class:"ctrl-row"},[
-      h("div",{class:"ctrl-status"+(warn?" warn":"")},[icon(warn?"warn":cond==="active"?"check":"dot",16),h("span",{},text)]),
-      cond==="not_passive"?button("Switch to passive mode",function(){ask("passive")}):null,
-      cond==="stopped"?button("Start again",function(){ctrlSend([["battery_mode",S.control.mode]])}):null]),
+      h("div",{class:"ctrl-status"+(warn?" warn":"")},[icon(warn?"warn":cond==="active"?"check":"dot",16),h("span",{},controlText(c))]),
+      cond==="not_passive"?button("Switch to passive mode",function(){ask("passive","bat-mode")}):null,
+      cond==="stopped"?button("Start again",function(){S.controlFrom="bat-mode";ctrlSend([["battery_mode",S.control.mode]])}):null]),
     asked==="passive"&&cond==="not_passive"?confirmBox("Switch the inverter to passive mode so the logger can control the battery.","Switch to passive",[["storage_mode","passive"]]):null];
 }
 // How the inverter is kept to it: who follows the sun, how long an order lasts, and what that costs in writes
@@ -1217,7 +1309,6 @@ function controlFacts(c){
   if(strategy)add("fact-strategy","Saver strategy",strategy[0],strategy[1]);
   if(t!=null)add("fact-timeout","Passive timeout",t===0?"None":fmtMin(t/60)+(c.timeout_action==="standby"?", then standby":c.timeout_action==="previous"?", then as before":""),
     t===0?"The inverter keeps the last limits for good, so nothing has to be repeated.":"The inverter drops limits that are not repeated. The logger repeats them twice as often.");
-  add("fact-writes","Writes",c.writes+(c.writes_hour?" ("+c.writes_hour+" this hour)":""),"Orders sent to the inverter since the logger started");
   return[h("div",{class:"kv-grid"},facts)];
 }
 function controlModes(){
@@ -1232,7 +1323,33 @@ function controlFields(mode){
       return h("button",{type:"button","data-discharge":String(x[1]),onclick:function(){S.controlDraft.discharge=x[1];updateFields()}},x[0])}))]));
   return fields.length?[h("div",{class:"ctrl-set"},fields)]:[];
 }
-function controlField(k){
+var REQUESTS={waiting:"Sending it to the inverter\u2026",refused:"The inverter refused it.",cancelled:"Cancelled.",no_answer:"The inverter did not answer.",too_many_writes:"Too many writes. Try again later."};
+function requestText(request){return REQUESTS[request]?h("div",{class:"ctrl-exp",role:"status"},REQUESTS[request]):null}
+function inverterModePart(c,asked){
+  var draft=S.controlDraft,wanted=inverterMode(draft.storage_mode);
+  var select=h("select",{id:"inv-select","aria-label":"Inverter mode",onchange:function(){S.controlConfirm=null;S.controlDraft.storage_mode=select.value;renderControl()}},
+    (inverterMode(c.storage_mode)?[]:[h("option",{value:""},"Another mode")]).concat(INVERTER_MODES.map(function(m){return h("option",{value:m.id},m.name)})));
+  return[h("div",{class:"model-pick"},[select,button("Change",function(){ask("mode","inv-mode")},"mode-apply")]),
+    h("div",{class:"ctrl-exp",id:"inv-exp"}),
+    asked==="mode"&&wanted?confirmBox(wanted.id==="passive"?"The logger then controls the battery again."
+      :"The battery mode of the logger pauses until the inverter is in passive mode again.","Change to "+shortMode(wanted.id),[["storage_mode",wanted.id]]):null,
+    requestText(c.storage_request)];
+}
+function exportPart(c,asked){
+  return[h("div",{class:"ctrl-set"},[h("div",{class:"ctrl-field"},[h("span",{class:"name"},"Selling to the grid"),
+      h("div",{class:"ctrl-toggle",role:"group","aria-label":"Selling to the grid"},[["No limit",false],["Limited",true]].map(function(x){
+        return h("button",{type:"button","data-export":String(x[1]),onclick:function(){S.controlDraft.export_limit_on=x[1];updateFields()}},x[0])}))]),
+      controlField("export_limit",askExport)]),
+    h("div",{class:"ctrl-actions"},[button("Change",askExport,"export-apply")]),
+    asked==="export"?confirmBox("This changes a setting of the inverter, which it keeps also without the logger. Do not lift a limit that your grid operator demands.",
+      "Change the limit",null,function(){return exportSends(S.controlDraft,S.control)}):null,
+    requestText(c.export_request)];
+}
+function askExport(){
+  var sends=exportSends(S.controlDraft,S.control);
+  if(sends&&sends.length&&S.control.export_request!=="waiting")ask("export","export");
+}
+function controlField(k,enter){
   var f=FIELDS[k],input=h("input",{type:"text",inputmode:"numeric",autocomplete:"off",maxlength:"6",id:"in-"+k,"aria-label":f.name,"aria-describedby":"hint-"+k,class:"num"});
   function step(by){
     var v=whole(input.value.trim())||0;
@@ -1243,7 +1360,7 @@ function controlField(k){
   input.addEventListener("input",function(){S.controlDraft[k]=input.value;updateFields()});
   input.addEventListener("keydown",function(e){
     if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault();step(e.key==="ArrowUp"?1:-1)}
-    else if(e.key==="Enter")ctrlApply();
+    else if(e.key==="Enter")(enter||ctrlApply)();
   });
   function stepper(sign,word,by){return h("button",{type:"button",class:"step","aria-label":word+": "+f.name,onclick:function(){step(by)}},sign)}
   return h("div",{class:"ctrl-field","data-field":k},[h("label",{class:"name","for":"in-"+k},f.name),
@@ -1252,7 +1369,7 @@ function controlField(k){
 // Everything that depends on what is typed, without touching the element that is typed in
 function updateFields(){
   var draft=S.controlDraft,sends=controlSends(draft,S.control);
-  document.querySelectorAll("#ctrl-fields [data-field]").forEach(function(e){
+  document.querySelectorAll(".setting [data-field]").forEach(function(e){
     var k=e.getAttribute("data-field"),input=e.querySelector("input"),error=fieldError(draft,k);
     if(input.value!==draft[k])input.value=draft[k];
     input.setAttribute("aria-invalid",String(!!error));
@@ -1262,14 +1379,20 @@ function updateFields(){
   document.querySelectorAll("#ctrl-fields [data-discharge]").forEach(function(b){b.setAttribute("aria-pressed",String(b.getAttribute("data-discharge")===String(draft.discharge)))});
   var apply=document.querySelector("#ctrl-end .apply");
   if(apply)apply.disabled=!sends||!sends.length||S.controlBusy;
+  var c=S.control,limit=exportSends(draft,c),mode=document.getElementById("inv-select");
+  if(!mode)return;
+  if(mode.value!==draft.storage_mode)mode.value=draft.storage_mode;
+  setText("inv-exp",(inverterMode(draft.storage_mode)||{exp:"The inverter is in a mode that the logger does not offer."}).exp);
+  document.querySelector("#ctrl-inv .mode-apply").disabled=!draft.storage_mode||draft.storage_mode===c.storage_mode||S.controlBusy||c.storage_request==="waiting";
+  document.querySelectorAll("#ctrl-export [data-export]").forEach(function(b){b.setAttribute("aria-pressed",String(b.getAttribute("data-export")===String(draft.export_limit_on)))});
+  document.querySelectorAll("#ctrl-export [data-field]").forEach(function(e){e.style.display=draft.export_limit_on?"":"none"});
+  apply=document.querySelector("#ctrl-export .export-apply");
+  if(apply)apply.disabled=!limit||!limit.length||S.controlBusy||c.export_request==="waiting";
 }
-function controlEnd(c,asked){
-  var limits=windowText(c);
-  return[h("div",{class:"ctrl-actions"},[button("Apply",ctrlApply,"primary apply"),button("Turn off",function(){ask("off")},"off")]),
-    asked==="off"?confirmBox("The inverter keeps the last battery limits"+(limits?" ("+limits+")":"")+".","Turn off",[["control","off"]]):null];
-}
+function controlEnd(){return[h("div",{class:"ctrl-actions"},button("Apply",ctrlApply,"primary apply"))]}
 function ctrlApply(){
   var sends=controlSends(S.controlDraft,S.control);
+  S.controlFrom="bat-mode";
   if(sends)ctrlSend(sends);
 }
 function ctrlSend(sends){

@@ -29,7 +29,7 @@ SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "unknown", "table-only", "fresh", "first-hour", "hot", "unreachable",
           "control-off", "control-active-saver", "control-charge",
           "control-not-passive", "control-stopped", "control-refuse",
-          "control-topup", "control-loop", "all-sources"]
+          "control-topup", "control-loop", "control-limited", "control-other-mode", "all-sources"]
 
 STATE = {"scene": "day", "start": time.time(), "chosen": None}
 
@@ -63,18 +63,31 @@ CONTROL_SCENES = {
                        "condition": "active", "text": "Active", "lowest": 3000, "highest": 3000, "writes": 12},
     "control-not-passive": {"state": {"enabled": True, "mode": "auto"}, "condition": "not_passive",
                             "text": "The inverter is not in passive mode, so nothing is written",
-                            "storage_mode": "self_use"},
+                            "inverter": {"storage_mode": "self_use"}},
     "control-stopped": {"state": SAVER, "condition": "stopped", "text": "Stopped. The last battery window stays in force",
                         "reason": "refused", "writes": 3, "lowest": 0, "highest": 20000},
     "control-topup": {"state": SAVER, "condition": "active", "text": "Active", "strategy": "topup",
                       "lowest": 2000, "highest": 20000, "writes": 2},
     "control-loop": {"state": SAVER, "condition": "active", "text": "Active", "strategy": "loop", "lowest": 600, "highest": 600,
                      "writes": 31, "passive_timeout_s": 3600, "timeout_action": "previous"},
+    "control-limited": {"state": SAVER, "condition": "active", "text": "Active", "lowest": 0, "highest": 20000, "writes": 2,
+                        "inverter": {"export_limit_on": True, "export_limit": 5000}, "export_request": "done"},
+    "control-other-mode": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
+                           "inverter": {"storage_mode": None}, "export_request": "refused"},
     "control-refuse": {"state": {"enabled": True, "mode": "monitor"}, "refuse_all": True},
 }
 
+# What the inverter holds, after the scene's own
+INVERTER_MODES = ("self_use", "time_of_use", "timing", "passive", "peak_shaving", "export_first")
+INVERTER_DEFAULTS = {"storage_mode": "passive", "export_limit_on": False, "export_limit": 0}
+INVERTER_STATE = {}
+
 CONTROL_STATE = dict(CONTROL_DEFAULTS)
 CONTROL_STATE["writes"] = 0
+
+
+def inverter_state(scene):
+    return {**INVERTER_DEFAULTS, **CONTROL_SCENES.get(scene, {}).get("inverter", {}), **INVERTER_STATE}
 
 
 def control_is_valid(s):
@@ -101,7 +114,9 @@ def open_scene(scene):
     """Starts it from the beginning: what was changed in another one must not be left over."""
     STATE.update(scene=scene, chosen=None)
     CONTROL_STATE.clear()
+    INVERTER_STATE.clear()
     CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0)
+    CONTROL_STATE.update(CONTROL_SCENES.get(scene, {}).get("state", {}))
 
 
 def apply_control_command(key, value):
@@ -122,9 +137,19 @@ def apply_control_command(key, value):
             return False
         changed["mode"] = value
     elif key == "storage_mode":
-        if value != "passive":
+        if value not in INVERTER_MODES:
             return False
-        # mock: just accept
+        INVERTER_STATE.update(storage_mode=value)
+        return True
+    elif key == "export_limit":
+        if not value.isdigit() or int(value) > MOST_WATTS or int(value) % 100:
+            return False
+        INVERTER_STATE.update(export_limit_on=True, export_limit=int(value))
+        return True
+    elif key == "export_limit_on":
+        if value not in ("on", "off") or (value == "on" and not inverter_state(scene)["export_limit"]):
+            return False
+        INVERTER_STATE.update(export_limit_on=value == "on")
         return True
     else:
         # Number settings
@@ -157,15 +182,16 @@ def control_json(scene):
     """Return the /solar/control.json payload for the scene."""
     state = dict(CONTROL_STATE)
     sc = dict(CONTROL_SCENES.get(scene, {}))
-    state.update(sc.pop("state", {}))
+    sc.pop("state", None)
     sc.pop("refuse_all", None)
+    sc.pop("inverter", None)
     writes = sc.pop("writes", 0)
     out = {key: state[key] for key in CONTROL_DEFAULTS}
     out.update(condition="monitoring" if state["enabled"] else "off", text=TEXT_MONITORING if state["enabled"] else TEXT_OFF,
-               writes_hour=writes, writes=writes, storage_mode="passive")
+               writes_hour=writes, writes=writes, **{k: v for k, v in inverter_state(scene).items() if v is not None})
     if state["enabled"]:
         out["passive_timeout_s"] = 0
-    out.update(sc)
+        out.update(sc)
     return out
 
 

@@ -6,7 +6,7 @@ namespace inverter {
 
 namespace {
 
-enum : size_t { BatteryModeEntity, StorageModeEntity, TextEntity, StrategyEntity, TimeoutEntity, FirstNumber };
+enum : size_t { BatteryModeEntity, StorageModeEntity, TextEntity, StrategyEntity, TimeoutEntity, ExportSwitch, ExportLimit, FirstNumber };
 
 bool isSensor(size_t index) { return index == TextEntity || index == StrategyEntity || index == TimeoutEntity; }
 
@@ -19,6 +19,8 @@ const char* nameOf(size_t index)
 		case TextEntity: return "Battery control";
 		case StrategyEntity: return "Battery saver strategy";
 		case TimeoutEntity: return "Passive timeout";
+		case ExportSwitch: return "Limit grid export";
+		case ExportLimit: return "Grid export limit";
 		default: return numberSettings()[index - FirstNumber].name;
 	}
 }
@@ -40,7 +42,9 @@ size_t controlEntityCount() { return FirstNumber + numberSettings().size(); }
 
 const char* controlEntityComponent(size_t index)
 {
-	return isSensor(index) ? "sensor" : index < FirstNumber ? "select" : "number";
+	if(index == ExportSwitch)
+		return "switch";
+	return isSensor(index) ? "sensor" : index < ExportLimit ? "select" : "number";
 }
 
 const char* controlEntityKey(size_t index)
@@ -52,6 +56,8 @@ const char* controlEntityKey(size_t index)
 		case TextEntity: return "control";
 		case StrategyEntity: return "strategy";
 		case TimeoutEntity: return "passive_timeout_s";
+		case ExportSwitch: return "export_limit_on";
+		case ExportLimit: return "export_limit";
 		default: return numberSettings()[index - FirstNumber].key;
 	}
 }
@@ -63,7 +69,9 @@ void writeControlDiscovery(const Monitor& monitor, size_t index, const Device& d
 	const char* const member = memberOf(index);
 	out.addFormat("{\"name\":\"%s\",\"uniq_id\":\"%s_control_%s\",\"~\":\"", nameOf(index), device.id, key);
 	out.addSafe(device.baseTopic);
-	out.addFormat("\",\"stat_t\":\"~/inverter/control\",\"val_tpl\":\"{{value_json.%s}}\"", member);
+	out.add("\",\"stat_t\":\"~/inverter/control\"");
+	if(index != ExportSwitch && index != ExportLimit)
+		out.addFormat(",\"val_tpl\":\"{{value_json.%s}}\"", member);
 	if(!isSensor(index))
 		out.addFormat(",\"cmd_t\":\"~/inverter/set/%s\"", key);
 	if(index == BatteryModeEntity || index == StorageModeEntity)
@@ -78,6 +86,11 @@ void writeControlDiscovery(const Monitor& monitor, size_t index, const Device& d
 		out.add("]");
 	if(index == TimeoutEntity)
 		out.add(",\"unit_of_meas\":\"s\"");
+	if(index == ExportSwitch)
+		out.add(",\"val_tpl\":\"{{('on' if value_json.export_limit_on else 'off') if value_json.export_limit_on is defined else None}}\",\"pl_on\":\"on\",\"pl_off\":\"off\"");
+	if(index == ExportLimit)
+		out.addFormat(",\"val_tpl\":\"{{value_json.export_limit|default(None)}}\",\"min\":0,\"max\":%ld,\"step\":%ld,\"mode\":\"box\",\"unit_of_meas\":\"W\"", static_cast<long>(ControlWrite::MostWatts),
+			static_cast<long>(ControlWrite::ExportLimitStep));
 	if(number)
 		out.addFormat(",\"min\":%ld,\"max\":%ld,\"step\":%ld,\"mode\":\"box\",\"unit_of_meas\":\"%s\"", static_cast<long>(number->lowest),
 			static_cast<long>(number->highest), static_cast<long>(number->step), number->unit);

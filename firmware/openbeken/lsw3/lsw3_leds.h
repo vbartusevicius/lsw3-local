@@ -9,6 +9,7 @@ typedef struct
 	bool ownNetwork, wifi, mqttWanted, mqtt;
 	InverterLink link;
 	bool inverterFault, deviceProblem;
+	bool willReset;			// the button was held long enough: let go now
 	unsigned int rounds;	// of the main program, one a second
 	unsigned int answers;	// from the inverter, ever
 } LedInputs;

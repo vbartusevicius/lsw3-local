@@ -94,3 +94,9 @@
   16-bit checksum, so records now have 32 bits. Not written to a real chip.
 - A review found that a larger MQTT buffer took half of the network's memory, that sending again could break its own connection,
   and that OpenBeken's seconds run slow. All fixed, and tested with slow and breaking connections.
+- **First write to a real inverter.** The owner asked for charging with 2 kW, and the page then showed the battery charging with
+  2 kW. So the USB port accepts writes.
+- After an update the logger reported that saving works on its real second chip, and that its clock is set. It then held the
+  battery saver's window 0 to 2000 W without a new write, because the inverter already had it.
+- Built the button (1 s restarts, 12 s resets the settings), the export limit and the choice of the inverter's mode. Tested in
+  software only.

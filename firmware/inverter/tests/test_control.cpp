@@ -33,7 +33,7 @@ static SimulatedInverter deye()
 struct Bench
 {
 	explicit Bench(SimulatedInverter& inverter, Millis start = 0, ProfileList profiles = detectableProfiles())
-		: inverter(inverter), now(start), monitor(inverter, profiles), control(monitor), storage(control, monitor)
+		: inverter(inverter), now(start), monitor(inverter, profiles), control(monitor), storage(control, monitor), exportLimit(control, monitor)
 	{
 		monitor.start(now);
 	}
@@ -46,6 +46,7 @@ struct Bench
 			if(inverter.time() % Second == 0)
 			{
 				storage.tick(now);
+				exportLimit.tick(now);
 				control.tick(now);
 			}
 		}
@@ -60,6 +61,7 @@ struct Bench
 	Monitor monitor;
 	BatteryControl control;
 	StorageModeControl storage;
+	ExportLimitControl exportLimit;
 };
 
 static ControlSettings settingsFor(BatteryMode mode)
@@ -1337,7 +1339,7 @@ static std::string reportOf(const Bench& bench)
 {
 	char buffer[1024];
 	Text text(buffer, sizeof(buffer));
-	writeControl(bench.control, bench.storage, bench.monitor, text);
+	writeControl(bench.control, bench.storage, bench.exportLimit, bench.monitor, text);
 	CHECK(text.fits());
 	if(getenv("SHOW_JSON"))
 		printf("JSON %s\n", buffer);
@@ -1391,7 +1393,7 @@ static void reportsAreJson()
 		if(getenv("SHOW_JSON"))
 			printf("JSON %s\n", buffer);
 	}
-	CHECK(keys.size() == 11 && keys.count("strategy") && keys.count("passive_timeout_s") && keys.count("battery_mode") && keys.count("storage_mode") && keys.count("control") && keys.count("top_up_power"));
+	CHECK(keys.size() == 13 && keys.count("export_limit") && keys.count("export_limit_on") && keys.count("strategy") && keys.count("passive_timeout_s") && keys.count("battery_mode") && keys.count("storage_mode") && keys.count("control") && keys.count("top_up_power"));
 }
 
 static void onlyOwnRequestsCount()
@@ -1445,14 +1447,14 @@ static void storageModeOnRequest()
 	bench.control.apply(settingsFor(BatteryMode::Standby));
 	bench.run(Minute);
 	CHECK(bench.writes() == 1);
-	CHECK(bench.storage.request(StorageMode::Passive) && bench.storage.result() == StorageResult::Done);	// it is
+	CHECK(bench.storage.request(StorageMode::Passive) && bench.storage.result() == ChangeResult::Done);	// it is
 	bench.run(Minute);
 	CHECK(bench.writes() == 1);
-	CHECK(bench.storage.request(StorageMode::SelfUse) && bench.storage.result() == StorageResult::Waiting);
+	CHECK(bench.storage.request(StorageMode::SelfUse) && bench.storage.result() == ChangeResult::Waiting);
 	CHECK(bench.storage.request(StorageMode::SelfUse) && !bench.storage.request(StorageMode::Timing));	// one at a time
 	bench.control.apply(charging(700));		// not for a mode that is on its way out
 	bench.run(3 * Second);
-	CHECK(bench.storage.result() == StorageResult::Done && inverter.registers[0x1110] == 0);
+	CHECK(bench.storage.result() == ChangeResult::Done && inverter.registers[0x1110] == 0);
 	bench.run(Hour);
 	CHECK(bench.writes() == 2 && isModeWrite(bench.last(), StorageMode::SelfUse) && bench.condition() == Condition::NotPassive);
 	CHECK(bench.control.report().writesSinceStart == 2);
@@ -1468,7 +1470,7 @@ static void storageModeOnRequest()
 	inverter.refuseAll = true;
 	CHECK(bench.storage.request(StorageMode::Timing));
 	bench.run(Hour);
-	CHECK(bench.writes() == 7 && bench.storage.result() == StorageResult::Refused);
+	CHECK(bench.writes() == 7 && bench.storage.result() == ChangeResult::Refused);
 }
 
 static void storageModeWhenNotPossible()
@@ -1486,7 +1488,7 @@ static void storageModeWhenNotPossible()
 	inverter.refusedReads = { 0x1110 };
 	bench.run(5 * Minute);
 	CHECK(bench.monitor.link() == Link::Online && !bench.storage.request(StorageMode::SelfUse));	// nobody knows its mode
-	CHECK(bench.writes() == 0 && bench.storage.result() == StorageResult::None);
+	CHECK(bench.writes() == 0 && bench.storage.result() == ChangeResult::None);
 	Bench second(other);
 	second.control.apply(settingsFor(BatteryMode::Auto));
 	second.run(Minute);
@@ -1501,7 +1503,7 @@ static void storageModeWhenNotPossible()
 	third.control.apply(ControlSettings());
 	third.storage.cancel();
 	third.run(Hour);
-	CHECK(third.writes() == 0 && third.storage.result() == StorageResult::Cancelled);
+	CHECK(third.writes() == 0 && third.storage.result() == ChangeResult::Cancelled);
 }
 
 static void storageModeWithLostMessages()
@@ -1518,20 +1520,20 @@ static void storageModeWithLostMessages()
 		SimulatedInverter inverter = sofar();
 		inverter.loseReplies = 1;	// it did change
 		Bench bench(inverter);
-		CHECK(changed(inverter, bench) == 1 && bench.storage.result() == StorageResult::Done);
+		CHECK(changed(inverter, bench) == 1 && bench.storage.result() == ChangeResult::Done);
 	}
 	{
 		SimulatedInverter inverter = sofar();
 		inverter.loseRequests = 1;	// it did not
 		Bench bench(inverter);
-		CHECK(changed(inverter, bench) == 2 && bench.storage.result() == StorageResult::Done && inverter.registers[0x1110] == 0);
+		CHECK(changed(inverter, bench) == 2 && bench.storage.result() == ChangeResult::Done && inverter.registers[0x1110] == 0);
 		CHECK(inverter.writes[1].at - inverter.writes[0].at >= StorageModeControl::ReadAgain);
 	}
 	{
 		SimulatedInverter inverter = sofar();
 		inverter.loseRequests = 100;
 		Bench bench(inverter);
-		CHECK(changed(inverter, bench) == 2 && bench.storage.result() == StorageResult::NoAnswer);
+		CHECK(changed(inverter, bench) == 2 && bench.storage.result() == ChangeResult::NoAnswer);
 	}
 	for(const bool carriedOut : { false, true })	// the inverter goes away with the question
 	{
@@ -1548,7 +1550,7 @@ static void storageModeWithLostMessages()
 		CHECK(bench.monitor.link() == Link::Silent);
 		inverter.on = true;
 		bench.run(5 * Minute);
-		CHECK(bench.writes() == (carriedOut ? 1u : 2u) && bench.storage.result() == StorageResult::Done && inverter.registers[0x1110] == 0);
+		CHECK(bench.writes() == (carriedOut ? 1u : 2u) && bench.storage.result() == ChangeResult::Done && inverter.registers[0x1110] == 0);
 	}
 	{
 		SimulatedInverter inverter = sofar();	// turned off while waiting for the registers: no second try
@@ -1560,7 +1562,7 @@ static void storageModeWithLostMessages()
 		bench.run(10 * Second);
 		bench.control.apply(ControlSettings());
 		bench.run(Hour);
-		CHECK(bench.writes() == 1 && bench.storage.result() == StorageResult::Cancelled);
+		CHECK(bench.writes() == 1 && bench.storage.result() == ChangeResult::Cancelled);
 	}
 	{
 		SimulatedInverter inverter = sofar();	// somebody else changed it in the meantime: leave it
@@ -1572,7 +1574,7 @@ static void storageModeWithLostMessages()
 		bench.run(5 * Second);
 		inverter.set(0x1110, { 2 });
 		bench.run(Hour);
-		CHECK(bench.writes() == 1 && bench.storage.result() == StorageResult::NoAnswer);
+		CHECK(bench.writes() == 1 && bench.storage.result() == ChangeResult::NoAnswer);
 	}
 }
 
@@ -1595,7 +1597,7 @@ static void storageModeAndWindowTakeTurns()
 		CHECK(bench.storage.request(StorageMode::ExportFirst));
 		bench.run(10 * Minute);
 		CHECK(bench.writes() == (head ? 3u : 2u) && isModeWrite(bench.last(), StorageMode::ExportFirst));
-		CHECK(bench.storage.result() == StorageResult::Done && bench.condition() == Condition::NotPassive);
+		CHECK(bench.storage.result() == ChangeResult::Done && bench.condition() == Condition::NotPassive);
 		CHECK(bench.control.report().lastWrite == WriteState::Confirmed);
 	}
 	// Each gets its own result: the mode is refused, the window is not
@@ -1610,7 +1612,7 @@ static void storageModeAndWindowTakeTurns()
 		bench.run(25);
 	inverter.refuseAll = false;
 	bench.run(Minute);
-	CHECK(bench.storage.result() == StorageResult::Refused && bench.writes() == 3 && bench.last().is(900, 900));
+	CHECK(bench.storage.result() == ChangeResult::Refused && bench.writes() == 3 && bench.last().is(900, 900));
 	CHECK(bench.condition() == Condition::Active && bench.control.report().lastWrite == WriteState::Confirmed);
 }
 
@@ -1627,16 +1629,139 @@ static void storageModeSharesTheBudget()
 	}
 	CHECK(bench.storage.request(StorageMode::SelfUse));
 	bench.run(Minute);
-	CHECK(bench.writes() == 20 && bench.storage.result() == StorageResult::TooManyWrites && bench.control.report().writesLastHour == 20);
+	CHECK(bench.writes() == 10 && bench.storage.result() == ChangeResult::TooManyWrites && bench.control.report().writesLastHour == 10);
+	exportWritesAllowed = true;
+	CHECK(bench.exportLimit.limit(700));
+	bench.run(Minute);
+	CHECK(bench.writes() == 10 && bench.exportLimit.result() == ChangeResult::TooManyWrites);
+	exportWritesAllowed = false;
 	inverter.set(0x1110, { 3 });
 	bench.run(Minute);
-	bench.control.apply(charging(100));
-	bench.run(Minute);
-	CHECK(bench.writes() == 20 && bench.control.report().reason == Reason::TooManyWrites);
+	for(int watts = 100; watts <= 1100; watts += 100)	// the other half is for the battery
+	{
+		bench.control.apply(charging(watts));
+		bench.run(20 * Second);
+		CHECK(bench.writes() == (watts <= 1000 ? 10u + static_cast<size_t>(watts) / 100 : 20u));
+	}
+	CHECK(bench.control.report().reason == Reason::TooManyWrites);
 	bench.run(Hour);
 	CHECK(bench.storage.request(StorageMode::SelfUse));
 	bench.run(Minute);
 	CHECK(bench.writes() == 21);
+}
+
+// ---- The export limit
+
+static bool isLimitWrite(const RecordedWrite& write, uint16_t on, uint16_t steps)
+{
+	return write.start == 0x1023 && write.values == std::vector<uint16_t>{ on, steps };
+}
+
+static void exportLimitOnRequest()
+{
+	exportWritesAllowed = true;
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	const auto command = [&bench](const char* key, const char* value) { return commandExportLimit(key, value, bench.exportLimit); };
+	bench.run(Minute);
+	CHECK(!command("export_limit", "5000") && reportOf(bench).find("\"export_limit_on\":false,\"export_limit\":0") != std::string::npos);	// off
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	for(const char* bad : { "", "off", "on", "-100", "150", "20100", "5000.0", "5000 " })
+		CHECK(!command("export_limit", bad));
+	CHECK(!command("export_limit_on", "1") && !command("export_limit_on", "") && !command("export_limitX", "5000"));
+	CHECK(!command("export_limit_on", "on"));	// with 0 W nobody would expect what it does
+	CHECK(command("export_limit_on", "off") && bench.exportLimit.result() == ChangeResult::Done);	// it is
+	bench.run(Hour);
+	CHECK(bench.writes() == 0);
+	CHECK(command("export_limit", "5000") && bench.exportLimit.result() == ChangeResult::Waiting);
+	bench.run(Hour);
+	CHECK(bench.writes() == 1 && isLimitWrite(bench.last(), 1, 50) && bench.exportLimit.result() == ChangeResult::Done);
+	CHECK(reportOf(bench).find("\"export_limit_on\":true,\"export_limit\":5000,\"export_request\":\"done\"") != std::string::npos);
+	CHECK(command("export_limit", "5000"));	// again: nothing to do
+	CHECK(command("export_limit_on", "off"));
+	bench.run(Minute);
+	CHECK(bench.writes() == 2 && isLimitWrite(bench.last(), 0, 50));
+	CHECK(command("export_limit_on", "on"));
+	bench.run(Minute);
+	CHECK(command("export_limit", "0"));	// no export at all, asked for clearly
+	bench.run(Minute);
+	CHECK(bench.writes() == 4 && isLimitWrite(inverter.writes[2], 1, 50) && isLimitWrite(bench.last(), 1, 0));
+	inverter.refuseAll = true;
+	CHECK(command("export_limit", "300"));
+	bench.run(Hour);
+	CHECK(bench.writes() == 5 && bench.exportLimit.result() == ChangeResult::Refused);
+	inverter.refuseAll = false;
+	inverter.set(0x1023, { 2, 40 });	// a kind of limit that nobody here knows: hands off
+	bench.run(Minute);
+	CHECK(!command("export_limit", "300") && !command("export_limit_on", "off") && reportOf(bench).find("export_limit") == std::string::npos);
+	inverter.refusedReads = { 0x1023 };
+	bench.run(5 * Minute);
+	CHECK(bench.monitor.link() == Link::Online && !command("export_limit", "300") && bench.writes() == 5);
+	exportWritesAllowed = false;
+}
+
+// The registers are read only every 30 seconds. Until then the old limit must not come back.
+static void exportLimitTwiceInARow()
+{
+	exportWritesAllowed = true;
+	for(const int32_t watts : { 3000, 0 })
+		for(Millis wait = 0; wait < 35 * Second; wait += Second)	// wherever the reading is just then
+		{
+			SimulatedInverter inverter = sofar();
+			inverter.set(0x1023, { 0, 50 });
+			Bench bench(inverter);
+			bench.control.apply(settingsFor(BatteryMode::Monitor));
+			bench.run(Minute + wait);
+			CHECK(bench.exportLimit.limit(watts));
+			while(bench.exportLimit.result() == ChangeResult::Waiting)
+				bench.run(25);
+			bool on;
+			int32_t held;
+			CHECK(bench.exportLimit.stored(on, held) && on && held == watts);
+			CHECK(bench.exportLimit.turn(true));
+			bench.run(5 * Second);
+			CHECK(bench.writes() == 1 && bench.exportLimit.turn(false));
+			bench.run(5 * Minute);
+			CHECK(bench.writes() == 2 && isLimitWrite(bench.last(), 0, static_cast<uint16_t>(watts / 100)));
+		}
+	exportWritesAllowed = false;
+}
+
+// Both words arrive or none. A lost answer is cleared up by reading, and the battery does not wait for that.
+static void exportLimitWithLostMessages()
+{
+	exportWritesAllowed = true;
+	for(const bool carriedOut : { false, true })
+	{
+		SimulatedInverter inverter = sofar();
+		Bench bench(inverter);
+		bench.control.apply(charging(500));
+		bench.run(Minute);
+		(carriedOut ? inverter.loseReplies : inverter.loseRequests) = 1;
+		CHECK(bench.exportLimit.limit(3000));
+		while(bench.writes() < 2)
+			bench.run(25);
+		bench.run(5 * Second);
+		bench.control.apply(charging(900));
+		bench.run(10 * Second);
+		CHECK(bench.writes() == 3 && bench.last().is(900, 900));
+		bench.run(20 * Minute);
+		CHECK(bench.writes() == (carriedOut ? 3u : 4u) && bench.exportLimit.result() == ChangeResult::Done);
+		CHECK(inverter.registers[0x1023] == 1 && inverter.registers[0x1024] == 30);
+	}
+	SimulatedInverter inverter = sofar();	// together with another storage mode: one after the other
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	bench.run(Minute);
+	CHECK(bench.exportLimit.limit(3000) && bench.storage.request(StorageMode::SelfUse));
+	bench.run(5 * Minute);
+	CHECK(bench.writes() == 2 && inverter.registers[0x1024] == 30 && inverter.registers[0x1110] == 0);
+	CHECK(bench.exportLimit.result() == ChangeResult::Done && bench.storage.result() == ChangeResult::Done);
+	CHECK(bench.exportLimit.limit(4000));	// turned off in between
+	bench.control.apply(ControlSettings());
+	bench.run(Hour);
+	CHECK(bench.writes() == 2 && bench.exportLimit.result() == ChangeResult::Cancelled);
+	exportWritesAllowed = false;
 }
 
 int main()
@@ -1694,11 +1819,14 @@ int main()
 	storageModeWithLostMessages();
 	storageModeAndWindowTakeTurns();
 	storageModeSharesTheBudget();
+	exportLimitOnRequest();
+	exportLimitTwiceInARow();
+	exportLimitWithLostMessages();
 	modeWritesAllowed = false;
 	CHECK(allModeWrites > 10);
 	wholeDays();
 	// Over everything any simulated inverter was ever asked: function 0x10 only for 0x1187 with six registers, and for
-	// 0x1110 with one while an owner asked for it
+	// 0x1110 with one and 0x1023 with two while an owner asked for it
 	printf("%llu requests, %llu of them writes\n", static_cast<unsigned long long>(allRequests), static_cast<unsigned long long>(allWrites));
 	CHECK(allWrites > 100 && forbiddenRequests == 0);
 	printf(failures ? "%d checks FAILED\n" : "all checks passed\n", failures);

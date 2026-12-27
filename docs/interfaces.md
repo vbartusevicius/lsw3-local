@@ -76,6 +76,7 @@ Keys of `control`:
 | `writes_hour`, `writes` | writes in the last hour, and since start |
 | `passive_timeout_s`, `timeout_action` | read from the inverter; `standby` or `previous` |
 | `storage_mode`, `storage_request` | the mode now; and `waiting`, `done`, `refused`, `no_answer`, `cancelled` or `too_many_writes` |
+| `export_limit_on`, `export_limit`, `export_request` | the export limit in the inverter, in W, left out while it is not known; and the same words |
 
 ## Control keys
 The same on the web, over MQTT and in the console. What they do: [Battery control](battery-control.md).
@@ -91,6 +92,8 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `charge_target` | "Up to", at least 5 above the floor, at most 100 % | 85 |
 | `top_up_power` | 0 to `saver_max_power` W, 0 = from the sun only | 2000 |
 | `storage_mode` | `self_use`, `time_of_use`, `timing`, `passive`, `peak_shaving`, `export_first` | writes at once |
+| `export_limit` | 0 to 20000 W in steps of 100. Also turns the limit on | writes at once |
+| `export_limit_on` | `on`, `off`. `on` is refused while the limit is 0 W | writes at once |
 
 ## Console commands
 
@@ -100,7 +103,7 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `inverterNetwork 0` or `1` | network server off or on. **Not kept:** on again after a restart |
 | `inverterStorage clear` | erases the stored history. Takes minutes |
 | `ntp_setServer ADDRESS` | OpenBeken's own: the time server. Kept |
-| `inverterControl KEY VALUE` | one control key. Kept, except `storage_mode` |
+| `inverterControl KEY VALUE` | one control key. Kept, except `storage_mode` and the export limit: these the inverter keeps |
 
 ## Modbus TCP and Solarman V5
 Ports **502** and **8899**, read only, **without a password**, whatever the web password is. Both ports take both protocols:
