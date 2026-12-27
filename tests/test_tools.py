@@ -19,7 +19,6 @@ def load(name):
 
 lsw3 = load("lsw3")
 fake_inverter = load("fake_inverter")
-usb_menu_test = load("usb_menu_test")
 
 
 class Crc16Test(unittest.TestCase):
@@ -68,64 +67,6 @@ class CommandRejectsNonReadOnly(unittest.TestCase):
                 raise AssertionError("write should not be called")
         with self.assertRaises(PermissionError):
             lsw3.command(CrashPort(), 0x93)
-
-
-class UsbMenuSendTest(unittest.TestCase):
-    def test_rejects_S(self):
-        with self.assertRaises(ValueError):
-            usb_menu_test.send(None, b"S")
-
-    def test_rejects_B(self):
-        with self.assertRaises(ValueError):
-            usb_menu_test.send(None, b"B")
-
-    def test_allows_space_and_G(self):
-        class Sink:
-            def __init__(self):
-                self.written = b""
-            def write(self, data):
-                self.written += data
-        sink = Sink()
-        usb_menu_test.send(sink, b" ")
-        usb_menu_test.send(sink, b"G")
-        self.assertEqual(sink.written, b" G")
-
-
-class FakePort:
-    def __init__(self, *chunks):
-        self.buf, self.chunks, self.sent = b"", list(chunks), []
-
-    def baud(self, rate):
-        pass
-
-    def write(self, data):
-        self.sent.append(data)
-
-    def fill(self, timeout):
-        chunk = self.chunks.pop(0) if self.chunks else b""
-        if isinstance(chunk, Exception):
-            raise chunk
-        self.buf += chunk
-
-
-class FindMenuTest(unittest.TestCase):
-    def test_menu_split_across_chunks(self):
-        port = FakePort(b"\r\nHF-LPBX30-2MB Boot", b"loader V3")
-        found, seen = usb_menu_test.find_menu(lambda: port, lambda line: None, 5)
-        self.assertIs(found, port)
-        self.assertIn(b"Bootloader", seen)
-        self.assertEqual(set(port.sent), {b" "})
-
-    def test_survives_port_drop(self):
-        first, second = FakePort(b"noise", OSError(6, "gone")), FakePort(b"Run applications")
-        ports = iter([first, None, second])
-        found, seen = usb_menu_test.find_menu(lambda: next(ports), lambda line: None, 5)
-        self.assertIs(found, second)
-        self.assertNotIn(b"noise", seen)
-
-    def test_gives_up(self):
-        found, _ = usb_menu_test.find_menu(lambda: FakePort(), lambda line: None, 0.05)
-        self.assertIsNone(found)
 
 
 class LoggerPortTest(unittest.TestCase):

@@ -1,0 +1,29 @@
+{
+  "enabledPlugins": {
+    "clangd-lsp@anthropic-plugin-directory": true
+  },
+  "permissions": {
+    "allow": [
+      "Bash(tools/check.sh)",
+      "Bash(tools/check.sh *)",
+      "Bash(firmware/openbeken/build.sh *)"
+    ],
+    "ask": [
+      "Bash(*write_flash.py*restore*)",
+      "Bash(*write_flash.py*selftest*)",
+      "Bash(*/api/ota*)",
+      "Bash(*/api/reboot*)",
+      "Bash(*/api/cmnd*)",
+      "Bash(*/solar/control*)",
+      "Bash(*inverter/set/*)",
+      "Bash(git push *)"
+    ],
+    "deny": [
+      "Read(/backups/**)",
+      "Edit(/backups/**)",
+      "Edit(/build/openbeken-*/**)",
+      "Edit(/firmware/original/**)",
+      "Edit(/firmware/inverter/definitions/**)"
+    ]
+  }
+}

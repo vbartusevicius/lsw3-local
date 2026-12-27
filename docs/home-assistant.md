@@ -6,7 +6,7 @@ same broker entered in the logger ([Set up](user-guide.md#set-up)). In Home Assi
 The YAML below was checked for correct syntax and entity names. It has not been run in Home Assistant.
 
 ## What appears by itself
-One device, with the inverter's model and serial number. It takes about 5 minutes until everything is there.
+One device, with the inverter's model and serial number. It takes about 6 minutes until everything is there.
 
 | Group | Examples |
 |---|---|
@@ -16,7 +16,9 @@ One device, with the inverter's model and serial number. It takes about 5 minute
 | Details | everything else the inverter tells, marked "diagnostic" |
 
 - **Battery power** is positive while charging. **Grid power** is positive while **exporting**.
-- You only get what your inverter tells. Without a battery there are no battery values. Battery reserve and the times
+- **The named values, the cards and the Energy dashboard below need a Sofar G3 / HYD or a Deye three-phase 48 V hybrid.** Other
+  inverters have only their details.
+- You only get what your inverter tells. A Sofar G3 without a battery has no battery values. Battery reserve and the times
   calculated from it exist only for Sofar G3 / HYD. "Fault" exists for inverters that tell their state.
 - When the inverter is silent, its values become unavailable. "Inverter answers" then says "Disconnected".
 
@@ -201,7 +203,7 @@ Each source makes its own device, so the same value appears twice. Use only one 
 | [ha-solarman](https://github.com/davidrapan/ha-solarman) | logger's address, port 8899, transport `tcp`; serial number empty or 0 if it asks | works |
 | [Sofar](https://www.home-assistant.io/integrations/sofar/), part of Home Assistant | Modbus TCP, logger's address, port 502, unit 1 | **not tested** |
 
-Both also offer switches or settings. The logger refuses every write, so those give an error and change nothing.
+These ports have no password. Both integrations also offer switches or settings. The logger refuses every write, so those give an error and change nothing.
 
 ## If something is wrong
 
@@ -216,4 +218,18 @@ Both also offer switches or settings. The logger refuses every write, so those g
 To rename safely, do it in Home Assistant, not in the logger.
 
 ## Control
-Controlling the inverter or battery from Home Assistant is not available yet.
+For Sofar G3 only, and **never tried on a real inverter**: read [Battery control](battery-control.md) first. Turn it on on the
+logger's own page. These entities then appear, and disappear when it is turned off:
+
+| Entity | Values |
+|---|---|
+| Battery mode | `monitor`, `auto`, `battery_saver`, `charge`, `standby` |
+| Charge power | -20000 to 20000 W, negative discharges |
+| Automatic limit | 100 to 20000 W |
+| Battery saver maximum | up to 20000 W, not below the top-up power |
+| Top up from, Top up to | in %. **The battery saver charges from the grid** from 60 % up to 85 %, unless you change it. "Top up from" 0 turns that off |
+| Top-up power | 0 up to the battery saver maximum, 0 = from the sun only |
+| Change storage mode | `self_use`, `time_of_use`, `timing`, `passive`, `peak_shaving`, `export_first`. **Written to the inverter at once** |
+| Battery control, Battery saver strategy, Passive timeout | what it is doing now |
+
+Do not change the mode often from automations: more than 20 writes in an hour, or 200 in a day, stops control.

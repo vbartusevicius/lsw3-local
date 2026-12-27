@@ -26,7 +26,7 @@ small library of its own, and one inverter family is one class in it.
 | `Details` | the values from that table that this inverter really has |
 | `PollPlan` | turns the needed registers into as few reads as possible, and splits a read the inverter refuses |
 | `Poller` | keeps the values of the detected inverter fresh, and drops them when they get old |
-| `Monitor` | switches between detecting and polling |
+| `Monitor` | switches between detecting and polling; gives one seat each to network reads and to a write |
 | `ModbusClient` | one request at a time, never blocking; checks address, function, length and checksum |
 | `RegisterStore` | the latest registers. What was not read is unknown, never zero |
 | `Metric` | the list of things we publish, the same for every inverter |
@@ -34,17 +34,19 @@ small library of its own, and one inverter family is one class in it.
 | `History` | the last 24 hours in 5-minute steps, in memory |
 | `publish`, `web` | JSON for MQTT, Home Assistant and the web page |
 | `ControlWrite` | the few things that may be written, and nothing else |
-| `BatteryControl` | the battery modes; decides when a write is really needed |
+| `BatteryControl` | the battery modes; `BatterySaver` finds the window for one of them, `WritePolicy` decides when a write is really needed |
+| `StorageModeControl` | changes the inverter's storage mode, only when the owner asks |
 | `WriteTurn` | one writer at a time, and a limit of 20 writes an hour and 200 a day |
+| `control_commands`, `control_settings`, `control_entities` | the settings by name, their JSON, and what Home Assistant is told |
 | `LineTest` | asks one question at any speed and shows every byte that comes back, for finding faults |
 | `SerialPort` | the interface the firmware or a test fills in |
 | `gateway` | parses Modbus TCP and Solarman V5 requests and writes the answers; no sockets, no OpenBeken |
 | `inverter_server` | the server loop: one thread, two listening sockets (502 and 8899), up to 3 clients; seats network reads as guests on the Monitor; compiled from the same source on device and host |
-| `drv_inverter_net` | thin glue: provides the port layer (sockets, time, monitor mutex) and starts the server |
+| `drv_inverter*` | the OpenBeken driver: serial port and MQTT, and `_web`, `_control`, `_net`, `_file` for the page, control, the server's port layer and stored settings |
 
 Rules that keep it that way:
 - **Only a `ControlWrite` can be written**, and it cannot be made for any register or value outside its list. Only
-  battery control makes them, and only after the owner turned it on.
+  battery control and the storage mode change make them, and only after the owner turned control on.
 - The library includes nothing from OpenBeken. The tests run exactly the code that runs on the logger.
 - No memory is allocated and nothing waits.
 - Signs are the same everywhere: battery power is positive while charging, grid power is positive while exporting. A
@@ -52,13 +54,31 @@ Rules that keep it that way:
 - Home Assistant keys in `metric.cpp` never change.
 
 ## Two kinds of values
-- **Common values** (44 for Sofar G3): the same names, units and signs for every inverter, checked every 5 to 30 seconds.
-  They are on the main page and in the MQTT topic `CLIENT/inverter`.
-- **Details**: everything else in the inverter's table, including settings, which are shown but cannot be changed. They
-  are on the page `/inverter_all`, and in `CLIENT/inverter/0`, `/1` and so on. Names and signs follow ha-solarman. In
-  Home Assistant they are marked "diagnostic".
+- **Common values** (44 for Sofar G3): the same names, units and signs for every inverter that has them, checked every 5 to
+  30 seconds. Today these are **Sofar G3 and the Deye three-phase 48 V hybrid**; all others have details only.
+- **Details**: everything else in the inverter's table, including its settings. Names and signs follow
+  ha-solarman. In Home Assistant they are marked "diagnostic".
 
 Details of a second battery or an extra solar input appear once they show anything other than zero.
+
+Where they can be read: [Interfaces](interfaces.md).
+
+### Calculated values
+Calculated once, in `derived.cpp`, from the common values. Unknown when any part is unknown, but a second
+battery that was not read is left out.
+
+| Key | Rule | Also unknown when |
+|---|---|---|
+| `grid_import_power`, `grid_export_power` | negative / positive part of grid power | |
+| `battery_charge_power`, `battery_discharge_power` | positive / negative part of battery power | |
+| `self_sufficiency` % | (home - import) / home today, 0 to 100 | home today under 0.1 kWh |
+| `self_consumption` % | (solar - export) / solar today, 0 to 100 | solar today under 0.1 kWh |
+| `inverter_loss` W | solar - battery - inverter output, not below 0 | |
+| `battery_capacity` kWh | rated Ah × voltage × health; rated voltage 51.2 V for BTS batteries | an implausible Ah, voltage or health |
+| `battery_reserve` % | 100 - discharge limit on the grid (`104D`) | |
+| `battery_minutes` | charging: to 100 %; discharging: to the reserve | under 50 W |
+| `backup_minutes` | energy above the off-grid limit (`104E`), divided by home power | home under 50 W |
+| `phase_imbalance` W | highest - lowest grid phase | not three phases |
 
 The tables come from [ha-solarman](https://github.com/davidrapan/ha-solarman) (MIT). `tools/update_definitions.sh`
 generates them from a pinned version and then gives the same registers to ha-solarman's own code and to ours. Values must
@@ -68,11 +88,11 @@ ha-solarman fills in a default.
 ## Detection
 1. A profile can have a fingerprint: a few registers to read, and a check whether the answer can only be its family.
 2. All of those are tried. **Exactly one must match.** With none or several, nothing is published: a wrong guess would
-   look like real numbers. The web page shows how each profile judged the inverter.
+   look like real numbers. OpenBeken's page, `/index`, shows how each profile judged the inverter.
 3. All this starts 20 seconds after power-on, at 115200 baud, then at 9600. The speed belongs to the connection, not to
    the inverter family.
 4. When the inverter stops answering, detection starts again, so moving the logger to another inverter works.
-5. Most families have no fingerprint we trust. Their owner chooses on `/inverter_all`, or with the command
+5. Most families have no fingerprint we trust. Their owner chooses on the overview page or `/inverter_all`, or with the command
    `inverterProfile NAME`. `inverterProfile auto` goes back. The choice is kept in `/inverter.cfg`, and it stays when nothing
    answers. A damaged file, or a model the firmware does not know, means automatic.
 6. A chosen model is read without checking it. **Writing still needs the inverter's own fingerprint to fit**: battery
@@ -84,11 +104,28 @@ ha-solarman fills in a default.
 | Sofar HYD-ES | serial number at input register `0x2002` starting with `SM1E` or `ZM1E` |
 | Deye string, micro, single-phase and three-phase hybrid, low and high voltage | known device type at `0`, serial number at `3` |
 
-Inverter firmware differs inside a family too. If a block is refused, it is read in smaller parts. If a part is refused
-as well, only those values disappear.
+Inverter firmware differs inside a family too. If the inverter refuses a read for details, it is split into smaller ones, and
+only the values of a refused part disappear. A block of common values gets one shorter try, and is dropped after 3 refusals.
 
 A serial number alone is not enough. Sofar used the same first letters for older inverters with other registers, so the
 place where the number is found matters more.
+
+## Who may ask the web server
+`lsw3_guard.c` judges every request before OpenBeken's web server reads it, through a linker `--wrap` on
+`HTTP_ProcessPacket`. A browser always says that it is one, and a page cannot lie about where it comes from. So:
+
+1. The headers must be complete and unambiguous. If they arrive in parts, it waits up to 3 seconds for the rest.
+2. An `Origin` that is not the logger is refused, always.
+3. Anything that is not a browser is allowed.
+4. A browser has to use a name that cannot belong to a website, against names that suddenly point into your home.
+5. A list of pages that only show something may be opened from anywhere, without a query. Everything else needs an `Origin`
+   or `Referer` of the logger. A new page that changes something needs nothing; a new page to bookmark goes into the list.
+
+While the logger's own open setup network is on, only rules 1 and 2 count.
+
+`build.sh` stops when one of our wraps is missing from the firmware, because the linker says nothing about that. Patch 0007
+lets `board.mk` choose the headers of every page: no other website may show ours in a frame. `tests/browser_guard.py` checks
+all this with real browsers.
 
 ## Add an inverter
 1. Best: add it to ha-solarman, then update the pinned version here. It can then be chosen by hand.

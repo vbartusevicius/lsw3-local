@@ -70,9 +70,9 @@ static const char* choice() { return Inverter_Monitor().choice() ? Inverter_Moni
 static const std::string Host = "Host: 192.168.1.2", Ours = "Origin: http://192.168.1.2", Foreign = "Origin: http://evil.example";
 static const std::string Header = "X-Requested-With: solar";
 
-static bool form(const char* id, std::vector<std::string> headers, bool complete = true)
+static bool form(const char* id, std::vector<std::string> headers)
 {
-	return ask(HTTP_POST, "/inverter_all", (std::string("inverter_all?use=") + id).c_str(), headers, complete) == 200;
+	return ask(HTTP_POST, "/inverter_all", (std::string("inverter_all?use=") + id).c_str(), headers) == 200;
 }
 static bool script(const char* id, std::vector<std::string> headers)
 {
@@ -95,8 +95,6 @@ static void onlyOwnPagesChoose()
 	CHECK(answer.find("<form method='post'>") != std::string::npos && answer.find("href='/inverter_all?use") == std::string::npos);
 	for(const Profile* profile : allProfiles())
 		CHECK(answer.find(std::string("<button formaction='/inverter_all?use=") + profile->id() + "'>") != std::string::npos);
-	CHECK(!form("sofar-g3", { Host, Foreign }) && !form("sofar-g3", { Host, "Origin: null" }) && !form("sofar-g3", { Host }));
-	CHECK(answer.find("Refused") != std::string::npos && !form("sofar-g3", { Host, Header, Foreign }) && !form("sofar-g3", { Host, Header }, false));
 	CHECK(!script("sofar-g3", { Host, Ours }) && !script("sofar-g3", { Host }) && !script("sofar-g3", { Host, Header, Foreign }));
 	CHECK(!form("nonsense", { Host, Ours }) && answer.find("Unknown inverter") != std::string::npos && !script("nonsense", { Host, Header, Ours }));
 	CHECK(!command("inverterProfile", "nonsense") && !command("inverterProfile", ""));

@@ -59,54 +59,47 @@ watchdog acts after about 180. If it asks for another restart, it carries on whe
 | 230400 | 2 |
 | 460800, the default | 44 to 60 retries per full read; every block is still checked |
 
-Use 115200 for any future write. Finish it within 3 minutes of a restart, or the watchdog may interrupt it.
+These are for reading. Writing always runs at 115200.
 
-## Other tests
+## Other tools
 
 | Tool | What it does |
 |---|---|
-| `tools/watchdog_test.py PORT` | times how long the logger runs without the keep-alive signal |
-| `tools/keepalive_test.py PORT` | runs `firmware/keepalive` from RAM and flips GPIO24 every second |
-| `tools/usb_menu_test.py` | tries to open the bootloader menu over USB; sends only a space and `G` |
 | `tools/fake_inverter.py --model deye --trouble 25` | pretends to be another inverter, on a bad line |
 | `tools/serial_log.py PORT` | records what the firmware prints; never sends anything |
+| `tools/backup_spiflash.py LOGGER FILE.bin` | copies the second flash chip over Wi-Fi, with our firmware running |
 
-None of these writes to flash.
-
-## Reading firmware
-```sh
-docker build -t lsw3-re tools/re
-docker run --rm -v "$PWD:/repo" -w /repo lsw3-re python tools/re/unpack_firmware.py firmware/original/LSW3_15_270A_1.53.bin app.dec
-docker run --rm -v "$PWD:/repo" -w /repo lsw3-re python tools/re/disasm.py app.dec --base 0x1800C000 range 0x18023CC4 0x18023D06
-```
-Other versions are in [solarman-firmwares](https://github.com/cvandesande/solarman-firmwares).
-
-## Check the tools
-```sh
-python3 -m unittest discover -s tests
-```
-No hardware needed. Run them in the `lsw3-tester` image as well, because some need tools that macOS lacks. They include
-the safety refusals: no flash writes, no inverter writes, no menu programming.
+None of these writes to flash. The scripts of finished experiments (watchdog timing, keep-alive from RAM, the bootloader menu
+over USB, disassembling) are in the history, last in commit `f4ed69d`.
 
 ## Build and test the firmware
-```sh
-firmware/openbeken/build.sh lsw3
-docker build -t lsw3-tester firmware/tester
-docker run --rm --network none -v "$PWD:/r:ro" lsw3-tester \
-  python -B /r/firmware/tester/test_firmware.py install /r/build/out/lsw3/OpenRDA5981_LSW3_1.18.331.bin --flash /r/backups/DUMP.bin
-```
-`DUMP.bin` is your own backup. The tester only reads it. **A pass does not mean the firmware works on hardware.**
+Needs Docker, git and Python 3.
 
 ```sh
-docker run --rm --network none -v "$PWD:/r:ro" -w /r lsw3-tester python -B -m unittest discover -s tests
+firmware/openbeken/build.sh lsw3   # build/out/lsw3/OpenRDA5981_LSW3_YYYY.MM.DD.HHMM.bin
+tools/check.sh                     # unit tests, web page in every situation, other websites kept out
+tools/check.sh install             # installs the newest build in an emulator, with your backup from backups/
 ```
-Install only if **both** pass.
+Install on a logger only if **all** of this passes. Even then, **it does not mean the firmware works on hardware.**
+
+`check.sh tests` and `check.sh page` run one half. To look at the page yourself: `python3 tools/web_mock.py`, then open
+`http://localhost:8080/?scene=day`. Pictures of every situation are in `build/reports/web`.
+
+## Releases
+Every push to `main` that changes more than documents is tested and built. If all passes, GitHub publishes a release with the
+file, tagged with the time in UTC, such as `2026.12.27.1940`. The same version is shown on the logger's page and in Home
+Assistant.
+
+The install check needs your private backup, so GitHub cannot run it. **Run it before you push**: `tools/check.sh install`. Before a
+released file goes on a logger, run it on exactly that file: `tools/check.sh install FILE.bin`. If it fails, delete the
+release.
 
 ## Update from a terminal
 ```sh
-curl --data-binary @build/out/lsw3/OpenRDA5981_LSW3_1.18.331.bin http://LOGGER/api/ota
+curl --data-binary @FILE.bin http://LOGGER/api/ota
 curl -X POST http://LOGGER/api/reboot
 ```
+If the web page has a password, add `--user admin` to both; curl then asks for it.
 It is offline for about 40 seconds. Do not cut the power during that time. Files made for other OpenBeken devices are
 refused.
 
@@ -119,7 +112,9 @@ curl "http://LOGGER/inverter_test?baud=9600&time=15000"                         
 curl "http://LOGGER/inverter_test"                                                         # show the bytes
 curl "http://LOGGER/inverter_test?resume=1"
 ```
+Use it with battery control off. `time` starts a test, up to 600000 ms. Speeds go from 1200 to 921600. Values out of range are ignored without a message.
 Try other speeds first: 115200 and 9600 are tried automatically, others are not.
 
 ## Update the inverter tables
-Change the version in `tools/update_definitions.sh` and run it. It must end with "0 differences".
+Change the version in `tools/update_definitions.sh` and run it. It must report "0 differences", and then that ha-solarman's own
+code can read through the logger's network server.

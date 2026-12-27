@@ -2,7 +2,7 @@ backups/
 logs/
 build/
 tools/rda5981_ram_stub.bin
-*.dec
-third_party/
 __pycache__/
 .DS_Store
+.claude/settings.local.json
+.claude/worktrees/

@@ -10,8 +10,8 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 - The Hi-Flying bootloader stays in place. We replace only the app.
 - OpenBeken does the general work (Wi-Fi, MQTT, web page, Home Assistant). We add only what this board needs, written so
   it can be offered upstream.
-- Read-only towards the inverter for now. Battery control follows `docs/battery-control.md`: off by default, one place that
-  writes, and only on change.
+- Read-only towards the inverter, unless its owner turns battery control on. It follows `docs/battery-control.md`: off by
+  default, one place that writes, and only on change.
 
 ## OpenBeken must stay updatable
 - `firmware/openbeken/upstream.env` pins one release. Nothing from upstream is copied into this repository.
@@ -27,15 +27,16 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
   | replace web updates | `board.mk` leaves out `hal_ota_rda5981.c` and builds `lsw3_ota.c` |
   | upload page at `/ota` | `OBK_OTA_EXTENSION`, OpenBeken's own switch for it |
   | keep other commands off the inverter line | linker `--wrap` on `HAL_UART_SendByte` |
+  | keep other websites out | linker `--wrap` on `HTTP_ProcessPacket`, and `HTTP_COMMON_HEADERS` |
+  | our page at `/` | linker `--wrap` on `http_fn_empty_url` |
   | inverter and MQTT features | an OpenBeken driver, `firmware/openbeken/driver/` |
 
-- Six patches remain in `firmware/openbeken/patches/`, all general and meant for upstream: load a board file, another code
-  offset in the SDK, the full MAC address in the device name, the Wi-Fi scan, the entry for our driver, and sending on the
-  serial port, which used to hang. **No `#if LSW3` in upstream files.** A new patch needs a reason why no extension point
+- Seven patches remain in `firmware/openbeken/patches/`, all general and meant for upstream: load a board file, another code
+  offset in the SDK, the full MAC address in the device name, the Wi-Fi scan, the entry for our driver, sending on the
+  serial port, which used to hang, and the headers of every page. **No `#if LSW3` in upstream files.** A new patch needs a reason why no extension point
   works.
 - Never edit `build/`. It is recreated by every build.
-- To move to a new release: change the pin, run `build.sh baseline`, then `build.sh lsw3`, then the firmware tester. If a
-  patch no longer applies, fix the patch. Do not add fuzz or skip it.
+- To move to a new release: skill `update-openbeken`. If a patch no longer applies, fix the patch. Do not add fuzz or skip it.
 - If something is useful to other OpenBeken boards, send it upstream instead of growing the patches.
 
 ## What must be here
@@ -47,12 +48,15 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 | Simulated inverter | `tools/fake_inverter.py` | stands in for the inverter; refuses writes |
 | Flash backup | `tools/backup_flash.py` | read-only, verified |
 | Flash restore | `tools/write_flash.py` | the only tool that writes flash; asks first, writes only what differs |
-| Hardware and protocol facts | `docs/` | each marked measured, code or guess |
+| Checks | `tools/check.sh` | one command for all tests; the web page is checked against `tools/web_mock.py` |
+| Reference | `docs/` | hardware and protocol facts, each marked measured, code or guess; `interfaces.md` for everything others can call |
+| Open work, history | `docs/plan.md`, `docs/lab-log.md` | only what is open; only what happened. Nowhere else |
 | Inverter library | `firmware/inverter/` | detects and reads inverters; see `docs/architecture.md` |
 | OpenBeken driver | `firmware/openbeken/driver/` | connects the library to the serial port, web page and MQTT |
-| Inverter tables | `tools/update_definitions.sh` | generates them from ha-solarman and compares the results |
+| Inverter tables | `tools/update_definitions.sh` | generates them from ha-solarman, compares the results, and reads through our network server with its code |
 | Stock firmware | `firmware/original/` | one file, the way back over the web; Solarman's, not MIT |
-| User guide | `docs/user-guide.md` | keep it true: it is what an owner follows |
+| User guide | `docs/user-guide.md`, `README.md` | keep them true: they are what an owner follows |
+| Pipeline | `.github/workflows/firmware.yml` | a push to `main` is checked, built, tagged `YYYY.MM.DD.HHMM` (UTC) and released |
 
 ## Facts that brick loggers
 1. **The SDK assumes 1 MB flash and masks addresses.** Until `rda5981_set_flash_size(0x200000)` has succeeded, a write to
@@ -62,22 +66,34 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 3. **Flip GPIO24 every second** through OpenBeken's watchdog call, or an external chip restarts the logger after 3 to 4
    minutes.
 4. Never write below `0x1800C000`, except the update request in the boot settings at `0x18004000`.
-5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 512 KB. Now: 712 KB and 353 KB.
+5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 512 KB. On
+   2026-12-27: 762 KB and 394 KB.
 6. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
 
 ## Commands
 ```sh
-python3 -m unittest discover -s tests          # no hardware; run it in lsw3-tester too, for the flash-writing tests
-firmware/openbeken/build.sh baseline           # must match the upstream release, apart from build times
-firmware/openbeken/build.sh lsw3               # result in build/out/lsw3/
-docker build -t lsw3-tester firmware/tester
-docker run --rm --network none -v "$PWD:/r:ro" lsw3-tester \
-  python -B /r/firmware/tester/test_firmware.py install /r/build/out/lsw3/FILE.bin --flash /r/backups/DUMP.bin
+tools/check.sh                       # unit tests, web page, guard; `tests` or `page` for one half
+firmware/openbeken/build.sh lsw3     # build/out/lsw3/OpenRDA5981_LSW3_VERSION.bin, VERSION is the time in UTC
+tools/check.sh install               # that file in the bootloader emulator, with the private backup
+firmware/openbeken/build.sh baseline # must match the upstream release, apart from build times
 ```
+
+## Agents and skills
+In `.claude/`. Permissions there stop edits of generated files, and ask before flash writes, updates and the usual
+battery control commands. They match text only: the rules below still count.
+
+| Agent | Model | For |
+|---|---|---|
+| `scout` | Haiku | where is it, what uses it |
+| `docs-auditor` | Sonnet | are the documents still true |
+| `inverter-researcher` | Sonnet | registers and fingerprints from public sources |
+| `safety-reviewer` | Opus | faults that brick, write wrongly or let others in; before hardware |
+
+Skills: `verify`, `add-inverter`, `update-openbeken`. Only the owner starts `/deploy`.
 
 ## Code
 - `firmware/inverter/definitions/definitions.cpp` is generated. Change `tools/gen_definitions.py` or the pinned version in
-  `tools/update_definitions.sh`, and run that script: it must end with "0 differences".
+  `tools/update_definitions.sh`, and run that script: it must report "0 differences".
 - Inverter knowledge goes into one `Profile` class. If supporting an inverter needs a change anywhere else, the design is
   wrong: fix that first.
 - The library is C++14 without exceptions, allocation or OpenBeken headers. Use `enum class` and small types, not bare

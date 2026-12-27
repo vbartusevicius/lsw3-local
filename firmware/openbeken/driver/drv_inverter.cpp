@@ -298,7 +298,7 @@ void printDetails(http_request_t* request)
 	poststr(request, "</table>");
 }
 
-// Buttons, because a link could be on any web page. Each says in its address what it chooses: a browser may send the
+// Buttons, because following a link must not change anything. Each says in its address what it chooses: a browser may send the
 // contents of a form separately, and OpenBeken does not wait for them.
 void printChoices(http_request_t* request)
 {
@@ -361,16 +361,13 @@ int http_fn_inverter_all(http_request_t* request)
 int http_fn_inverter_choose(http_request_t* request)
 {
 	char id[48];
-	const bool isOwn = InverterWeb_IsOwnForm(request);
-	const bool good = isOwn && http_getArg(request->url, "use", id, sizeof(id)) && choose(id);
+	const bool good = http_getArg(request->url, "use", id, sizeof(id)) && choose(id);
 	if(!good)
 		request->responseCode = 400;
 	http_setup(request, httpMimeTypeHTML);
 	http_html_start(request, "Inverter");
 	poststr(request, good ? "<h4>Chosen. Give it a minute, then <a href='/inverter_all'>look again</a>.</h4>"
-		: isOwn ? "<h4>Unknown inverter</h4>"
-		: "<h4>Refused: this did not come from the logger's own page, or the browser is too old to say so. "
-			"The command inverterProfile works too.</h4>");
+		: "<h4>Unknown inverter</h4>");
 	return finishPage(request);
 }
 
@@ -448,6 +445,11 @@ InverterLink Inverter_GetLink(void)
 bool Inverter_HasFault(void)
 {
 	return running && monitor.status().fault;
+}
+
+unsigned int Inverter_AnswerCount(void)
+{
+	return monitor.answers();
 }
 
 bool Inverter_IsSending(void)

@@ -43,11 +43,11 @@ const char* headerOf(const http_request_t* request, const char* name)
 }
 
 // OpenBeken keeps the first 16 headers of what has arrived. Without an Origin among them there may still have been one.
-bool passes(const http_request_t* request, bool (*check)(const char* requestedWith, const char* origin, const char* host))
+bool isOurs(const http_request_t* request)
 {
 	const char* origin = headerOf(request, "Origin");
 	const bool allHeadersSeen = request->bodystart && request->numheaders < MAX_HEADERS;
-	return (origin || allHeadersSeen) && check(headerOf(request, "X-Requested-With"), origin, headerOf(request, "Host"));
+	return (origin || allHeadersSeen) && isOwnRequest(headerOf(request, "X-Requested-With"), origin, headerOf(request, "Host"));
 }
 
 // Builds a part of the answer while it has the monitor for itself, and sends it afterwards. A slow browser would otherwise
@@ -159,7 +159,7 @@ int sendModels(http_request_t* request)
 int chooseModel(http_request_t* request)
 {
 	char id[48];
-	const bool good = passes(request, isOwnRequest) && http_getArg(request->url, "use", id, sizeof(id)) && Inverter_Choose(id);
+	const bool good = isOurs(request) && http_getArg(request->url, "use", id, sizeof(id)) && Inverter_Choose(id);
 	if(!good)
 		request->responseCode = 400;
 	http_setup(request, httpMimeTypeJson);
@@ -177,7 +177,7 @@ int sendControl(http_request_t* request)
 int changeControl(http_request_t* request)
 {
 	char key[24], value[24];
-	const bool good = passes(request, isOwnRequest) && http_getArg(request->url, "key", key, sizeof(key))
+	const bool good = isOurs(request) && http_getArg(request->url, "key", key, sizeof(key))
 		&& http_getArg(request->url, "value", value, sizeof(value)) && InverterControl_Command(key, value);
 	if(!good)
 		request->responseCode = 400;
@@ -187,8 +187,6 @@ int changeControl(http_request_t* request)
 }
 
 }
-
-bool InverterWeb_IsOwnForm(const http_request_t* request) { return passes(request, isOwnForm); }
 
 // OpenBeken's own page stays the first one while the logger is being set up
 extern "C" int __wrap_http_fn_empty_url(http_request_t* request)

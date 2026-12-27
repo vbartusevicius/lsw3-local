@@ -1,0 +1,5 @@
+-xc++
+-std=gnu++14
+-Wall
+-Wextra
+-Wconversion

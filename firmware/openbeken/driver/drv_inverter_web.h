@@ -3,7 +3,5 @@
 
 // The web page at /solar, and the data it reads
 void InverterWeb_Init(void);
-// Whether a posted form comes from the logger's own pages. Include httpserver/new_http.h first.
-bool InverterWeb_IsOwnForm(const http_request_t* request);
 
 #endif

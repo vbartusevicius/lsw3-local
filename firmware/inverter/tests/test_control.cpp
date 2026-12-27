@@ -1355,9 +1355,19 @@ static void reportsAreJson()
 	bench.run(Minute);
 	std::string report = reportOf(bench);
 	for(const char* part : { "\"enabled\":true", "\"mode\":\"battery_saver\"", "\"condition\":\"active\"", "\"text\":\"Active\"",
-		"\"strategy\":\"window\"", "\"lowest\":0,\"highest\":20000", "\"writes_hour\":1,\"writes\":1", "\"storage_mode\":\"passive\"" })
+		"\"strategy\":\"window\"", "\"lowest\":0,\"highest\":20000", "\"writes_hour\":1,\"writes\":1", "\"passive_timeout_s\":0", "\"storage_mode\":\"passive\"" })
 		CHECK(report.find(part) != std::string::npos);
 	CHECK(report.find("reason") == std::string::npos && report.find("storage_request") == std::string::npos);
+	CHECK(report.find("timeout_action") == std::string::npos);	// nothing follows when there is no timeout
+	const struct { uint16_t action; const char* part; } actions[] = { { 0, "\"passive_timeout_s\":3600,\"timeout_action\":\"standby\"" },
+		{ 1, "\"passive_timeout_s\":3600,\"timeout_action\":\"previous\"" }, { 7, "\"passive_timeout_s\":3600,\"storage_mode\"" } };
+	for(const auto& item : actions)
+	{
+		inverter.set(0x1184, { 3600, item.action });
+		bench.run(Minute);
+		CHECK(reportOf(bench).find(item.part) != std::string::npos);
+	}
+	inverter.set(0x1184, { 0, 0 });
 	inverter.refuseAll = true;
 	bench.control.apply(charging(1000));
 	bench.run(Minute);
@@ -1381,7 +1391,7 @@ static void reportsAreJson()
 		if(getenv("SHOW_JSON"))
 			printf("JSON %s\n", buffer);
 	}
-	CHECK(keys.size() == 9 && keys.count("battery_mode") && keys.count("storage_mode") && keys.count("control") && keys.count("top_up_power"));
+	CHECK(keys.size() == 11 && keys.count("strategy") && keys.count("passive_timeout_s") && keys.count("battery_mode") && keys.count("storage_mode") && keys.count("control") && keys.count("top_up_power"));
 }
 
 static void onlyOwnRequestsCount()
@@ -1392,9 +1402,6 @@ static void onlyOwnRequestsCount()
 	for(const char* origin : { "http://evil.example", "null", "", "http://192.168.1.2.evil.example", "http://192.168.1.2:81", "http://", "192.168.1.2" })
 		CHECK(!isOwnRequest("solar", origin, "192.168.1.2"));
 	CHECK(!isOwnRequest("solar", "http://192.168.1.2", nullptr) && !isOwnRequest("solar", "http://", ""));
-	CHECK(isOwnForm(nullptr, "http://192.168.1.2", "192.168.1.2") && !isOwnForm("solar", "http://evil.example", "192.168.1.2"));
-	CHECK(!isOwnForm(nullptr, "null", "192.168.1.2") && !isOwnForm(nullptr, nullptr, "192.168.1.2"));	// an old browser, or anything
-	CHECK(isOwnForm("solar", nullptr, "192.168.1.2"));
 }
 
 // The logger restarts, with what it saved, on an inverter that kept its window

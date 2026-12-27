@@ -19,27 +19,52 @@ extern "C" {
 #include <cstdio>
 static int bad;
 #define CHECK(c) do { if(!(c)) { bad++; printf("FAIL line %d: %s\\n", __LINE__, #c); } } while(0)
+struct Seen { int net, com, ready, longest; };
+// Lit tenths of a second, after a while to settle. The main program makes a round a second unless it hangs, and the
+// inverter gives `burst` answers every 5 seconds, one each tenth.
+static Seen watch(LedInputs in, int steps, bool hangs = false, unsigned burst = 1)
+{
+	LedState state = {};
+	Seen seen = {};
+	int run = 0;
+	for(int i = 1; i <= 300 + steps; i++)
+	{
+		if(i % 10 == 0 && !(hangs && i > 300)) in.rounds++;
+		if(i % 50 < static_cast<int>(burst) && in.link == INVERTER_LINK_ONLINE) in.answers++;
+		const LedLights now = LSW3_Leds_Step(&state, &in);
+		if(i <= 300) continue;
+		seen.net += now.net; seen.com += now.com; seen.ready += now.ready;
+		run = now.net || now.com || now.ready ? run + 1 : 0;
+		if(run > seen.longest) seen.longest = run;
+	}
+	return seen;
+}
 int main()
 {
-	LedPattern net, com, ready;
-	LedInputs good = { false, true, true, true, INVERTER_LINK_ONLINE, false, false }, in = good;
-	LSW3_Leds_Choose(&in, &net, &com, &ready);
-	CHECK(net == LED_ON && com == LED_ON && ready == LED_HEARTBEAT);
-	in.mqtt = false; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(net == LED_WINK);
-	in.mqttWanted = false; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(net == LED_ON);
-	in.wifi = false; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(net == LED_SLOW);
-	in.ownNetwork = true; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(net == LED_FAST);
-	in = good; in.link = INVERTER_LINK_SILENT; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(com == LED_SLOW);
-	in.link = INVERTER_LINK_UNKNOWN; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(com == LED_FAST);
-	in.link = INVERTER_LINK_OFF; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(com == LED_OFF);
-	in.inverterFault = true; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(ready == LED_SLOW);
-	in.deviceProblem = true; LSW3_Leds_Choose(&in, &net, &com, &ready); CHECK(ready == LED_FAST);
-	int lit[6] = {};
-	for(unsigned step = 0; step < 100; step++)
-		for(int p = 0; p < 6; p++)
-			lit[p] += LSW3_Leds_IsLit(static_cast<LedPattern>(p), step);
-	CHECK(lit[LED_OFF] == 0 && lit[LED_ON] == 100 && lit[LED_FAST] == 50 && lit[LED_SLOW] == 50);
-	CHECK(lit[LED_WINK] == 90 && lit[LED_HEARTBEAT] == 98);
+	const LedInputs good = { false, true, true, true, INVERTER_LINK_ONLINE, false, false, 0, 0 };
+	LedInputs in = good;
+	Seen s = watch(good, 300);
+	CHECK(s.net == 10 && s.com == 6 && s.ready == 10 && s.longest <= 2);	// nearly dark, never steady
+	s = watch(good, 300, false, 4); CHECK(s.com == 18);	// a burst flickers: four answers, three flashes
+	s = watch(good, 300, false, 50); CHECK(s.com == 150);
+	in.mqtt = false; s = watch(in, 300); CHECK(s.net == 20);
+	in.mqttWanted = false; s = watch(in, 300); CHECK(s.net == 10);
+	in.wifi = false; s = watch(in, 300); CHECK(s.net == 150);
+	in.ownNetwork = true; s = watch(in, 300); CHECK(s.net == 150);
+	in = good; in.link = INVERTER_LINK_SILENT; s = watch(in, 300); CHECK(s.com == 0 && s.ready == 10);
+	in.link = INVERTER_LINK_OFF; s = watch(in, 300); CHECK(s.com == 0);
+	in.link = INVERTER_LINK_UNKNOWN; s = watch(in, 300); CHECK(s.com == 150);
+	in = good; in.inverterFault = true; s = watch(in, 300); CHECK(s.ready == 150);
+	in = good; in.deviceProblem = true; s = watch(in, 300); CHECK(s.ready == 150);
+	// The main program hangs: no healthy flash any more, and after 10 seconds READY blinks fast
+	s = watch(good, 90, true); CHECK(s.net <= 1 && s.ready <= 1);
+	s = watch(good, 300, true); CHECK(s.net <= 1 && s.ready >= 95);
+	// Counters that start over do no harm
+	LedState state = {};
+	in = good; in.rounds = in.answers = 0xFFFFFFFFu;
+	LSW3_Leds_Step(&state, &in); LSW3_Leds_Step(&state, &in);
+	in.rounds = in.answers = 0;
+	CHECK(LSW3_Leds_Step(&state, &in).com && !LSW3_Leds_Step(&state, &in).com);
 	return bad;
 }
 """

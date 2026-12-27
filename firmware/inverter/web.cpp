@@ -103,9 +103,4 @@ bool isOwnRequest(const char* requestedWith, const char* origin, const char* hos
 	return requestedWith && !strcmp(requestedWith, "solar") && (!origin || isSameOrigin(origin, host));
 }
 
-bool isOwnForm(const char* requestedWith, const char* origin, const char* host)
-{
-	return origin ? isSameOrigin(origin, host) : isOwnRequest(requestedWith, origin, host);
-}
-
 }

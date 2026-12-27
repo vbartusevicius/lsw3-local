@@ -1,0 +1,96 @@
+# Interfaces
+
+What the firmware offers besides OpenBeken's own pages and commands. `LOGGER` is its address, `CLIENT` its MQTT client id.
+
+## Signs and missing values
+Battery power is positive while charging, grid power while exporting. A value that was not read is left out, never zero.
+
+## Web
+
+| Address | What |
+|---|---|
+| `GET /` | goes to `/solar` once Wi-Fi is connected; OpenBeken's own page before that |
+| `GET /solar` | the overview page |
+| `GET /solar.json` | inverter, common and calculated values, facts about the logger |
+| `GET /solar/history.json` | the last 24 hours: 288 steps of 5 minutes |
+| `GET /solar/details.json?from=N` | everything else, in parts; `next` is the following `from` |
+| `GET /solar/models.json` | supported models, and the chosen one |
+| `POST /solar/model?use=ID` | choose a model, or `auto` |
+| `GET /solar/control.json` | battery control, same content as MQTT |
+| `POST /solar/control?key=K&value=V` | one [control key](#control-keys) |
+| `GET /index` | OpenBeken's own page, with the common values and how each profile judged the inverter |
+| `GET /inverter` | common values as JSON |
+| `GET /inverter_all`, `POST /inverter_all?use=ID` | all values and the model, as a plain page |
+| `GET /inverter_test` | [line test](bench-guide.md#when-an-inverter-does-not-answer): reads only |
+| `GET /spiflash` | id of the second flash chip. With `?from=0&count=65536`: its contents, at most 64 KB at a time. No way to write |
+| `/ota`, `POST /api/ota` | update |
+
+The two `POST /solar/...` need the header `X-Requested-With: solar`. OpenBeken's web password, if set, covers all pages in
+this table that the project adds. Which websites may ask is in
+[Architecture](architecture.md#who-may-ask-the-web-server).
+
+In safe mode, neither the inverter part nor `/spiflash` runs.
+
+## MQTT
+
+| Topic | Content |
+|---|---|
+| `CLIENT/inverter` | common and calculated values, every 10 s |
+| `CLIENT/inverter/0`, `/1`, ... | details, up to 12 per message |
+| `CLIENT/inverter/control` | battery control, on every change and once a minute while it is on; once more when it is turned off |
+| `CLIENT/inverter/set/KEY` | commands, one [control key](#control-keys) each. Listened to only while control is on |
+
+**Anyone who can publish to your broker can turn control on:** OpenBeken runs every console command sent to
+`cmnd/CLIENT/COMMAND`, also `inverterControl`. Read from its code, not tried. Protect the broker with a password.
+
+Home Assistant discovery is sent under OpenBeken's discovery prefix, one entity every 2 seconds.
+
+Keys of `control`:
+
+| Key | Values |
+|---|---|
+| `enabled`, `mode` and the six numbers | the settings |
+| `condition`, `text` | `off`, `monitoring`, `waiting`, `not_supported`, `not_recognised`, `not_passive`, `active` or `stopped`; and the same in words |
+| `reason` | why it stopped: `refused`, `no_answer`, `too_many_writes` |
+| `strategy` | battery saver only: `window`, `loop` or `topup` |
+| `lowest`, `highest` | the battery window in W |
+| `writes_hour`, `writes` | writes in the last hour, and since start |
+| `passive_timeout_s`, `timeout_action` | read from the inverter; `standby` or `previous` |
+| `storage_mode`, `storage_request` | the mode now; and `waiting`, `done`, `refused`, `no_answer`, `cancelled` or `too_many_writes` |
+
+## Control keys
+The same on the web, over MQTT and in the console. What they do: [Battery control](battery-control.md).
+
+| Key | Values | Default |
+|---|---|---|
+| `control` | `on`, `off`. Under `inverter/set/` only `off` works | `off` |
+| `battery_mode` | `monitor`, `auto`, `battery_saver`, `charge`, `standby` | `monitor` |
+| `charge_power` | -20000 to 20000 W, negative discharges | 0 |
+| `auto_limit` | 100 to 20000 W | 16384 |
+| `saver_max_power` | `top_up_power` to 20000 W: lower the top-up power first | 20000 |
+| `charge_floor` | "Top up from", 0 to 95 %, 0 = never | 60 |
+| `charge_target` | "Up to", at least 5 above the floor, at most 100 % | 85 |
+| `top_up_power` | 0 to `saver_max_power` W, 0 = from the sun only | 2000 |
+| `storage_mode` | `self_use`, `time_of_use`, `timing`, `passive`, `peak_shaving`, `export_first` | writes at once |
+
+## Console commands
+
+| Command | What |
+|---|---|
+| `inverterProfile ID` | choose a model; `auto` goes back. Kept |
+| `inverterNetwork 0` or `1` | network server off or on. **Not kept:** on again after a restart |
+| `inverterControl KEY VALUE` | one control key. Kept, except `storage_mode` |
+
+## Modbus TCP and Solarman V5
+Ports **502** and **8899**, read only, **without a password**, whatever the web password is. Both ports take both protocols:
+`A5 .. .. 10` at the start is Solarman V5, `.. .. 00 00` is Modbus TCP.
+
+- Functions 3 and 4, 1 to 125 registers. Anything else gets exception 1, a bad count 3, no answer from the inverter `0B`.
+  A refusal from the inverter keeps its own code.
+- Unit 0 and 255 mean the inverter. Others are passed on.
+- At most 3 clients, closed after 5 minutes without a request. A fourth replaces the one idle longest.
+- Solarman V5: an answer has the sequence and the serial number of the request. For serial number 0 it has the logger's own:
+  `0x80000000` plus the last four bytes of the MAC address, because ha-solarman needs a number above 2^31.
+
+## Files on the logger
+`/inverter.cfg` keeps the chosen model, `/battery.cfg` the control settings. A damaged file counts as "automatic" and "off".

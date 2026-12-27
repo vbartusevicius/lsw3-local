@@ -9,6 +9,8 @@ SRC_C += $(LSW3_DIR)/lsw3_flash.c
 SRC_C += $(LSW3_DIR)/lsw3_ota.c
 SRC_C += $(LSW3_DIR)/lsw3_leds.c
 SRC_C += $(LSW3_DIR)/lsw3_spiflash.c
+SRC_C += $(LSW3_DIR)/lsw3_guard.c
+SRC_C += $(LSW3_DIR)/lsw3_guard_http.c
 
 INVERTER_SRC := $(OBK_DIR)/src/driver/drv_inverter.cpp
 INVERTER_SRC += $(OBK_DIR)/src/driver/drv_inverter_net.cpp $(OBK_DIR)/src/driver/drv_inverter_web.cpp
@@ -31,7 +33,9 @@ CC_FLAGS += -DRDA_PADDR_OFST=0x0000C000UL
 CPPC_FLAGS += -DRDA_PADDR_OFST=0x0000C000UL
 # Turns on OpenBeken's own upload page at /ota
 CC_FLAGS += -DOBK_OTA_EXTENSION='".bin"'
-LD_FLAGS += -Wl,--wrap,HAL_Run_WDT -Wl,--wrap,HAL_UART_SendByte -Wl,--wrap,http_fn_empty_url -Wl,-Map,OpenBeken.map
+# No other website may show our pages in a frame, or read them (OpenBeken's own choice allows reading)
+CC_FLAGS += -DHTTP_COMMON_HEADERS='"X-Frame-Options: SAMEORIGIN"'
+LD_FLAGS += -Wl,--wrap,HAL_Run_WDT -Wl,--wrap,HAL_UART_SendByte -Wl,--wrap,http_fn_empty_url -Wl,--wrap,HTTP_ProcessPacket -Wl,-Map,OpenBeken.map
 
 # The SDK's own linker script with only the flash region changed
 override LINKER_SCRIPT := lsw3.ld

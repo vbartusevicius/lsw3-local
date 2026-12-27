@@ -6,7 +6,33 @@ namespace inverter {
 
 namespace {
 
-enum : size_t { BatteryModeEntity, StorageModeEntity, TextEntity, FirstNumber };
+enum : size_t { BatteryModeEntity, StorageModeEntity, TextEntity, StrategyEntity, TimeoutEntity, FirstNumber };
+
+bool isSensor(size_t index) { return index == TextEntity || index == StrategyEntity || index == TimeoutEntity; }
+
+const char* nameOf(size_t index)
+{
+	switch(index)
+	{
+		case BatteryModeEntity: return "Battery mode";
+		case StorageModeEntity: return "Change storage mode";
+		case TextEntity: return "Battery control";
+		case StrategyEntity: return "Battery saver strategy";
+		case TimeoutEntity: return "Passive timeout";
+		default: return numberSettings()[index - FirstNumber].name;
+	}
+}
+
+// What the entity is called in the report
+const char* memberOf(size_t index)
+{
+	switch(index)
+	{
+		case BatteryModeEntity: return "mode";
+		case TextEntity: return "text";
+		default: return controlEntityKey(index);
+	}
+}
 
 }
 
@@ -14,7 +40,7 @@ size_t controlEntityCount() { return FirstNumber + numberSettings().size(); }
 
 const char* controlEntityComponent(size_t index)
 {
-	return index == TextEntity ? "sensor" : index < FirstNumber ? "select" : "number";
+	return isSensor(index) ? "sensor" : index < FirstNumber ? "select" : "number";
 }
 
 const char* controlEntityKey(size_t index)
@@ -24,6 +50,8 @@ const char* controlEntityKey(size_t index)
 		case BatteryModeEntity: return "battery_mode";
 		case StorageModeEntity: return "storage_mode";
 		case TextEntity: return "control";
+		case StrategyEntity: return "strategy";
+		case TimeoutEntity: return "passive_timeout_s";
 		default: return numberSettings()[index - FirstNumber].key;
 	}
 }
@@ -32,13 +60,11 @@ void writeControlDiscovery(const Monitor& monitor, size_t index, const Device& d
 {
 	const char* const key = controlEntityKey(index);
 	const NumberSetting* const number = index < FirstNumber ? nullptr : &numberSettings()[index - FirstNumber];
-	const char* const name = number ? number->name : index == BatteryModeEntity ? "Battery mode"
-		: index == StorageModeEntity ? "Change storage mode" : "Battery control";
-	const char* const member = index == BatteryModeEntity ? "mode" : index == TextEntity ? "text" : key;
-	out.addFormat("{\"name\":\"%s\",\"uniq_id\":\"%s_control_%s\",\"~\":\"", name, device.id, key);
+	const char* const member = memberOf(index);
+	out.addFormat("{\"name\":\"%s\",\"uniq_id\":\"%s_control_%s\",\"~\":\"", nameOf(index), device.id, key);
 	out.addSafe(device.baseTopic);
 	out.addFormat("\",\"stat_t\":\"~/inverter/control\",\"val_tpl\":\"{{value_json.%s}}\"", member);
-	if(index != TextEntity)
+	if(!isSensor(index))
 		out.addFormat(",\"cmd_t\":\"~/inverter/set/%s\"", key);
 	if(index == BatteryModeEntity || index == StorageModeEntity)
 		out.add(",\"ops\":[");
@@ -50,6 +76,8 @@ void writeControlDiscovery(const Monitor& monitor, size_t index, const Device& d
 			out.addFormat("%s\"%s\"", &mode == storageModeNames().begin() ? "" : ",", mode.name);
 	if(index == BatteryModeEntity || index == StorageModeEntity)
 		out.add("]");
+	if(index == TimeoutEntity)
+		out.add(",\"unit_of_meas\":\"s\"");
 	if(number)
 		out.addFormat(",\"min\":%ld,\"max\":%ld,\"step\":%ld,\"mode\":\"box\",\"unit_of_meas\":\"%s\"", static_cast<long>(number->lowest),
 			static_cast<long>(number->highest), static_cast<long>(number->step), number->unit);
@@ -57,7 +85,7 @@ void writeControlDiscovery(const Monitor& monitor, size_t index, const Device& d
 	out.addFormat("value_json.enabled and value_json.%s is defined else 'offline'}}\"}]", member);
 	// The mode is what people look for. The rest belongs to the settings and the diagnostics of the device.
 	if(index != BatteryModeEntity)
-		out.add(index == TextEntity ? ",\"ent_cat\":\"diagnostic\"" : ",\"ent_cat\":\"config\"");
+		out.add(isSensor(index) ? ",\"ent_cat\":\"diagnostic\"" : ",\"ent_cat\":\"config\"");
 	writeDevice(monitor, device, out);
 	out.add("}");
 }

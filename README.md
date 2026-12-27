@@ -1,65 +1,197 @@
-# Local firmware for the Solarman LSW-3
+<h1 align="center">lsw3-local</h1>
 
-Open firmware for the Solarman LSW-3 Wi-Fi stick logger: reads the inverter locally, publishes over MQTT with Home
-Assistant discovery, and needs no cloud. It is [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) with a
-small addition for this logger. Battery control for Sofar G3 is built in, but **off until
-you turn it on, and never tried on a real inverter**.
+<p align="center">
+  <b>Your solar inverter's data, straight from the Solarman LSW-3 Wi-Fi stick. No cloud.</b><br>
+  Open firmware with its own web page, MQTT and Home Assistant. Installed over Wi-Fi, without opening the box.
+</p>
 
-> **Early days: do not install this on a logger you need.** It runs on one test logger and reads one real inverter, since
-> 2026-12-27. If a build ever fails to start, rescue needs the box opened.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#update">Update</a> ·
+  <a href="#go-back-to-the-original-firmware">Go back to the original</a> ·
+  <a href="docs/user-guide.md">User guide</a> ·
+  <a href="docs/home-assistant.md">Home Assistant</a> ·
+  <a href="https://github.com/vbartusevicius/lsw3-local/releases">Releases</a>
+</p>
 
-![Antenna board with the Wi-Fi module](photos/antenna-board-module-side.jpg)
+<p align="center">
+  <a href="https://github.com/vbartusevicius/lsw3-local/actions/workflows/firmware.yml"><img alt="Build and test status" src="https://github.com/vbartusevicius/lsw3-local/actions/workflows/firmware.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.png">
+    <img alt="The logger's own web page: 4.2 kW from the sun flows to the home, the battery and the grid; the battery is at 65 %; totals for today" src="docs/images/page-light.png" width="840">
+  </picture>
+  <br><sub>The logger's own page, here with simulated values</sub>
+</p>
+
+> [!WARNING]
+> **Early days: do not install this on a logger you need.** It runs on one opened test logger and has read one real
+> inverter, a Sofar HYD three-phase. It has never been tried on a sealed logger. If a build does not start, the only rescue
+> is to open the box.
 
 ## Why
-Newer Solarman firmware can close the local ports that Home Assistant integrations rely on. The LSW-3 is built around
-a Wi-Fi module that can run other software, so it should not need replacing.
+Newer Solarman firmware can close the local port that Home Assistant integrations rely on. The stick itself is fine: inside
+is an ordinary Wi-Fi module that can run other software.
 
-## Where it stands
+- **Local.** The web page, MQTT and Home Assistant work without internet and without an account.
+- **Home Assistant finds it by itself**, with 44 common values and 86 more on the Sofar.
+- **Your other tools keep working.** ha-solarman and Modbus TCP programs can read through it, on ports 8899 and 502.
+- **Reads only, unless you say otherwise.** Battery control for Sofar G3 is off until you turn it on.
+- **There is a way back**, over the web, to the original firmware.
 
-| Question | Status |
+## Does it fit my logger?
+All of these must be true:
+
+- It is an **LSW-3 with a USB plug**. The LSW-5 is different hardware.
+- Its status page shows a firmware version that starts with **`LSW3_15_270A`**.
+- For the full page and Home Assistant values: a **Sofar G3 / HYD**. Deye three-phase 48 V hybrids should get them too. For
+  others, [35 tables](docs/architecture.md) give a plain list of values. Only the Sofar was tried on real hardware.
+
+## Install
+Takes about 5 minutes. Nothing has to be opened.
+
+1. **Download both files first.** You will be offline in step 2.
+   - the new firmware, `OpenRDA5981_LSW3_….bin`, from [Releases](https://github.com/vbartusevicius/lsw3-local/releases)
+     (if there is none yet, [build it](docs/bench-guide.md#build-and-test-the-firmware))
+   - the original, [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin), for the way back
+2. Join the logger's own Wi-Fi, `AP_` and a number. The password, if there is one, is on the sticker.
+3. Open `http://10.10.100.254/iweb.html`. The usual login is `admin` / `admin`.
+4. Under **Upgrade application**, choose the new firmware and press **Upload**. *Not* under "Upgrade customized webpage".
+5. **Leave it plugged in for 2 minutes.** It restarts by itself.
+6. Join the new Wi-Fi, `OpenRDA5981_` and a number, and open `http://192.168.4.1`.
+7. **Config → Configure WiFi**: enter your 2.4 GHz network. Then **Config → Configure MQTT**: enter your broker.
+
+Find the logger's new address in your router and open it. The inverter shows up about 20 seconds after start. Set a
+password in **Config**: there is none by default, so anyone in your network can open the page.
+
+## Update
+Open `http://LOGGER/ota`, choose the new file, press **START OTA**, and wait about 40 seconds. Do not cut the power. Use only
+files from this project: OpenBeken's own files for this chip do not fit this logger.
+
+## Go back to the original firmware
+Works from the web page, without wires. It was done on the test logger, which started the original firmware within 34
+seconds.
+
+1. **If you used battery control, undo it first.** The inverter keeps the last limits, also when the logger is gone.
+   Choose **Automatic**, press **Apply**, wait for **Active**, then press **Turn off**. If the logger switched your inverter to
+   passive mode, set the mode you had before on the inverter as well.
+2. Get [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin) and check that it is complete:
+   ```sh
+   shasum -a 256 LSW3_15_270A_1.53.bin
+   # db9301430f20cb3343caf0a0c8a391b4536db1866d1113a7f681da48eb8d8cd2
+   ```
+3. Open `http://LOGGER/ota`, choose that file and press **START OTA**. The page warns that the name does not match. That is
+   expected.
+4. **Leave it plugged in for 2 minutes.**
+5. If it does not come back into your network, join its `AP_` Wi-Fi and set it up at `http://10.10.100.254`, as when it was new.
+
+The serial number and factory data stay. **Not checked:** whether it reconnects to the Solarman cloud.
+
+<details>
+<summary><strong>The web page does not open any more</strong></summary>
+
+1. Unplug the logger for 10 seconds and plug it in again. Wait 2 minutes.
+2. Look for a Wi-Fi network called `OpenRDA5981_…`. If it is there, the firmware runs, but could not join your network: go
+   on at `http://192.168.4.1`, and from there to `/ota`.
+3. Look at the [lights](docs/leds.md). Fast blinking READY means a problem that the firmware itself has noticed.
+4. If there is no Wi-Fi network and no light flashes within 10 seconds, the firmware does not start. The box has to be opened, and the flash written
+   over the [serial header](docs/bench-guide.md#serial-header-needs-the-board-exposed). That needs a backup of the same
+   logger, made before. There is no way to do this over USB yet.
+
+A power cut while installing should not do harm: the bootloader starts again. This was tested for every step, but in an
+emulator only.
+
+</details>
+
+## Battery control
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/control-dark.png">
+    <img alt="Battery control with the modes Watch only, Automatic, Battery saver, Charge and Standby, and the settings of the battery saver" src="docs/images/control-light.png" width="620">
+  </picture>
+</p>
+
+Keep the battery for an outage, top it up between two levels, or charge with a fixed power. From the page, MQTT or Home
+Assistant. It writes to the inverter as rarely as it can, because its memory may wear out.
+
+> [!IMPORTANT]
+> Tested against a simulated Sofar G3 only. **No write has ever been sent to a real inverter.** Read
+> [how it works](docs/battery-control.md) before you turn it on.
+
+## How it works
+
+```mermaid
+flowchart LR
+  I[Inverter] <-->|USB plug, Modbus| L[LSW-3 with this firmware]
+  L --> W[Web page]
+  L -->|MQTT| H[Home Assistant]
+  L -->|ports 502 and 8899, read only| T[ha-solarman, Modbus tools]
+```
+
+It is [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) plus a small part for this board and an inverter
+library. The logger's own bootloader stays, and only the app is replaced. That is why the original web page can install it,
+and why the original can come back.
+
+<table>
+  <tr>
+    <td width="50%"><img alt="Antenna board with the Hi-Flying Wi-Fi module" src="photos/antenna-board-module-side.jpg"></td>
+    <td width="50%"><img alt="USB board with the plug and the USB-to-serial chip" src="photos/usb-board.jpg"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The Wi-Fi module that runs the firmware</sub></td>
+    <td align="center"><sub>The plug is real USB: the inverter sees a serial adapter</sub></td>
+  </tr>
+</table>
+
+## What was tried, and what was not
+
+| | Status |
 |---|---|
-| Install through the stock web page, without wires | Works, several times on one logger. **Not tried on a sealed one** |
-| Update over the web | Works |
-| Go back to the stock firmware over the web | Works |
-| Restore a full backup over the serial header | Works, box open |
-| Rescue a sealed logger whose firmware does not start | **Not possible yet** |
-| Run without restarts | 7 hours 26 minutes with a simulated inverter |
-| Detect and read the inverter | Works on one real Sofar HYD three-phase: 44 common values, 86 more. The owner compared values and they match |
-| Other inverter families | 35 tables, checked against ha-solarman's code. Most have to be chosen by hand. **None tried on real hardware** |
-| MQTT and Home Assistant | Works: the new device appeared in Home Assistant by itself |
-| Control the battery | Built and tested against a simulated inverter. **Never tried on a real one.** Off by default |
+| Install, update and go back over the web | works, on one opened logger |
+| The same on a **sealed** logger | **not tried** |
+| Rescue a sealed logger that does not start | **not possible yet** |
+| Read a real Sofar HYD three-phase | works; the owner compared the values |
+| Home Assistant finds the device | works |
+| Longest run without a restart | 7 hours 26 minutes, with a simulated inverter |
+| Other inverters | tables checked against ha-solarman's code, none on real hardware |
+| Modbus TCP, port 8899, battery control | with a simulated inverter only |
 
-## Does this apply to my logger?
-Everything was measured on **one** unit: an LSW-3 with a USB plug, firmware `LSW3_15_270A_1.53`, and an
-`HF-LPT230-0 U(2M)` module. Other LSW-3 versions, for example with a round RS485 connector, may differ. The LSW-5 is
-different hardware.
+The [lab log](docs/lab-log.md) says what was done, and when.
 
-## Documents
-- [User guide](docs/user-guide.md): install, set up, read the values, go back to stock
-- [Hardware](docs/hardware.md): boards, full pin map, watchdog, button
-- [Stock firmware](docs/stock-firmware.md): memory layout, update format, bootloader
-- [Inverter protocol](docs/inverter-protocol.md): what the logger asks, and how that maps to Home Assistant
-- [Home Assistant](docs/home-assistant.md): Energy dashboard, cards, automations
-- [Features plan](docs/features-plan.md): what is being built, and what can be written to the inverter
-- [LEDs](docs/leds.md): what they mean
-- [Architecture](docs/architecture.md): how inverters are detected and read, and how to add one
-- [Battery control](docs/battery-control.md): design for charge and discharge modes, not built yet
-- [Bench guide](docs/bench-guide.md): wiring, backup, simulated inverter, building, line test
-- [Plan](docs/plan.md): firmware base, requirements, open questions
-- [Lab log](docs/lab-log.md): what was tried, and when
-- [AGENTS.md](AGENTS.md): purpose, structure and rules for anyone changing the code
+## Build it yourself
+Needs Docker, git and Python 3.
 
-## Safety
+```sh
+firmware/openbeken/build.sh lsw3    # result: build/out/lsw3/OpenRDA5981_LSW3_….bin
+```
+
+Before a file goes on a logger, run `tools/check.sh` and `tools/check.sh install`: see the [bench guide](docs/bench-guide.md#build-and-test-the-firmware).
+
+<details>
+<summary><strong>All documents</strong></summary>
+
+| For owners | For developers |
+|---|---|
+| [User guide](docs/user-guide.md) | [Rules and structure](AGENTS.md) |
+| [Home Assistant](docs/home-assistant.md) | [Architecture, and adding an inverter](docs/architecture.md) |
+| [What the lights mean](docs/leds.md) | [Bench guide](docs/bench-guide.md): wiring, backup, tests, releases |
+| [Battery control](docs/battery-control.md) | [Interfaces](docs/interfaces.md): web, MQTT, console, Modbus |
+| | [Hardware](docs/hardware.md), [stock firmware](docs/stock-firmware.md), [inverter protocol](docs/inverter-protocol.md) |
+| | [Plan](docs/plan.md), [lab log](docs/lab-log.md) |
+
+</details>
+
+## If you open the box
 - Keep the logger off the inverter while the box is open or wires are attached.
 - Use **3.3 V** serial signals only.
-- Make and check a backup before writing anything. Restoring a full one needs the serial header, so an open box.
-- Keep flash dumps private: they can hold Wi-Fi passwords and device keys. `backups/` is ignored by Git.
+- Make a backup before you write anything, and keep it private: it can hold your Wi-Fi password.
 - Never choose "erase" or "unlock" on the Nuvoton chip. There is no copy of its program.
 
 ## Licence
-[MIT](LICENSE), with two exceptions:
-- `firmware/inverter/definitions/` is generated from ha-solarman, also MIT, © its authors.
-- `firmware/original/` holds one stock update file, for going back. It is **Solarman's software**, not ours, and the MIT
-  licence does not cover it.
+[MIT](LICENSE), with two exceptions: `firmware/inverter/definitions/` is generated from ha-solarman, also MIT, © its
+authors. `firmware/original/` is **Solarman's software**, kept here for the way back and not covered by the MIT licence.
 
 This project is not affiliated with Solarman, Hi-Flying, Sofar or Deye.

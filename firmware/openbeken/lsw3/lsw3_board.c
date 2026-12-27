@@ -14,8 +14,6 @@
 #define COM_PIN			GPIO_PIN22
 #define READY_PIN		GPIO_PIN3
 
-#define MAIN_STUCK_STEPS 100	// tenths of a second without a round of the main program
-
 static gpio_t g_watchdog;
 static int g_level;
 static int g_flash = LSW3_OK;
@@ -35,28 +33,25 @@ static void LedThread(void* unused)
 	gpio_t leds[3];
 	for(int i = 0; i < 3; i++)
 		gpio_init_out_ex(&leds[i], pins[i], 1);
-	unsigned int seen = 0, seenAt = 0;
-	for(unsigned int step = 0;; step++)
+	LedState state = { 0 };
+	for(;;)
 	{
-		if(seen != g_mainLoops)
-		{
-			seen = g_mainLoops;
-			seenAt = step;
-		}
-		LedPattern patterns[3];
-		LedInputs in = {
+		const LedInputs in = {
 			.ownNetwork = Main_IsOpenAccessPointMode(),
 			.wifi = Main_HasWiFiConnected(),
 			.mqttWanted = CFG_GetMQTTHost()[0],
 			.mqtt = Main_HasMQTTConnected(),
 			.link = Inverter_GetLink(),
 			.inverterFault = Inverter_HasFault(),
-			.deviceProblem = bSafeMode || g_flash != LSW3_OK || step - seenAt > MAIN_STUCK_STEPS,
+			.deviceProblem = bSafeMode || g_flash != LSW3_OK,
+			.rounds = g_mainLoops,
+			.answers = Inverter_AnswerCount(),
 		};
-		LSW3_Leds_Choose(&in, &patterns[0], &patterns[1], &patterns[2]);
+		const LedLights lights = LSW3_Leds_Step(&state, &in);
 		// They light when the pin is low
-		for(int i = 0; i < 3; i++)
-			gpio_write(&leds[i], !LSW3_Leds_IsLit(patterns[i], step));
+		gpio_write(&leds[0], !lights.net);
+		gpio_write(&leds[1], !lights.com);
+		gpio_write(&leds[2], !lights.ready);
 		rda_msleep(100);
 	}
 }

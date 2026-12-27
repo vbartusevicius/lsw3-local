@@ -1,17 +1,7 @@
 # User guide
 
-**Before you start:** this has been done on one logger. If something goes wrong so badly that the firmware does not start,
-the box has to be opened. Check on the stock status page that your firmware is called `LSW3_15_270A_...`. Others have not
-been tried.
-
-## Install
-There is no download yet. Build the file as in the [bench guide](bench-guide.md#build-and-test-the-firmware).
-
-1. Join the logger's own Wi-Fi, `AP_` and a number. Its password, if it has one, is on the sticker.
-2. Open `http://10.10.100.254/iweb.html`. The usual login is `admin` / `admin`.
-3. Under **Upgrade application**, choose `OpenRDA5981_LSW3_....bin` and press **Upload**. Not under "Upgrade customized
-   webpage".
-4. Leave it plugged in for 2 minutes. It restarts by itself.
+[Install](../README.md#install), [update](../README.md#update) and
+[going back to the original firmware](../README.md#go-back-to-the-original-firmware) are in the README.
 
 ## Set up
 1. Join the new Wi-Fi network, `OpenRDA5981_` and a number, and open `http://192.168.4.1`.
@@ -28,18 +18,37 @@ There is no download yet. Build the file as in the [bench guide](bench-guide.md#
 | `http://LOGGER/` | the overview: what happens now, the battery, today, the last 24 hours |
 | `http://LOGGER/index` | OpenBeken's own page, with the common values and the settings |
 | `http://LOGGER/inverter_all` | everything else the inverter tells, and the list of supported models |
-| `http://LOGGER/inverter` | the common values as JSON |
+| `http://LOGGER/inverter` | the common values as JSON; more for programs in [Interfaces](interfaces.md) |
 
 - Battery power is positive while charging. Grid power is positive while **exporting**.
 - The inverter is recognised about 20 seconds after start. If it is not, choose the model on `/inverter_all`. The choice
   is kept after a restart, also when nothing answers. **Recognise it automatically** goes back.
 - Someone who put `inverterProfile NAME` in the startup command can remove it. While it is there, it goes before the choice
   on the page at every start.
-- In Home Assistant a new device appears by itself. It takes about 5 minutes until all values are there. The ones from
+- In Home Assistant a new device appears by itself. It takes about 6 minutes until all values are there. The ones from
   `/inverter_all` are marked "diagnostic".
 - When the inverter does not answer, for example at night, the values become unavailable. Old numbers are never repeated.
 - What the lights mean: [LEDs](leds.md).
 - Energy dashboard, cards and automations: [Home Assistant](home-assistant.md).
+
+## Other websites are kept out
+Any website you visit could otherwise send commands to a device in your home. The logger answers a browser only when the
+request comes from its own pages, or when it opens a page that changes nothing. This covers all pages, also OpenBeken's.
+
+| Works | Blocked, with a short message |
+|---|---|
+| all pages and buttons of the logger, bookmarks, "Visit" in Home Assistant | links and scripts of other websites that would change or read something |
+| `curl`, Home Assistant and other programs, as before | the logger's pages inside another page, such as a Home Assistant dashboard |
+| the logger's IP address, a plain name such as `logger`, and names ending in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain` | any other name, also `logger.fritz.box`: use the address |
+
+- An address with values after a `?`, typed in or from a bookmark, is blocked too. Open the logger's page first.
+- OpenBeken's Web App works when it is started with the button on `/index`. Its code comes from the internet and can then do
+  everything the page can. Tools on other websites, such as OpenBeken's device list, cannot reach the logger any more.
+- A reverse proxy with a public name has to pass `Host` and `Origin` of the logger, such as `192.168.1.2` and
+  `http://192.168.1.2`. The logger then cannot tell websites apart, so the proxy has to keep them out.
+- The rules are looser while the logger shows its own open setup network.
+- **This is no password.** Everybody in your network can still control the logger. For that, set a password in Config,
+  Configure WiFi & Web.
 
 ## Read from another tool (Modbus TCP and Solarman V5)
 The logger also serves the inverter's registers over the network, read only. Two ports, both on by default:
@@ -53,16 +62,26 @@ The logger also serves the inverter's registers over the network, read only. Two
   The logger fills in its own serial in the answer.
 - For **Home Assistant's Sofar** integration: set the host and port 502.
 - For **pymodbus**: connect to port 502 and read holding or input registers, unit 1.
-- Up to 125 registers can be read in one request. Writes are refused with exception 1 (illegal function).
-- The logger keeps polling the inverter itself; network clients send read requests that are interleaved with the logger's own polling. No write request ever reaches the inverter.
-- Turn the server off with `inverterNetwork 0` and back on with `inverterNetwork 1`.
+- Up to 125 registers in one request, and 3 programs at the same time.
+- **These ports have no password**, also when the web page has one.
+- The logger keeps reading by itself in between. Writes are refused and never reach the inverter.
+- `inverterNetwork 0` turns the server off until the next restart. To keep it off, put it into the startup command.
 
-## Update
-Open `http://LOGGER/ota`, choose the new file and press **START OTA**. It is back after about 40 seconds. Do not cut the
-power, and do not use OpenBeken's separate Web App for this.
+## Battery control
+For Sofar G3, on the overview page. **Off until you turn it on, and never tried on a real inverter:** see
+[Battery control](battery-control.md).
 
-## Go back to stock
-On the same `/ota` page, choose `firmware/original/LSW3_15_270A_1.53.bin`. The page warns that the name does not match;
-that is expected. The logger's serial number and factory data stay as they are.
+- With **Watch only**, nothing is sent. A new mode is sent when you press **Apply**.
+- **Turn on** goes on with the mode you used last, so it can send at once. So does a restart of the logger while control is on.
+- **Switch to passive mode** changes a setting of the inverter at once.
+- **Turn off** sends nothing: the inverter keeps the last limits.
 
-If you install this firmware again later, it may still know your Wi-Fi and join it straight away.
+| Shown | Meaning |
+|---|---|
+| Saver strategy: Inverter by itself | the inverter keeps to the limits. Set once, no more writes |
+| Saver strategy: Logger adjusts | the inverter ignores the limits, so the logger changes the power as the sun changes: more writes |
+| Saver strategy: Topping up | charge fell to "Top up from"; it charges up to "Up to", also from the grid |
+| Passive timeout | how long the inverter keeps limits that are not repeated. None = for good |
+| Writes | orders sent since the logger started. More than 20 in an hour, or 200 in a day, stops control |
+
+When the battery saver is set to top up, a bracket above the battery bar shows the two levels.

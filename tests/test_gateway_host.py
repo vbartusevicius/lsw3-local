@@ -156,6 +156,34 @@ class NetworkServerTest(unittest.TestCase):
             s.close()
         self.assert_serving()
 
+    def test_web_pages_cannot_talk_to_it(self):
+        """A page can post to any port. What it can send starts with an HTTP request line, and that is the end of it."""
+        # Unit 7, which nobody else asks for: stop_and_check() fails when the inverter saw it
+        read, write = modbus(unit=7), struct.pack(">HHHBBHHB", 1, 0, 19, 7, 16, 0x1187, 6, 12) + bytes(12)
+        rtu = solarman(bytes([7, 3, 0x10, 0, 0, 1]))
+        head = "{} / HTTP/1.1\r\nHost: 192.168.1.2:502\r\nOrigin: http://evil.example\r\nContent-Length: {}\r\n\r\n"
+        for port in (self.host.modbus, self.host.solarman):
+            for method in ("POST", "GET", "PUT", "OPTIONS"):
+                for body in (read, write, rtu, bytes(300) + read, read * 20):
+                    request = head.format(method, len(body)).encode() + body
+                    for first in (len(request), 1, 3, 4, 20, len(request) - len(body)):
+                        s = self.connect(port)
+                        try:
+                            s.sendall(request[:first])
+                            if first < len(request):
+                                time.sleep(0.002)
+                                s.sendall(request[first:])
+                        except OSError:
+                            pass    # closed already
+                        self.assert_closed(s)
+                        s.close()
+        self.assert_serving()
+        other = gateway_host.Host(self.program)     # without the HTTP lines the same bytes do arrive
+        with socket.create_connection(("127.0.0.1", other.modbus), timeout=6) as s:
+            s.sendall(read)
+            s.recv(300)
+        self.assertTrue(other.stop()[1])
+
     def test_three_busy_clients(self):
         wrong = []
 

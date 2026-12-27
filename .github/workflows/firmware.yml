@@ -1,0 +1,92 @@
+name: Firmware
+
+# Push to main: checks, build, and a release with the file, tagged with the time in UTC such as 2026.12.27.1940.
+# Pull request: checks and build only.
+# The install check needs a private flash backup, so it cannot run here: docs/bench-guide.md#releases.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "photos/**", ".claude/**", "LICENSE"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tests, page]
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/check.sh ${{ matrix.part }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: reports-${{ matrix.part }}
+          path: build/reports/
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: echo "version=$(date -u +%Y.%m.%d.%H%M)" >> "$GITHUB_OUTPUT"
+      - run: firmware/openbeken/build.sh lsw3
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+      - run: |
+          mkdir release
+          cp build/out/lsw3/OpenRDA5981_LSW3_*.bin release/
+          cd release
+          sha256sum -- *.bin | tee SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: release/
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: release
+      - name: Tag and release
+        run: |
+          . firmware/openbeken/upstream.env
+          cat > notes.md <<NOTES
+          Local firmware for the Solarman LSW-3, built from OpenBeken $OBK_TAG.
+
+          **Early days: do not install this on a logger you need.** If a build does not start, the box has to be opened.
+
+          - Tested by software only: this exact file was not installed on a logger before its release.
+          - Only for loggers with \`LSW3_15_270A\` firmware.
+          - [Install](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#install) or, if it is on the logger already, [update](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#update).
+          - [Go back to the original firmware](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#go-back-to-the-original-firmware) at any time, over the web.
+          NOTES
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md --generate-notes

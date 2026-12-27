@@ -17,6 +17,8 @@ typedef enum
 
 InverterLink Inverter_GetLink(void);
 bool Inverter_HasFault(void);
+// Since the start
+unsigned int Inverter_AnswerCount(void);
 // True only while this driver is sending one of its own read requests
 bool Inverter_IsSending(void);
 

@@ -5,6 +5,7 @@
 <title>Solar</title>
 <style>
 :root{
+  color-scheme:light;
   --bg:#f4f4f1;--surf:#ffffff;--surf2:#ecece7;
   --line:#dcdcd5;--line2:#c5c5bb;
   --ink:#171816;--ink2:#555750;--ink3:#6e7068;
@@ -14,6 +15,7 @@
 }
 @media(prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
+    color-scheme:dark;
     --bg:#111210;--surf:#181917;--surf2:#20221e;
     --line:#2a2c27;--line2:#3b3e37;
     --ink:#ecece7;--ink2:#b0b3a8;--ink3:#9a9d92;
@@ -23,6 +25,7 @@
   }
 }
 :root[data-theme="dark"]{
+  color-scheme:dark;
   --bg:#111210;--surf:#181917;--surf2:#20221e;
   --line:#2a2c27;--line2:#3b3e37;
   --ink:#ecece7;--ink2:#b0b3a8;--ink3:#9a9d92;
@@ -56,6 +59,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
 .link-btn{background:none;border:1px solid var(--line);border-radius:6px;
   color:var(--ink2);font-size:12px;padding:5px 10px;cursor:pointer;line-height:1.2;text-decoration:none;display:inline-flex;align-items:center}
 .link-btn:hover{border-color:var(--line2);color:var(--ink)}
+
+.btn{font:inherit;font-size:13px;line-height:1.2;padding:8px 16px;min-height:36px;border:1px solid var(--line2);border-radius:6px;
+  background:var(--surf);color:var(--ink);cursor:pointer}
+.btn:hover{border-color:var(--ink3)}
+.btn.primary{background:var(--act);color:var(--act-ink);border-color:var(--act)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
 
 .wrap{max-width:960px;margin:0 auto;padding:12px 16px 48px}
 .sheet{background:var(--surf);border:1px solid var(--line);border-radius:8px;margin-bottom:12px;overflow:hidden}
@@ -108,6 +117,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
 .bat-bar .fill{position:absolute;inset:0 auto 0 0;background:var(--bat)}
 .bat-bar .reserve{position:absolute;inset:0 auto 0 0;border-right:2px solid var(--surf);
   background:repeating-linear-gradient(-45deg,transparent 0 4px,var(--surf) 4px 5.500px);opacity:.75}
+.bat-range{position:relative;height:6px;margin-top:10px}
+.bat-range i{position:absolute;top:0;bottom:0;border:2px solid var(--home);border-bottom:0;border-radius:3px 3px 0 0}
+.bat-range+.bat-bar{margin-top:2px}
+.bat-key{display:inline-block;width:14px;height:6px;border:2px solid var(--home);border-bottom:0;border-radius:3px 3px 0 0;margin-right:6px;vertical-align:1px}
 .bat-scale{position:relative;height:16px;font-size:11px;line-height:16px;color:var(--ink3)}
 .bat-scale span{position:absolute;transform:translateX(-50%)}
 .bat-line{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--ink2);margin-top:8px}
@@ -117,6 +130,41 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
 .bat-arc svg{display:block;margin:0 auto}
 .gauge-num{font-size:14px;font-weight:650;fill:var(--ink)}
 .bat-arc .cap{font-size:11px;color:var(--ink3);margin-top:-2px;white-space:nowrap}
+
+/* Battery control */
+#ctrl-sec .sec-body{padding:10px 18px 14px}
+.ctrl-row{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;min-height:36px}
+.ctrl-status{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2)}
+.ctrl-status.warn{color:var(--warn)}
+#ctrl-facts .kv-grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:10px}
+.ctrl-seg{display:flex;gap:4px;flex-wrap:wrap;margin:12px 0 6px}
+.ctrl-seg button,.ctrl-toggle button{font:inherit;font-size:12px;padding:7px 10px;border:1px solid var(--line2);background:var(--surf);
+  color:var(--ink2);cursor:pointer;border-radius:6px;min-height:36px;flex:1 1 auto;white-space:nowrap}
+.ctrl-seg button[aria-pressed="true"],.ctrl-toggle button[aria-pressed="true"]{background:var(--act);color:var(--act-ink);border-color:var(--act)}
+.ctrl-exp{font-size:12px;color:var(--ink3);margin-bottom:10px;min-height:18px}
+.ctrl-set{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}
+.ctrl-field{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ctrl-field .name{font-size:12px;color:var(--ink2)}
+.ctrl-field .in{display:flex;border:1px solid var(--line2);border-radius:6px;overflow:hidden;background:var(--surf);height:38px}
+.ctrl-field .in:focus-within{outline:2px solid var(--home);outline-offset:1px}
+.ctrl-field.invalid .in{border-color:var(--warn)}
+.ctrl-field input{font:inherit;font-size:14px;text-align:right;border:0;background:none;color:var(--ink);flex:1 1 0;width:0;min-width:0;padding:0 4px 0 8px}
+.ctrl-field input:focus{outline:none}
+.ctrl-field .u{font-size:12px;color:var(--ink3);align-self:center;padding-right:10px}
+.ctrl-field .step{font:inherit;font-size:18px;line-height:1;width:38px;flex:none;border:0;background:var(--surf2);color:var(--ink2);cursor:pointer}
+.ctrl-field .step:hover{color:var(--ink);background:var(--line)}
+.ctrl-field .step:focus-visible{outline-offset:-2px}
+.ctrl-field .hint{font-size:11px;color:var(--ink3);min-height:16px}
+.ctrl-field.invalid .hint{color:var(--warn)}
+.ctrl-toggle{display:grid;grid-template-columns:1fr 1fr;height:38px}
+.ctrl-toggle button{border-radius:6px 0 0 6px}
+.ctrl-toggle button+button{border-radius:0 6px 6px 0;border-left:0}
+.ctrl-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+.ctrl-confirm{padding:12px;background:var(--surf2);border-radius:8px;margin-top:10px;font-size:13px;color:var(--ink2)}
+.ctrl-confirm .b{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.ctrl-msg{font-size:12px;color:var(--warn);margin-top:6px}
+.ctrl-msg:empty{display:none}
+@media(max-width:520px){.ctrl-set{grid-template-columns:1fr}}
 
 /* Today */
 .today-cols{display:grid;grid-template-columns:1fr 1fr;gap:20px}
@@ -189,7 +237,6 @@ details.drawer[open] .chv-box{transform:rotate(180deg);border-color:var(--line2)
 .model-row .lbl{font-size:13px;color:var(--ink2)}
 .model-row b{font-size:14px;font-weight:650}
 .model-row .tag{font-size:11px;color:var(--ink2);background:var(--surf2);padding:2px 9px;border-radius:10px}
-#logger-body button{font:inherit;font-size:13px;padding:7px 14px;border:1px solid var(--line2);border-radius:6px;background:var(--surf);color:var(--ink);cursor:pointer}
 #model-change-btn{margin-left:auto}
 .model-panel{padding:14px;background:var(--surf2);border-radius:8px;margin-bottom:12px}
 .model-pick{display:flex;gap:8px;flex-wrap:wrap}
@@ -209,7 +256,7 @@ details.drawer[open] .chv-box{transform:rotate(180deg);border-color:var(--line2)
   .wrap{padding:12px 12px 40px}
   .sec-h{padding:12px 14px 0}
   details.drawer>summary{padding:0 14px}
-  .sec-body,#cond-sec .sec-body,.flow-body,.drawer-body{padding-left:14px;padding-right:14px}
+  .sec-body,#cond-sec .sec-body,#ctrl-sec .sec-body,.flow-body,.drawer-body{padding-left:14px;padding-right:14px}
   .cond-strip{gap:6px 14px;font-size:12px}
   .cond-strip>span{gap:4px}
   .flow-power{font-size:16px}
@@ -246,6 +293,9 @@ function h(tag,props,children){
     if(k==="class")el.className=props[k];
     else if(k==="text")el.textContent=props[k];
     else if(k==="style")el.setAttribute("style",props[k]);
+    else if(k==="disabled"||k==="checked"||k==="readonly"||k==="hidden"||k==="open"||k==="selected"){
+      if(props[k])el.setAttribute(k,"");else el.removeAttribute(k);
+    }
     else if(k.startsWith("on")&&typeof props[k]==="function")el.addEventListener(k.slice(2),props[k]);
     else el.setAttribute(k,props[k]);
   }
@@ -350,7 +400,9 @@ function conditions(d){
 var S={data:null,history:null,details:null,models:null,inFlight:0,
   historyAt:0,detailsAt:0,busy:false,timer:null,again:false,
   unreachSince:null,lastSeen:null,opened:false,
-  chart:null,cross:null,flow:null};
+  chart:null,cross:null,flow:null,
+  control:null,controlAt:0,controlVisible:false,controlBusy:false,
+  controlDraft:null,controlBase:null,controlConfirm:null,controlMsg:"",controlSent:0};
 
 /* --- Theme --- */
 function isDark(){var t=document.documentElement.getAttribute("data-theme");
@@ -371,10 +423,12 @@ document.getElementById("b-theme").addEventListener("click",toggleTheme);
 function fetchJson(url){
   return new Promise(function(resolve,reject){
     S.inFlight++;
-    fetch(url).then(function(r){
+    // A logger that restarts in the middle of an answer would otherwise stop the page for good
+    var stop=new AbortController(),limit=setTimeout(function(){stop.abort()},20000);
+    fetch(url,{signal:stop.signal}).then(function(r){
       if(!r.ok)throw new Error(r.status);
       return r.json();
-    }).then(function(d){S.inFlight--;resolve(d)}).catch(function(e){S.inFlight--;reject(e)});
+    }).then(function(d){clearTimeout(limit);S.inFlight--;resolve(d)}).catch(function(e){clearTimeout(limit);S.inFlight--;reject(e)});
   });
 }
 
@@ -394,6 +448,14 @@ function round(){
   }).then(function(){
     var ls=document.getElementById("logger-sec");
     if(ls&&ls.open&&!S.models)return fetchJson("/solar/models.json").then(function(m){S.models=m;renderModels()});
+  }).then(function(){
+    // Fetch control.json: always on first load, then every 5 s when the card may be visible
+    var inv=S.data&&(S.data.inverter||{});
+    var silent=inv.link==="silent",unknown=inv.link==="unknown";
+    var mayControl=!silent&&!unknown;
+    var sent=S.controlSent;
+    if(mayControl&&!S.controlBusy&&due(S.controlAt,5000))
+      return fetchJson("/solar/control.json").then(function(c){if(sent===S.controlSent){S.control=c;S.controlAt=Date.now();render()}});
   }).catch(function(){
     if(!S.data||!S.unreachSince){S.unreachSince=S.lastSeen||new Date();}
     show("loading",false);show("unreachable",true);
@@ -485,6 +547,13 @@ function render(){
   renderAllValues(d);
   renderLogger(d);
   if(!S.chart&&S.history)renderChart();
+
+  // Battery control: visible only when the profile can be controlled
+  var cond=S.control&&S.control.condition;
+  var ctrlVisible=!!cond&&cond!=="not_supported"&&cond!=="not_recognised"&&!silent&&!unknown;
+  S.controlVisible=ctrlVisible;
+  show("ctrl-sec",ctrlVisible);
+  if(ctrlVisible&&S.control)renderControl();
 }
 function srSentence(d){
   var inv=d.inverter||{},v=d.values;
@@ -532,6 +601,8 @@ function buildFrame(){
   var batSec=h("section",{class:"sheet",id:"bat-sec"},[h("h2",{class:"sec-h"},"Battery"),h("div",{class:"sec-body"})]);
   nbRow.appendChild(flowSec);nbRow.appendChild(batSec);
   content.appendChild(nbRow);
+  // Battery control
+  section("ctrl-sec","Battery control",[h("div",{id:"ctrl-body"})]);
   // Today
   section("today-sec","Today");
   // Chart
@@ -702,6 +773,12 @@ function flowAriaLabel(f){
 }
 
 /* --- Battery --- */
+// Between which charge levels the battery saver tops up. Null when it does not.
+function topUp(c){
+  if(!c||!c.enabled||c.mode!=="battery_saver"||!c.charge_floor||!c.top_up_power)return null;
+  if(c.condition!=="active"&&c.condition!=="waiting")return null;
+  return{from:c.charge_floor,to:c.charge_target,power:c.top_up_power,now:c.strategy==="topup"};
+}
 function renderBattery(d){
   var v=d.values||{},inv=d.inverter||{},wrap=h("div"),soc=v.battery_soc,power=v.battery_power,reserve=v.battery_reserve;
   var top=h("div",{class:"bat-top"},h("span",{class:"bat-pct num"},Math.round(soc)+"%"));
@@ -715,8 +792,12 @@ function renderBattery(d){
     if(reserve>0){b.appendChild(h("div",{class:"reserve",style:"width:"+reserve+"%"}))}
     return b;
   }
+  var top_up=topUp(S.control);
+  if(top_up)wrap.appendChild(h("div",{class:"bat-range","aria-hidden":"true"},h("i",{style:"left:"+top_up.from+"%;width:"+(top_up.to-top_up.from)+"%"})));
   wrap.appendChild(bar(soc));
   if(reserve>0)wrap.appendChild(h("div",{class:"bat-scale"},h("span",{style:"left:"+Math.max(4,Math.min(90,reserve))+"%",title:"Kept in reserve"},Math.round(reserve)+"%")));
+  if(top_up)wrap.appendChild(h("div",{class:"bat-line num",id:"bat-topup"},[
+    h("span",{},[h("i",{class:"bat-key"}),top_up.now?"Topping up to "+top_up.to+"%":"Tops up from "+top_up.from+"% to "+top_up.to+"%"]),h("span",{},fmtPow(top_up.power))]));
   if(v.battery2_soc!=null){wrap.appendChild(bar(v.battery2_soc,true));wrap.appendChild(h("div",{class:"bat-line"},[h("span",{},"Battery 2"),h("span",{class:"num"},Math.round(v.battery2_soc)+"%")]))}
   var line=h("div",{class:"bat-line num"});
   if(v.battery_capacity!=null)line.appendChild(h("span",{},fmtNum(v.battery_capacity*soc/100,1)+" of "+fmtNum(v.battery_capacity,1)+" kWh"));
@@ -974,9 +1055,9 @@ function renderLogger(d){
   var body=document.getElementById("logger-body"),lg=d.logger||{},inv=d.inverter||{};
   if(!body.firstChild){
     body.appendChild(h("div",{class:"model-row"},[h("span",{class:"lbl"},"Inverter model"),h("b",{id:"model-name"}),h("span",{class:"tag",id:"model-tag"}),
-      h("button",{type:"button",id:"model-change-btn",onclick:function(){var p=document.getElementById("model-panel");show("model-panel",p.style.display==="none")}},"Change")]));
+      h("button",{type:"button",class:"btn",id:"model-change-btn",onclick:function(){var p=document.getElementById("model-panel");show("model-panel",p.style.display==="none")}},"Change")]));
     body.appendChild(h("div",{class:"model-panel",id:"model-panel",style:"display:none"},[
-      h("div",{class:"model-pick"},[h("select",{id:"model-select","aria-label":"Inverter model"}),h("button",{type:"button",id:"model-use-btn",onclick:useModel},"Use this model")]),
+      h("div",{class:"model-pick"},[h("select",{id:"model-select","aria-label":"Inverter model"}),h("button",{type:"button",class:"btn",id:"model-use-btn",onclick:useModel},"Use this model")]),
       h("p",{class:"note",id:"model-err"},"Fixing a wrong model shows wrong values.")]));
     body.appendChild(h("div",{class:"kv-grid",id:"logger-kv"}));
     body.appendChild(h("div",{class:"links"},[h("a",{href:"/index"},"OpenBeken"),h("a",{href:"/cfg"},"Settings"),h("a",{href:"/ota"},"Update")]));
@@ -1014,6 +1095,199 @@ function useModel(){
   }).catch(function(){setText("model-err","The logger did not accept this. Try again.")});
 }
 
+/* --- Battery control --- */
+var MODES=[
+  {id:"monitor",name:"Watch only",exp:"Changes nothing.",fields:[]},
+  {id:"auto",name:"Automatic",exp:"Charges from the sun, supplies the house.",fields:["auto_limit"]},
+  {id:"battery_saver",name:"Battery saver",exp:"Keeps the battery for an outage. Charges from the sun, never supplies the house.",
+    fields:["saver_max_power","top_up_power","charge_floor","charge_target"]},
+  {id:"charge",name:"Charge",exp:"Charges or discharges with a fixed power.",fields:["charge_power"]},
+  {id:"standby",name:"Standby",exp:"No charging, no supplying.",fields:[]}
+];
+var FIELDS={
+  charge_power:{lo:0,hi:20000,step:100,name:"Charge power",unit:"W"},
+  auto_limit:{lo:100,hi:20000,step:100,name:"Automatic limit",unit:"W"},
+  saver_max_power:{lo:0,hi:20000,step:100,name:"Maximum",unit:"W"},
+  charge_floor:{lo:0,hi:95,step:1,name:"Top up from",unit:"%",hint:"0 = never"},
+  charge_target:{lo:5,hi:100,step:1,name:"Up to",unit:"%"},
+  top_up_power:{lo:0,hi:20000,step:100,name:"Top-up power",unit:"W",hint:"0 = from the sun only"}
+};
+function modeOf(id){return MODES.filter(function(m){return m.id===id})[0]||MODES[0]}
+function whole(text){return/^\d{1,6}$/.test(text)?+text:null}
+// What the fields show: text, as it is typed. The direction of charging is separate from its power.
+function draftOf(c){
+  var d={mode:c.mode,discharge:c.charge_power<0};
+  for(var k in FIELDS)d[k]=String(Math.abs(c[k]));
+  return d;
+}
+// Takes over what changed in the logger, except where the owner has changed something here
+function updateDraft(c){
+  var now=draftOf(c),base=S.controlBase,draft=S.controlDraft;
+  if(!base||!c.enabled)S.controlDraft=draftOf(c);
+  else for(var k in now)if(draft[k]===base[k])draft[k]=now[k];
+  S.controlBase=now;
+}
+function fieldError(draft,k){
+  var f=FIELDS[k],v=whole(draft[k].trim()),floor=whole(draft.charge_floor.trim()),most=whole(draft.saver_max_power.trim());
+  if(v==null)return"Enter a whole number";
+  if(v<f.lo||v>f.hi)return f.lo+" to "+f.hi+" "+f.unit;
+  if(k==="charge_target"&&floor!=null&&v<floor+5)return"At least "+(floor+5)+" %";
+  if(k==="top_up_power"&&most!=null&&v>most)return"At most the maximum";
+  return"";
+}
+// The commands that lead from what the logger has to what the owner chose. Null when a field is wrong.
+// The logger checks every step on its own, so of two settings that limit each other the order matters.
+function controlSends(draft,live){
+  var fields=modeOf(draft.mode).fields,sends=[];
+  if(fields.some(function(k){return fieldError(draft,k)}))return null;
+  function value(k){var v=whole(draft[k].trim());return k==="charge_power"&&draft.discharge?-v||0:v}
+  var order=fields.slice();
+  function first(k,other){if(order.indexOf(k)>=0)order=[k,other].concat(order.filter(function(x){return x!==k&&x!==other}))}
+  if(draft.mode==="battery_saver"){
+    if(value("charge_target")>live.charge_target)first("charge_target","charge_floor");else first("charge_floor","charge_target");
+    if(value("saver_max_power")>live.saver_max_power)first("saver_max_power","top_up_power");else first("top_up_power","saver_max_power");
+  }
+  order.forEach(function(k){if(value(k)!==live[k])sends.push([k,value(k)])});
+  if(draft.mode!==live.mode)sends.push(["battery_mode",draft.mode]);
+  return sends;
+}
+function button(text,onclick,cls){return h("button",{type:"button",class:"btn"+(cls?" "+cls:""),onclick:onclick},text)}
+function confirmBox(text,yes,sends){
+  return h("div",{class:"ctrl-confirm"},[h("div",{},text),h("div",{class:"b"},[
+    button(yes,function(){ctrlSend(sends)},"primary"),button("Cancel",function(){ask(null)})])]);
+}
+function ask(what){
+  S.controlConfirm=what;renderControl();
+  var first=document.querySelector("#ctrl-body .ctrl-confirm button");
+  if(first)first.focus();
+}
+// Draws a part again only when it changed. A field that is being typed in must stay the same element.
+function redraw(id,key,build){
+  var e=document.getElementById(id);
+  key=JSON.stringify(key);
+  if(e.getAttribute("data-key")===key)return;
+  e.setAttribute("data-key",key);
+  clear(e);
+  build().forEach(function(x){if(x)e.appendChild(x)});
+}
+function windowText(c){return c.lowest==null||c.highest==null?"":c.lowest===c.highest?fmtPow(c.highest):fmtPow(c.lowest)+" to "+fmtPow(c.highest)}
+function renderControl(){
+  var body=document.getElementById("ctrl-body"),c=S.control;
+  if(!body||!c)return;
+  if(!body.firstChild)["ctrl-top","ctrl-facts","ctrl-modes","ctrl-fields","ctrl-end"].forEach(function(id){body.appendChild(h("div",{id:id}))});
+  if(!document.getElementById("ctrl-msg"))body.appendChild(h("div",{class:"ctrl-msg",id:"ctrl-msg",role:"status"}));
+  updateDraft(c);
+  var draft=S.controlDraft,on=c.enabled,asked=S.controlConfirm;
+  ["ctrl-facts","ctrl-modes","ctrl-fields","ctrl-end"].forEach(function(id){show(id,on)});
+  redraw("ctrl-top",[on,c.condition,c.text,windowText(c),asked==="on"||asked==="passive"?asked:"",S.controlBusy],function(){return controlTop(c,asked)});
+  if(on){
+    redraw("ctrl-facts",[c.strategy,c.passive_timeout_s,c.timeout_action,c.writes,c.writes_hour],function(){return controlFacts(c)});
+    redraw("ctrl-modes",0,controlModes);
+    document.querySelectorAll("#ctrl-modes button").forEach(function(b){b.setAttribute("aria-pressed",String(b.getAttribute("data-mode")===draft.mode))});
+    setText("ctrl-exp",modeOf(draft.mode).exp);
+    redraw("ctrl-fields",draft.mode,function(){return controlFields(draft.mode)});
+    redraw("ctrl-end",[asked==="off",asked==="off"?windowText(c):""],function(){return controlEnd(c,asked)});
+    updateFields();
+  }
+  if(document.getElementById("ctrl-msg").textContent!==S.controlMsg)setText("ctrl-msg",S.controlMsg);
+}
+function controlTop(c,asked){
+  if(!c.enabled)return[
+    h("div",{class:"ctrl-row"},[h("div",{class:"ctrl-status"},[icon("dot",16),h("span",{},"Off")]),button("Turn on",function(){ask("on")},"primary")]),
+    asked==="on"?confirmBox("The logger will change the inverter's battery limits. Make sure nothing else controls the battery.","Turn on",[["control","on"]]):null];
+  var cond=c.condition,warn=cond==="not_passive"||cond==="stopped",limits=windowText(c);
+  var text=cond==="active"?"Active"+(limits?" ("+limits+")":""):cond==="waiting"?"Waiting for the inverter":cond==="monitoring"?"Watching only"
+    :cond==="not_passive"?"The inverter is not in passive mode":c.text||"";
+  return[h("div",{class:"ctrl-row"},[
+      h("div",{class:"ctrl-status"+(warn?" warn":"")},[icon(warn?"warn":cond==="active"?"check":"dot",16),h("span",{},text)]),
+      cond==="not_passive"?button("Switch to passive mode",function(){ask("passive")}):null,
+      cond==="stopped"?button("Start again",function(){ctrlSend([["battery_mode",S.control.mode]])}):null]),
+    asked==="passive"&&cond==="not_passive"?confirmBox("Switch the inverter to passive mode so the logger can control the battery.","Switch to passive",[["storage_mode","passive"]]):null];
+}
+// How the inverter is kept to it: who follows the sun, how long an order lasts, and what that costs in writes
+var STRATEGIES={window:["Inverter by itself","Set once. The inverter follows the sun without more writes."],
+  loop:["Logger adjusts","The inverter does not keep to the limits, so the logger changes the power as the sun changes."],
+  topup:["Topping up","Charging, also from the grid, up to the chosen level."]};
+function controlFacts(c){
+  var facts=[],strategy=STRATEGIES[c.strategy],t=c.passive_timeout_s;
+  function add(id,k,v,title){facts.push(h("div",{class:"kv",id:id,title:title},[h("div",{class:"k"},k),h("div",{class:"v num"},v)]))}
+  if(strategy)add("fact-strategy","Saver strategy",strategy[0],strategy[1]);
+  if(t!=null)add("fact-timeout","Passive timeout",t===0?"None":fmtMin(t/60)+(c.timeout_action==="standby"?", then standby":c.timeout_action==="previous"?", then as before":""),
+    t===0?"The inverter keeps the last limits for good, so nothing has to be repeated.":"The inverter drops limits that are not repeated. The logger repeats them twice as often.");
+  add("fact-writes","Writes",c.writes+(c.writes_hour?" ("+c.writes_hour+" this hour)":""),"Orders sent to the inverter since the logger started");
+  return[h("div",{class:"kv-grid"},facts)];
+}
+function controlModes(){
+  return[h("div",{class:"ctrl-seg",role:"group","aria-label":"Battery mode"},MODES.map(function(m){
+    return h("button",{type:"button","data-mode":m.id,onclick:function(){S.controlDraft.mode=m.id;renderControl()}},m.name)})),
+    h("div",{class:"ctrl-exp",id:"ctrl-exp"})];
+}
+function controlFields(mode){
+  var fields=modeOf(mode).fields.map(controlField);
+  if(mode==="charge")fields.unshift(h("div",{class:"ctrl-field"},[h("span",{class:"name"},"Direction"),
+    h("div",{class:"ctrl-toggle",role:"group","aria-label":"Direction"},[["Charge",false],["Discharge",true]].map(function(x){
+      return h("button",{type:"button","data-discharge":String(x[1]),onclick:function(){S.controlDraft.discharge=x[1];updateFields()}},x[0])}))]));
+  return fields.length?[h("div",{class:"ctrl-set"},fields)]:[];
+}
+function controlField(k){
+  var f=FIELDS[k],input=h("input",{type:"text",inputmode:"numeric",autocomplete:"off",maxlength:"6",id:"in-"+k,"aria-label":f.name,"aria-describedby":"hint-"+k,class:"num"});
+  function step(by){
+    var v=whole(input.value.trim())||0;
+    v=by>0?Math.floor(v/f.step)*f.step+f.step:Math.ceil(v/f.step)*f.step-f.step;
+    S.controlDraft[k]=input.value=String(Math.max(f.lo,Math.min(f.hi,v)));
+    updateFields();
+  }
+  input.addEventListener("input",function(){S.controlDraft[k]=input.value;updateFields()});
+  input.addEventListener("keydown",function(e){
+    if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault();step(e.key==="ArrowUp"?1:-1)}
+    else if(e.key==="Enter")ctrlApply();
+  });
+  function stepper(sign,word,by){return h("button",{type:"button",class:"step","aria-label":word+": "+f.name,onclick:function(){step(by)}},sign)}
+  return h("div",{class:"ctrl-field","data-field":k},[h("label",{class:"name","for":"in-"+k},f.name),
+    h("div",{class:"in"},[stepper("\u2212","Less",-1),input,h("span",{class:"u"},f.unit),stepper("+","More",1)]),h("div",{class:"hint",id:"hint-"+k})]);
+}
+// Everything that depends on what is typed, without touching the element that is typed in
+function updateFields(){
+  var draft=S.controlDraft,sends=controlSends(draft,S.control);
+  document.querySelectorAll("#ctrl-fields [data-field]").forEach(function(e){
+    var k=e.getAttribute("data-field"),input=e.querySelector("input"),error=fieldError(draft,k);
+    if(input.value!==draft[k])input.value=draft[k];
+    input.setAttribute("aria-invalid",String(!!error));
+    e.classList.toggle("invalid",!!error);
+    e.querySelector(".hint").textContent=error||FIELDS[k].hint||"";
+  });
+  document.querySelectorAll("#ctrl-fields [data-discharge]").forEach(function(b){b.setAttribute("aria-pressed",String(b.getAttribute("data-discharge")===String(draft.discharge)))});
+  var apply=document.querySelector("#ctrl-end .apply");
+  if(apply)apply.disabled=!sends||!sends.length||S.controlBusy;
+}
+function controlEnd(c,asked){
+  var limits=windowText(c);
+  return[h("div",{class:"ctrl-actions"},[button("Apply",ctrlApply,"primary apply"),button("Turn off",function(){ask("off")},"off")]),
+    asked==="off"?confirmBox("The inverter keeps the last battery limits"+(limits?" ("+limits+")":"")+".","Turn off",[["control","off"]]):null];
+}
+function ctrlApply(){
+  var sends=controlSends(S.controlDraft,S.control);
+  if(sends)ctrlSend(sends);
+}
+function ctrlSend(sends){
+  if(!sends.length||S.controlBusy)return;
+  S.controlBusy=true;S.controlSent++;S.controlMsg="";renderControl();
+  function done(message){
+    S.controlBusy=false;S.controlMsg=message;
+    return fetchJson("/solar/control.json").then(function(c){S.control=c;S.controlAt=Date.now()})
+      .catch(function(){S.controlMsg=message||"Could not read the logger"}).then(function(){S.controlSent++;render()});
+  }
+  function sendOne(i){
+    if(i>=sends.length){S.controlConfirm=null;return done("")}
+    var k=sends[i][0];
+    fetch("/solar/control?key="+encodeURIComponent(k)+"&value="+encodeURIComponent(sends[i][1]),{method:"POST",headers:{"X-Requested-With":"solar"},body:""}).then(function(r){
+      if(!r.ok)throw 0;
+      return r.json();
+    }).then(function(d){if(!d.ok)throw 0}).then(function(){sendOne(i+1)},function(){done("The logger refused: "+(FIELDS[k]?FIELDS[k].name:k.replace("_"," "))+".")});
+  }
+  sendOne(0);
+}
+
 /* --- Init --- */
 syncThemeBtn();
 render();
@@ -1023,7 +1297,7 @@ if(window.ResizeObserver)[["flow-box",updateFlow],["chart-box",renderChart]].for
 });
 round();
 
-window.flows=flows;window.flowLayout=flowLayout;window.chartScale=chartScale;
+window.flows=flows;window.controlSends=controlSends;window.topUp=topUp;window.flowLayout=flowLayout;window.chartScale=chartScale;
 window.conditions=conditions;
 window.fmtPow=fmtPow;window.fmtKwh=fmtKwh;window.fmtNum=fmtNum;window.fmtMin=fmtMin;
 window.h=h;

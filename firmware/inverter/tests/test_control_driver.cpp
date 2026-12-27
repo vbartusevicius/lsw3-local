@@ -100,7 +100,7 @@ static void turnedOn()
 	CHECK(command("control on") && InverterControl_IsOn() && !locked);
 	run(20);
 	CHECK(subscriptions == 1 && subscribed == "logger1/inverter/set/+");
-	CHECK(count("homeassistant/") == 9 && count("logger1/inverter/control") == 1);
+	CHECK(count("homeassistant/") == 11 && count("logger1/inverter/control") == 1);
 	CHECK(count("homeassistant/select/Logger_1_control_battery_mode/config") == 1 && count("homeassistant/number/Logger_1_control_charge_floor/config") == 1);
 	for(const Message& message : published)
 		CHECK(message.retained == (message.topic.find("homeassistant/") == 0) && !message.text.empty());
@@ -111,7 +111,7 @@ static void turnedOn()
 	published.clear();
 	InverterControl_AnnounceAgain();
 	run(20);
-	CHECK(count("homeassistant/") == 9 && subscriptions == 1);
+	CHECK(count("homeassistant/") == 11 && subscriptions == 1);
 }
 
 static void commandsOverMqtt()
@@ -224,7 +224,7 @@ static void turnedOff()
 	CHECK(fileWrites == saves + 1 && files["/battery.cfg"].find("1 0 ") == 0);	// at once
 	publishFails = false;
 	run(60);
-	CHECK(count("homeassistant/", true) == 9 && count("homeassistant/") == 9 && count("inverter/control") == 1);
+	CHECK(count("homeassistant/", true) == 11 && count("homeassistant/") == 11 && count("inverter/control") == 1);
 	CHECK(published[0].text.find("\"enabled\":false") != std::string::npos);
 	for(const Message& message : published)
 		CHECK(message.retained == message.text.empty());

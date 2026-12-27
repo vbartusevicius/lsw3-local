@@ -28,9 +28,179 @@ PAGE = DEFAULT_PAGE
 
 SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "export", "no-battery", "single-phase", "fault", "silent",
-          "unknown", "table-only", "fresh", "hot", "unreachable"]
+          "unknown", "table-only", "fresh", "hot", "unreachable",
+          "control-off", "control-active-saver", "control-charge",
+          "control-not-passive", "control-stopped", "control-refuse",
+          "control-topup", "control-loop", "all-sources"]
 
 STATE = {"scene": "day", "start": time.time(), "chosen": None}
+
+# --- Battery control state and validation (ports firmware/inverter/control) ---
+# Ranges from control_commands.cpp / control_settings.h
+MOST_WATTS = 20000
+LEAST_AUTO_LIMIT = 100
+HIGHEST_FLOOR = 95
+LEAST_TOP_UP = 5  # charge_target >= charge_floor + 5
+
+CONTROL_DEFAULTS = {
+    "enabled": False,
+    "mode": "monitor",  # monitor|auto|battery_saver|charge|standby
+    "charge_power": 0,
+    "auto_limit": 16384,
+    "saver_max_power": 20000,
+    "charge_floor": 60,
+    "charge_target": 85,
+    "top_up_power": 2000,
+}
+
+# Per-scene control state overrides (condition, text, reason, strategy, lowest, highest, writes)
+CONTROL_SCENES = {
+    "control-off": {"condition": "off", "text": "Off. A battery window written before stays in force",
+                    "writes": 0},
+    "control-active-saver": {"condition": "active", "text": "Active",
+                             "strategy": "window", "lowest": 0, "highest": 20000, "writes": 1},
+    "control-charge": {"condition": "active", "text": "Active",
+                       "lowest": 3000, "highest": 3000, "writes": 12},
+    "control-not-passive": {"condition": "not_passive",
+                            "text": "The inverter is not in passive mode, so nothing is written",
+                            "writes": 0, "storage_mode": "self_use"},
+    "control-stopped": {"condition": "stopped",
+                        "text": "Stopped. The last battery window stays in force",
+                        "reason": "refused", "writes": 3,
+                        "lowest": 0, "highest": 20000},
+    "control-topup": {"condition": "active", "text": "Active", "strategy": "topup",
+                      "lowest": 2000, "highest": 20000, "writes": 2},
+    "control-loop": {"condition": "active", "text": "Active", "strategy": "loop", "lowest": 600, "highest": 600,
+                     "writes": 31, "passive_timeout_s": 3600, "timeout_action": "previous"},
+    "control-refuse": {"condition": "monitoring", "text": "Monitoring only. Nothing is written. A battery window written before stays in force",
+                       "writes": 0, "refuse_all": True},
+}
+
+CONTROL_STATE = dict(CONTROL_DEFAULTS)
+CONTROL_STATE["writes"] = 0
+
+
+def control_is_valid(s):
+    """Port of ControlSettings::isValid() from control_settings.cpp."""
+    mode_ok = s["mode"] in ("monitor", "auto", "battery_saver", "charge", "standby")
+    if not mode_ok:
+        return False
+    if not (-MOST_WATTS <= s["charge_power"] <= MOST_WATTS):
+        return False
+    if not (LEAST_AUTO_LIMIT <= s["auto_limit"] <= MOST_WATTS):
+        return False
+    if not (0 <= s["saver_max_power"] <= MOST_WATTS):
+        return False
+    if not (0 <= s["charge_floor"] <= HIGHEST_FLOOR):
+        return False
+    if not (s["charge_target"] >= s["charge_floor"] + LEAST_TOP_UP and s["charge_target"] <= 100):
+        return False
+    if not (0 <= s["top_up_power"] <= s["saver_max_power"]):
+        return False
+    return True
+
+
+def apply_control_command(key, value):
+    """Port of applyCommand() from control_commands.cpp. Returns True on success."""
+    scene = STATE["scene"]
+    if scene in CONTROL_SCENES and CONTROL_SCENES[scene].get("refuse_all"):
+        return False
+    changed = dict(CONTROL_STATE)
+    if key == "control":
+        if value == "on":
+            changed["enabled"] = True
+        elif value == "off":
+            changed["enabled"] = False
+        else:
+            return False
+    elif key == "battery_mode":
+        if value not in ("monitor", "auto", "battery_saver", "charge", "standby"):
+            return False
+        changed["mode"] = value
+    elif key == "storage_mode":
+        if value != "passive":
+            return False
+        # mock: just accept
+        return True
+    else:
+        # Number settings
+        ranges = {
+            "charge_power": (-MOST_WATTS, MOST_WATTS, 100),
+            "auto_limit": (LEAST_AUTO_LIMIT, MOST_WATTS, 100),
+            "saver_max_power": (0, MOST_WATTS, 100),
+            "charge_floor": (0, HIGHEST_FLOOR, 1),
+            "charge_target": (LEAST_TOP_UP, 100, 1),
+            "top_up_power": (0, MOST_WATTS, 100),
+        }
+        if key not in ranges:
+            return False
+        lo, hi, step = ranges[key]
+        try:
+            v = int(value)
+        except (ValueError, TypeError):
+            return False
+        if v < lo or v > hi:
+            return False
+        changed[key] = v
+    if not control_is_valid(changed):
+        return False
+    CONTROL_STATE.update(changed)
+    CONTROL_STATE["writes"] = CONTROL_STATE.get("writes", 0) + 1
+    return True
+
+
+def control_json(scene):
+    """Return the /solar/control.json payload for the scene."""
+    base = dict(CONTROL_STATE)
+    sc = CONTROL_SCENES.get(scene, {})
+    if scene in CONTROL_SCENES:
+        # For control scenes, reflect the scene's condition/text/writes
+        base["enabled"] = scene != "control-off"
+        if scene in ("control-active-saver", "control-topup", "control-loop"):
+            base["mode"] = "battery_saver"
+        elif scene == "control-charge":
+            base["mode"] = "charge"
+            base["charge_power"] = 3000
+        elif scene == "control-not-passive":
+            base["enabled"] = True
+            base["mode"] = "auto"
+        elif scene == "control-stopped":
+            base["enabled"] = True
+            base["mode"] = "battery_saver"
+        elif scene == "control-refuse":
+            base["enabled"] = True
+            base["mode"] = "monitor"
+    out = {
+        "enabled": base["enabled"],
+        "mode": base["mode"],
+        "charge_power": base["charge_power"],
+        "auto_limit": base["auto_limit"],
+        "saver_max_power": base["saver_max_power"],
+        "charge_floor": base["charge_floor"],
+        "charge_target": base["charge_target"],
+        "top_up_power": base["top_up_power"],
+        "condition": sc.get("condition", "off" if not base["enabled"] else "monitoring"),
+        "text": sc.get("text", "Off. A battery window written before stays in force" if not base["enabled"]
+                       else "Monitoring only. Nothing is written. A battery window written before stays in force"),
+        "writes_hour": sc.get("writes", 0),
+        "writes": sc.get("writes", 0),
+    }
+    if "reason" in sc:
+        out["reason"] = sc["reason"]
+    if "strategy" in sc:
+        out["strategy"] = sc["strategy"]
+    if "lowest" in sc:
+        out["lowest"] = sc["lowest"]
+        out["highest"] = sc["highest"]
+    if base["enabled"]:
+        out["passive_timeout_s"] = sc.get("passive_timeout_s", 0)
+        if "timeout_action" in sc:
+            out["timeout_action"] = sc["timeout_action"]
+    if "storage_mode" in sc:
+        out["storage_mode"] = sc["storage_mode"]
+    else:
+        out["storage_mode"] = "passive"
+    return out
 
 # Real model list from firmware/inverter/definitions/definitions.cpp
 MODELS = [
@@ -122,6 +292,10 @@ def scene_values(scene):
         pv, load, bat, soc = 470, 870, 0, 80
     elif scene == "hot":
         pv, load, bat, soc = 3000, 1200, 1500, 70
+    elif scene == "all-sources":  # the house takes more than sun and battery give together
+        pv, load, bat, soc = 600, 3600, -1500, 55
+    elif scene == "control-topup":
+        pv, load, bat, soc = 300, 500, 2000, 62
     else:
         pv, load, bat, soc = 470, 870, 0, 80
 
@@ -235,6 +409,10 @@ def scene_values(scene):
         if has_battery:
             v["charge_today"] = 0.05; v["charge_total"] = 88000.0
             v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+
+    elif scene == "all-sources":
+        v["solar_today"] = 6.0; v["load_today"] = 14.0; v["import_today"] = 5.0; v["export_today"] = 0.0
+        v["charge_today"] = 0.5; v["discharge_today"] = 4.0
 
     # Self-sufficiency / self-consumption
     if v.get("load_today", 0) and v.get("import_today") is not None:
@@ -426,7 +604,7 @@ def solar_json(scene):
 
     logger = {
         "name": "LSW-3",
-        "version": "1.18.331-lsw3",
+        "version": "2026.12.27.1940",
         "uptime_s": int(now_s()) + 1003,
         "rssi": -61,
         "mqtt": "connected",
@@ -535,6 +713,10 @@ class Handler(BaseHTTPRequestHandler):
             if scene == "unreachable":
                 self.send_error(503); return
             self.send_json(models_json(scene))
+        elif path == "/solar/control.json":
+            if scene == "unreachable":
+                self.send_error(503); return
+            self.send_json(control_json(scene))
         elif path in ("/index", "/cfg", "/ota"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -557,6 +739,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({"ok": True, "use": use_id}).encode())
+        elif path == "/solar/control":
+            if self.headers.get("X-Requested-With") != "solar":
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False}).encode())
+                return
+            qs = parse_qs(parsed.query)
+            key = qs.get("key", [""])[0]
+            value = qs.get("value", [""])[0]
+            ok = apply_control_command(key, value)
+            self.send_response(200 if ok else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"ok": ok}).encode())
         else:
             self.send_error(404)
 

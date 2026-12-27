@@ -4,16 +4,28 @@
 #include <stdbool.h>
 #include "src/driver/drv_inverter.h"
 
-typedef enum { LED_OFF, LED_ON, LED_FAST, LED_SLOW, LED_WINK, LED_HEARTBEAT } LedPattern;
-
 typedef struct
 {
 	bool ownNetwork, wifi, mqttWanted, mqtt;
 	InverterLink link;
 	bool inverterFault, deviceProblem;
+	unsigned int rounds;	// of the main program, one a second
+	unsigned int answers;	// from the inverter, ever
 } LedInputs;
 
-void LSW3_Leds_Choose(const LedInputs* in, LedPattern* net, LedPattern* com, LedPattern* ready);
-int LSW3_Leds_IsLit(LedPattern pattern, unsigned int step);
+// Starts as all zeros
+typedef struct
+{
+	unsigned int step;
+	unsigned int rounds, movedAt;	// the last new round of the main program
+	unsigned int beatAt;
+	unsigned int answers;
+	bool answerLit;
+} LedState;
+
+typedef struct { bool net, com, ready; } LedLights;
+
+// To be called every tenth of a second
+LedLights LSW3_Leds_Step(LedState* state, const LedInputs* in);
 
 #endif

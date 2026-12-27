@@ -1,4 +1,4 @@
-"""Reads through the logger's network server with ha-solarman's own code. Run by tools/check_solarman.sh.
+"""Reads through the logger's network server with ha-solarman's own code. Run by tools/update_definitions.sh.
 
   python3 check_solarman.py HA_SOLARMAN_CHECKOUT
 """

@@ -21,13 +21,13 @@ Its first request is always the same:
 This comes from a simulated inverter returning invented values. A real inverter may lead it to ask for other things.
 
 ## Sample exchange
-The logger asks for the battery block, 60 registers from `0x0600`:
+Stock firmware asks for the battery block, 60 registers from `0x0600`:
 
 ```
 01 03 06 00 00 3C 45 53
 ```
 
-The simulator answers with 125 bytes. The values are **invented**; the request is one the logger really sends.
+The simulator answers with 125 bytes. The values are **invented**; the request is one stock firmware really sends.
 
 ```
 01 03 78 00 00 00 00 00 00 00 00 14 00 00 C8 00
@@ -54,7 +54,7 @@ low byte first. Byte positions count from 0.
 
 Names and scaling come from `sofar_g3hyd.yaml`, linked below.
 
-## Blocks it reads
+## Blocks stock firmware reads
 Start address in hex, then the number of registers. 679 registers in total.
 
 | | | | | |
@@ -68,6 +68,12 @@ Start address in hex, then the number of registers. 679 registers in total.
 | `1040` +7 | `104F` +1 | `1050` +1 | `1051` +1 | `1060` +1 |
 | `1061` +1 | `1110` +1 | `1144` +3 | `2000` +6 | `203D` +3 |
 | `7000` +2 | `9000` +23 | `9040` +59 | `9080` +56 | `A044` +30 |
+
+## What our firmware asks
+- Functions 3 and 4. Function `0x10` only for [battery control](battery-control.md), when its owner uses it.
+- One request at a time, at least 50 ms of silence before each, and 1 second for the answer. Address, function, length and
+  checksum of every reply are checked: a late reply to an earlier question looks valid.
+- Power values every 5 seconds, slow ones every 30. Inverters with details only: every 10 seconds.
 
 ## Compared with Home Assistant, and with our firmware
 The addresses match the Sofar G3 register map. Of the 177 registers used by `sofar_g3hyd.yaml` in

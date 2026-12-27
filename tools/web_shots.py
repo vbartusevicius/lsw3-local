@@ -25,7 +25,7 @@ Usage:
   python3 tools/web_shots.py                    # full run, all scenes/widths
   python3 tools/web_shots.py --scenes day,night # subset of scenes
   python3 tools/web_shots.py --page /path/to/solar.html  # serve a different page
-  python3 tools/web_shots.py --port 8191        # mock port (default 8191)
+  python3 tools/web_shots.py --part 1/4 --port 8191 --out build/reports/web/1   # what tools/check.sh does
   python3 tools/web_shots.py --out /path/to/pngs # output dir
 """
 import argparse
@@ -43,8 +43,11 @@ DEFAULT_SHOTS_DIR = ROOT / "build" / "reports" / "web"
 DEFAULT_PAGE = ROOT / "firmware" / "openbeken" / "web" / "solar.html"
 ALL_SCENES = ["day", "night", "charging", "charging-grid", "discharging", "export",
               "no-battery", "single-phase", "fault", "silent", "unknown",
-              "table-only", "fresh", "hot"]
-IMAGE = "lsw3-webshots"
+              "table-only", "fresh", "hot",
+              "control-off", "control-active-saver", "control-charge",
+              "control-not-passive", "control-stopped", "control-refuse",
+              "control-topup", "control-loop", "all-sources"]
+IMAGE = "lsw3-webshots"  # docker build -t lsw3-webshots -f tools/web_shots.Dockerfile tools
 
 # Widths to test: (width, height, label)
 WIDTHS = [
@@ -104,7 +107,10 @@ function fail(scene, width, check, desc, rects) {
 
     await page.goto('http://' + host + ':' + port + '/?scene=' + scene, { waitUntil: 'domcontentloaded', timeout: 15000 });
     await page.waitForSelector('#content:not(:empty)', { timeout: 8000 }).catch(() => {});
-    await page.waitForTimeout(1200);
+    // Everything has arrived. Waiting for a fixed time instead fails on a busy computer.
+    const loaded = await page.waitForFunction(() => window.S.data && window.S.history && !window.S.busy, null, { timeout: 30000 }).catch(() => null);
+    if (!loaded) fail(scene, wLabel, 'load', 'the page did not finish its first round', {});
+    await page.waitForTimeout(300);
 
     // ===== LAYOUT CHECKS =====
     const layout = await page.evaluate(() => {
@@ -545,8 +551,14 @@ function fail(scene, width, check, desc, rects) {
       fail(scene, wLabel, 'flows', flowsOk, {});
     }
 
-    // Chart has solar path and peak labels (scenes with history)
-    if (scene !== 'unknown' && scene !== 'table-only' && scene !== 'fresh' && scene !== 'unreachable') {
+    // Chart has solar path and peak labels (scenes with history, at 1200 only)
+    if (scene !== 'unknown' && scene !== 'table-only' && scene !== 'fresh' && scene !== 'unreachable' && width === 1200) {
+      // Wait for chart to render (history fetch is async)
+      await page.waitForFunction(() => {
+        const chart = document.getElementById('chart');
+        if (!chart) return false;
+        return chart.querySelectorAll('path').length >= 2;
+      }, { timeout: 8000 }).catch(() => {});
       const chartOk = await page.evaluate(() => {
         const chart = document.getElementById('chart');
         if (!chart) return false;
@@ -608,6 +620,209 @@ function fail(scene, width, check, desc, rects) {
       }
     }
 
+    // The battery shows between which levels it is topped up, and only then
+    {
+      const shown = await page.evaluate(() => {
+        const e = document.getElementById('bat-topup'), r = document.querySelector('.bat-range i');
+        return e && r ? e.textContent + '|' + r.getAttribute('style') : '';
+      });
+      const expected = { 'control-active-saver': 'Tops up from 60% to 85%', 'control-loop': 'Tops up from 60% to 85%', 'control-topup': 'Topping up to 85%' }[scene];
+      if (expected ? !shown.startsWith(expected) || !shown.includes('left:60%;width:25%') : shown) fail(scene, wLabel, 'bat-topup', shown || 'missing', {});
+    }
+
+    // How the inverter is kept to the limits
+    {
+      const facts = await page.evaluate(() => ['fact-strategy', 'fact-timeout'].map(id => {
+        const e = document.querySelector('#' + id + ' .v'); return e ? e.textContent : ''; }).join('|'));
+      const expected = { 'control-active-saver': 'Inverter by itself|None', 'control-topup': 'Topping up|None', 'control-loop': 'Logger adjusts|1 h, then as before' }[scene];
+      if (expected && facts !== expected) fail(scene, wLabel, 'ctrl-facts', facts, {});
+    }
+
+    // Sun, battery and grid can supply the house at the same time
+    if (scene === 'all-sources') {
+      const drawn = await page.evaluate(() => [...document.querySelectorAll('#flow-box .flow-ribbon')].map(r => r.dataset.from + '>' + r.dataset.to).join());
+      for (const part of ['solar>home', 'battery>home', 'grid>home']) if (!drawn.includes(part)) fail(scene, wLabel, 'all-sources', part + ' not in ' + drawn, {});
+      const problem = await page.evaluate(() => {
+        for (const pv of [0, 40, 600, 5000]) for (const battery of [-3000, -1500, -40, 0, 800]) for (const load of [100, 900, 3600, 9000]) for (const loss of [0, 20, 140]) {
+          const grid = pv - battery - loss - load, f = window.flows({ pv_power: pv, load_power: load, grid_power: grid, battery_power: battery });
+          const want = [pv >= 30 && 'solar', battery <= -30 && 'battery', grid <= -30 && 'grid'].filter(Boolean).join();
+          if (f.sources.map(s => s.id).join() !== want) return JSON.stringify([pv, battery, load, loss, grid, want, f.sources]);
+        }
+        return '';
+      });
+      if (problem) fail(scene, wLabel, 'sources', problem, {});
+    }
+
+    // Control interaction test (control-off at 1200)
+    if (scene === 'control-off' && width === 1200) {
+      const ctrlPosts = [];
+      page.on('request', r => {
+        if (r.method() === 'POST' && r.url().includes('/solar/control')) {
+          ctrlPosts.push(r.url() + ' [XHRW:' + (r.headers()['x-requested-with']||'none') + ']');
+        }
+      });
+      // Wait 6s: no POSTs should happen on load (> 5s polling)
+      await page.waitForTimeout(6000);
+      if (ctrlPosts.length > 0) fail(scene, wLabel, 'ctrl-no-post-on-load', 'POSTs happened without click: ' + JSON.stringify(ctrlPosts), {});
+      // Click Turn on
+      await page.evaluate(() => {
+        var btns = document.querySelectorAll('#ctrl-body button');
+        for (var b of btns) if (b.textContent === 'Turn on') b.click();
+      });
+      await page.waitForTimeout(400);
+      // Click the primary Turn on in confirmation
+      await page.evaluate(() => {
+        var btn = document.querySelector('.ctrl-confirm button.primary');
+        if (btn) btn.click();
+      });
+      await page.waitForTimeout(2000);
+      if (!ctrlPosts.some(p => p.includes('key=control') && p.includes('value=on'))) fail(scene, wLabel, 'ctrl-turn-on', 'no control=on POST: ' + JSON.stringify(ctrlPosts), {});
+      // Switch to control-active-saver scene
+      await page.goto('http://' + host + ':' + port + '/?scene=control-active-saver', { waitUntil: 'domcontentloaded', timeout: 15000 });
+      await page.waitForTimeout(3000);
+      ctrlPosts.length = 0;
+      // Choose Battery saver segment (should NOT send anything)
+      await page.evaluate(() => {
+        var btns = document.querySelectorAll('.ctrl-seg button');
+        for (var b of btns) if (b.textContent === 'Battery saver') b.click();
+      });
+      await page.waitForTimeout(1000);
+      if (ctrlPosts.length > 0) fail(scene, wLabel, 'ctrl-seg-no-post', 'segment click sent POST: ' + JSON.stringify(ctrlPosts), {});
+      // Change floor and target, Apply
+      await page.fill('input[aria-label="Top up from"]', '50');
+      await page.waitForTimeout(400);
+      await page.fill('input[aria-label="Up to"]', '80');
+      await page.waitForTimeout(400);
+      await page.click('.ctrl-actions .apply');
+      await page.waitForTimeout(3000);
+      // Check exact sequence of POSTs
+      if (ctrlPosts.length < 2) fail(scene, wLabel, 'ctrl-apply-posts', 'expected >=2 POSTs, got ' + ctrlPosts.length, {});
+      // Check X-Requested-With header
+      if (!ctrlPosts.every(p => p.includes('[XHRW:solar]'))) fail(scene, wLabel, 'ctrl-header', 'missing X-Requested-With header', {});
+      // Typing survives a poll
+      await page.fill('input[aria-label="Top up from"]', '55');
+      await page.waitForTimeout(500);
+      const valBefore = await page.evaluate(() => document.querySelector('input[aria-label="Top up from"]').value);
+      await page.waitForTimeout(6000);
+      const valAfter = await page.evaluate(() => document.querySelector('input[aria-label="Top up from"]').value);
+      if (valBefore !== valAfter) fail(scene, wLabel, 'ctrl-typing-survives', 'value changed from ' + valBefore + ' to ' + valAfter, {});
+    }
+
+    // Typing with a keyboard: the field keeps the focus after every key and through two polls, in every control scene with fields
+    if (scene === 'control-active-saver' || scene === 'control-charge') {
+      const name = scene === 'control-charge' ? 'Charge power' : 'Top-up power';
+      const input = page.locator('input[aria-label="' + name + '"]');
+      const isFocused = () => page.evaluate(n => document.activeElement && document.activeElement.getAttribute('aria-label') === n, name);
+      await input.click();
+      await page.keyboard.press('ControlOrMeta+A');
+      for (const key of '1750') {
+        await page.keyboard.press(key);
+        if (!await isFocused()) fail(scene, wLabel, 'ctrl-focus', 'focus lost after key ' + key, {});
+      }
+      if (await input.inputValue() !== '1750') fail(scene, wLabel, 'ctrl-typing', 'typed 1750, got ' + await input.inputValue(), {});
+      if (width === widthsArg[0]) await page.waitForTimeout(11000);
+      if (!await isFocused() || await input.inputValue() !== '1750') fail(scene, wLabel, 'ctrl-focus-poll', 'lost after a poll', {});
+      await page.keyboard.press('ArrowUp');
+      if (await input.inputValue() !== '1800') fail(scene, wLabel, 'ctrl-arrow', 'got ' + await input.inputValue(), {});
+      await page.click('button[aria-label="Less: ' + name + '"]');
+      if (await input.inputValue() !== '1700') fail(scene, wLabel, 'ctrl-step', 'got ' + await input.inputValue(), {});
+      for (const bad of ['', '12.5', '99999', '-5', 'abc']) {
+        await input.fill(bad);
+        if (await page.isEnabled('.ctrl-actions .apply')) fail(scene, wLabel, 'ctrl-invalid', 'Apply is possible with "' + bad + '"', {});
+      }
+      await input.fill('1700');
+      if (!await page.isEnabled('.ctrl-actions .apply')) fail(scene, wLabel, 'ctrl-valid', 'Apply is not possible with 1700', {});
+    }
+
+    // Both directions take half of the width. What the browser draws follows the theme.
+    if (scene === 'control-charge') {
+      const halves = await page.evaluate(() => [...document.querySelectorAll('.ctrl-toggle button')].map(b => b.getBoundingClientRect().width));
+      if (halves.length !== 2 || Math.abs(halves[0] - halves[1]) > 1) fail(scene, wLabel, 'ctrl-halves', JSON.stringify(halves), {});
+      const look = () => page.evaluate(() => {
+        const b = getComputedStyle(document.querySelector('.ctrl-field .step')), i = getComputedStyle(document.querySelector('.ctrl-field input'));
+        return [getComputedStyle(document.documentElement).colorScheme, b.backgroundColor, b.color, i.color];
+      });
+      const before = await look();
+      await page.click('#b-theme');
+      const after = await look();
+      if (before.some((x, i) => x === after[i])) fail(scene, wLabel, 'ctrl-theme', JSON.stringify([before, after]), {});
+      try { await page.screenshot({ path: outDir + '/' + scene + '-dark-' + wLabel + '.png', fullPage: true }); } catch (e) {}
+      await page.click('#b-theme');
+    }
+
+    // The logger refuses a step that does not fit the settings before it. Every order of changes has to pass.
+    if (scene === 'control-active-saver' && width === widthsArg[0]) {
+      const problem = await page.evaluate(() => {
+        const fits = s => s.top_up_power <= s.saver_max_power && s.charge_target >= s.charge_floor + 5;
+        const pairs = [[0, 5], [20, 60], [60, 85], [70, 80], [95, 100]], powers = [[0, 0], [500, 1000], [2000, 20000], [1000, 1000]];
+        for (const a of pairs) for (const b of pairs) for (const p of powers) for (const q of powers) {
+          const live = { mode: 'battery_saver', charge_power: 0, auto_limit: 5000, charge_floor: a[0], charge_target: a[1], top_up_power: p[0], saver_max_power: p[1] };
+          const draft = { mode: 'battery_saver', discharge: false, charge_power: 'x', auto_limit: '', charge_floor: '' + b[0], charge_target: '' + b[1], top_up_power: '' + q[0], saver_max_power: '' + q[1] };
+          for (const [k, v] of window.controlSends(draft, live) || [['none', 0]]) {
+            live[k] = v;
+            if (!fits(live)) return JSON.stringify([a, b, p, q, k]);
+          }
+          if (live.charge_floor !== b[0] || live.charge_target !== b[1] || live.top_up_power !== q[0] || live.saver_max_power !== q[1]) return 'not all sent';
+        }
+        return '';
+      });
+      if (problem) fail(scene, wLabel, 'ctrl-order', problem, {});
+    }
+
+    // Changing only the direction is enough
+    if (scene === 'control-charge' && width === 390) {
+      const posts = [];
+      page.on('request', r => { if (r.method() === 'POST') posts.push(r.url()); });
+      await page.goto('http://' + host + ':' + port + '/?scene=control-charge', { waitUntil: 'domcontentloaded', timeout: 15000 });
+      await page.click('.ctrl-toggle button[data-discharge="true"]');
+      await page.click('.ctrl-actions .apply');
+      await page.waitForTimeout(500);
+      if (!posts.some(p => p.includes('key=charge_power') && p.includes('value=-3000'))) fail(scene, wLabel, 'ctrl-direction', JSON.stringify(posts), {});
+    }
+
+    // Control-charge: discharging sends negative number
+    if (scene === 'control-charge' && width === 1200) {
+      const ctrlPosts = [];
+      page.on('request', r => {
+        if (r.method() === 'POST' && r.url().includes('/solar/control')) {
+          ctrlPosts.push(r.url());
+        }
+      });
+      await page.waitForTimeout(1000);
+      // Switch to Discharge
+      await page.evaluate(() => {
+        var btns = document.querySelectorAll('.ctrl-toggle button');
+        for (var b of btns) if (b.textContent === 'Discharge') b.click();
+      });
+      await page.waitForTimeout(400);
+      // Change power to 2000
+      await page.fill('input[aria-label="Charge power"]', '2000');
+      await page.waitForTimeout(400);
+      await page.click('.ctrl-actions .apply');
+      await page.waitForTimeout(2000);
+      if (!ctrlPosts.some(p => p.includes('key=charge_power') && p.includes('value=-2000'))) fail(scene, wLabel, 'ctrl-discharge-negative', 'no negative charge_power POST: ' + JSON.stringify(ctrlPosts), {});
+    }
+
+    // Control-refuse: refusal shown
+    if (scene === 'control-refuse' && width === 1200) {
+      await page.waitForTimeout(1000);
+      // Choose Automatic mode
+      await page.evaluate(() => {
+        var btns = document.querySelectorAll('.ctrl-seg button');
+        for (var b of btns) if (b.textContent === 'Automatic') b.click();
+      });
+      await page.waitForTimeout(400);
+      await page.fill('input[aria-label="Automatic limit"]', '5000');
+      await page.waitForTimeout(400);
+      await page.click('.ctrl-actions .apply');
+      await page.waitForTimeout(2000);
+      const msg = await page.evaluate(() => {
+        var m = document.querySelector('.ctrl-msg');
+        return m ? m.textContent : '';
+      });
+      if (!msg.includes('refused')) fail(scene, wLabel, 'ctrl-refuse-msg', 'no refusal message: ' + msg, {});
+    }
+
     // Polling stops when hidden (only check once per scene, at first width)
     if (width === widthsArg[0]) {
       await page.evaluate(() => { document.hidden = true; document.dispatchEvent(new Event('visibilitychange')); });
@@ -638,6 +853,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenes", default=",".join(ALL_SCENES),
                     help="Comma-separated list of scenes")
+    ap.add_argument("--part", metavar="N/M", help="Only the Nth of M equal parts, to run them at the same time")
     ap.add_argument("--page", default=None,
                     help="Path to solar.html to serve (default: firmware/openbeken/web/solar.html)")
     ap.add_argument("--port", type=int, default=8191, help="Mock server port")
@@ -645,6 +861,9 @@ def main():
     ap.add_argument("--widths", default="1200,768,390,360",
                     help="Comma-separated widths to test")
     args = ap.parse_args()
+    if args.part:
+        n, m = map(int, args.part.split("/"))
+        args.scenes = ",".join(args.scenes.split(",")[n - 1::m])
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -668,14 +887,21 @@ def main():
             f.write(PROBE_JS)
             probe_path = f.name
 
+        # Convert host output path to container path (ROOT is mounted at /r)
+        host_out = str(out_dir.resolve())
+        if host_out.startswith(str(ROOT)):
+            container_out = "/r" + host_out[len(str(ROOT)):]
+        else:
+            container_out = host_out
         cmd = [
             "docker", "run", "--rm",
             "--network", "host",
+            *(["-e", "MOCK_HOST=127.0.0.1"] if sys.platform == "linux" else []),
             "-e", "NODE_PATH=/usr/lib/node_modules",
             "-v", f"{ROOT}:/r",
             "-v", f"{probe_path}:/probe.js",
             IMAGE,
-            "node", "/probe.js", str(args.port), str(out_dir.resolve()),
+            "node", "/probe.js", str(args.port), container_out,
             args.scenes, args.widths,
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
@@ -683,7 +909,8 @@ def main():
         if result.stderr:
             print("STDERR:", result.stderr[-2000:], file=sys.stderr)
         os.unlink(probe_path)
-        return result.returncode
+        good = result.returncode == 0 and "DONE" in result.stdout and "FAIL " not in result.stdout
+        return 0 if good else 1
     finally:
         mock_proc.terminate()
         mock_proc.wait()

@@ -100,6 +100,17 @@ const char* storageModeName(const Monitor& monitor)
 	return nullptr;
 }
 
+// How long the inverter keeps a window that is not repeated, and what it does then. 0 = for good, the factory setting.
+void addPassiveTimeout(const Monitor& monitor, Text& out)
+{
+	uint16_t seconds, action;
+	if(!monitor.takesWrites() || !monitor.registers().get(holding(0x1184), seconds))
+		return;
+	out.addFormat(",\"passive_timeout_s\":%u", static_cast<unsigned>(seconds));
+	if(seconds && monitor.registers().get(holding(0x1185), action) && action <= 1)
+		out.addFormat(",\"timeout_action\":\"%s\"", action ? "previous" : "standby");
+}
+
 // Reads one word up to the next space. Returns what follows it, or nullptr when it is too long or missing.
 const char* nextWord(const char* text, char* word, size_t capacity)
 {
@@ -211,6 +222,7 @@ void writeControl(const BatteryControl& battery, const StorageModeControl& stora
 		out.addFormat(",\"lowest\":%ld,\"highest\":%ld", static_cast<long>(report.window.lowest), static_cast<long>(report.window.highest));
 	out.addFormat(",\"writes_hour\":%lu,\"writes\":%lu", static_cast<unsigned long>(report.writesLastHour),
 		static_cast<unsigned long>(report.writesSinceStart));
+	addPassiveTimeout(monitor, out);
 	addName("storage_mode", storageModeName(monitor));
 	addName("storage_request", resultName(storage.result()));
 	out.add("}");

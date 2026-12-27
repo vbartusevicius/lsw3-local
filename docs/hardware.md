@@ -23,7 +23,7 @@ The module's MAC address and QR code are painted over. The white patch on the lo
 |---|---|
 | U12, antenna board | Hi-Flying HF-LPT230-0 `U(2M)`: RDA5981 Wi-Fi chip, 2 MB flash (ID `85601500`) |
 | U10 | Nuvoton MS51FB9AE, a small 8051 chip acting as external watchdog |
-| U8 | BoyaMicro 25Q64, 8 MB flash. Contents not read |
+| U8 | BoyaMicro 25Q64, 8 MB flash. Read twice over Wi-Fi: every byte is `FF`, see the [plan](plan.md#history-on-the-8-mb-chip) |
 | USB board, marked `343P` | WCH CH343P USB-to-serial chip. USB ID `1a86:55d3` |
 | U5 and U11, lower board | Not fitted. Probably RS485 and RS232 versions (**guess**) |
 

@@ -1,0 +1,15 @@
+--- a/src/httpserver/new_http.c
++++ b/src/httpserver/new_http.c
+@@ -62,7 +62,11 @@
+ 
+ const char *g_build_str = "Built on " __DATE__ " " __TIME__ " version " USER_SW_VER; // Show GIT version at Build line;
+ 
+-const char httpCorsHeaders[] = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Origin, X-Requested-With, Content-Type, Accept"; // TEXT MIME type
++// sent with every page
++#ifndef HTTP_COMMON_HEADERS
++#define HTTP_COMMON_HEADERS "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Origin, X-Requested-With, Content-Type, Accept"
++#endif
++const char httpCorsHeaders[] = HTTP_COMMON_HEADERS;
+ 
+ int g_indexAutoRefreshInterval = 1000; // 1s
+ 

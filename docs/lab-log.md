@@ -86,3 +86,5 @@
   timeout 0 (never), passive window all 0, export limit off, output limit off.
 - Built battery control from sofarsolar-mqtt's logic. About 1.5 million simulated requests: writes went only to `1187`,
   count 6, and to the storage mode when asked. Nothing was written to the real inverter.
+- Read the second flash chip twice over Wi-Fi, 8 MB each. Both reads are the same, and every byte is `FF`. The chip's id was not
+  noted, so an empty chip and one that does not answer cannot be told apart yet.
