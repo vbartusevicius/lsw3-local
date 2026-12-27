@@ -1,4 +1,5 @@
 // Runs the real library against simulated inverters. Exit code 0 means every check passed.
+#include "../line_test.h"
 #include "../publish.h"
 
 #include <stdio.h>
@@ -32,7 +33,8 @@ public:
 	std::map<Key, uint16_t> registers;
 	bool on = true;
 	bool refuseUnknown = true;
-	uint32_t baud = 9600;
+	bool noisyAtWrongSpeed = false;
+	uint32_t baud = 115200;
 	int garbleNext = 0, dropNext = 0, strayBytes = 0;
 	size_t longest = 60;
 	std::vector<Bytes> requests;
@@ -56,7 +58,8 @@ public:
 	size_t received(uint8_t* data, size_t capacity) override
 	{
 		const size_t length = line.size() < capacity ? line.size() : capacity;
-		memcpy(data, line.data(), length);
+		if(length)
+			memcpy(data, line.data(), length);
 		return length;
 	}
 	void transmit(const uint8_t* data, size_t length) override
@@ -67,7 +70,8 @@ public:
 			return;
 		if(openBaud != baud)
 		{
-			line = { 0xF8, 0x00, 0xE6 };
+			if(noisyAtWrongSpeed)
+				line = { 0xF8, 0x00, 0xE6 };
 			return;
 		}
 		if(dropNext && dropNext--)
@@ -216,10 +220,11 @@ static void unknownInverterIsNotGuessed()
 	SimulatedInverter refusesAll;
 	SimulatedInverter otherSpeed = sofar();
 	otherSpeed.baud = 19200;
+	otherSpeed.noisyAtWrongSpeed = true;
 	for(SimulatedInverter* inverter : { &otherDeye, &noSerial, &strangeState, &refusesAll, &otherSpeed })
 	{
 		Bench bench(*inverter);
-		bench.run(30000);
+		bench.run(60000);
 		CHECK(bench.monitor.link() == Link::Unknown);
 		CHECK(bench.state() == "{\"online\":false}");
 	}
@@ -293,7 +298,7 @@ static void nightAndMorning()
 	bench.run(600000);
 	CHECK(inverter.requests.size() - before < 450);
 	inverter.on = true;
-	bench.run(20000);
+	bench.run(50000);
 	CHECK(bench.monitor.link() == Link::Online && bench.has("\"pv_power\":1300"));
 }
 
@@ -308,7 +313,7 @@ static void anotherInverterIsNoticed()
 	inverter.registers = other.registers;
 	inverter.refuseUnknown = false;
 	inverter.on = true;
-	bench.run(20000);
+	bench.run(50000);
 	CHECK(bench.has("\"profile\":\"deye-3p-lv\""));
 }
 
@@ -398,6 +403,13 @@ static void profilesAreConsistent()
 	{
 		CHECK(findProfile(allProfiles(), profile->id()) == profile);
 		CHECK(profile->definition() != nullptr);
+		for(const Field& field : profile->definition()->fields)
+		{
+			char key[96];
+			Text text(key, sizeof(key));
+			writeKey(field.name, text);
+			CHECK(text.fits() && key[0] >= '0' && key[0] != '_');
+		}
 		SizedRegisterStore<PollPlan::MaxReads, 1536> store;
 		const uint16_t values[RegisterRange::MaxCount] = {};
 		for(const RegisterRange& range : profile->fingerprint())
@@ -492,7 +504,56 @@ static void sofarDetails()
 		CHECK(all.find(part) != std::string::npos);
 	}
 	CHECK(all.find("\"pv3_") == std::string::npos);
-	CHECK(all.find("\"grid_frequency\"") == std::string::npos);
+	for(const char* common : { "\"grid_frequency\"", "\"today_production\"", "\"total_energy_import\"" })
+		CHECK(all.find(common) == std::string::npos);
+}
+
+static void lineTestKeepsEveryByte()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.strayBytes = 2;
+	LineTest test(inverter);
+	const Request request = { { 115200 }, { 1 }, { FunctionCode::ReadHolding, 0x0584, 6 } };
+	test.begin(request.baud, &request, 1000, 500);
+	for(Millis now = 525; test.running(); now += 25)
+		test.tick(now);
+	CHECK(test.length() == 2 + 5 + 12 && test.firstByteAfter() == 25 && test.bytes()[2] == 1 && test.bytes()[3] == 3);
+	const size_t before = inverter.requests.size();
+	test.begin({ 19200 }, nullptr, 1000, 5000);
+	for(Millis now = 5025; test.running(); now += 25)
+		test.tick(now);
+	CHECK(test.length() == 0 && inverter.requests.size() == before);
+}
+
+static void findsTheSpeed()
+{
+	for(const uint32_t baud : { 9600u, 115200u })
+		for(const bool noisy : { false, true })
+		{
+			SimulatedInverter inverter = sofar();
+			inverter.baud = baud;
+			inverter.noisyAtWrongSpeed = noisy;
+			Bench bench(inverter);
+			bench.run(40000);
+			CHECK(bench.monitor.link() == Link::Online && bench.monitor.speed().value == baud);
+			CHECK(bench.has("\"pv_power\":1300"));
+			inverter.on = false;
+			bench.run(30000);
+			inverter.on = true;
+			bench.run(45000);
+			CHECK(bench.monitor.link() == Link::Online);
+		}
+}
+
+static void startCanWait()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.monitor.start(bench.now, 20000);
+	bench.run(19000);
+	CHECK(inverter.requests.empty());
+	bench.run(5000);
+	CHECK(bench.monitor.link() == Link::Online);
 }
 
 static void numbersAndText()
@@ -534,6 +595,9 @@ int main()
 	profilesAreConsistent();
 	everyFamilyCanBeRead();
 	sofarDetails();
+	lineTestKeepsEveryByte();
+	findsTheSpeed();
+	startCanWait();
 	numbersAndText();
 	printf(failures ? "%d checks FAILED\n" : "all checks passed\n", failures);
 	return failures != 0;

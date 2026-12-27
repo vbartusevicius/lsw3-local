@@ -9,7 +9,7 @@ namespace inverter {
 class Poller : public Activity
 {
 public:
-	void begin(const Profile& profile);
+	void begin(const Profile& profile, BaudRate baud);
 	void end();
 
 	// Several questions in a row stayed without an answer
@@ -42,6 +42,7 @@ private:
 	void missed(size_t index);
 
 	const Profile* profile = nullptr;
+	BaudRate baud = {};
 	PollPlan plan;
 	SizedRegisterStore<PollPlan::MaxReads, 1536> store;
 	Progress progress[PollPlan::MaxReads] = {};

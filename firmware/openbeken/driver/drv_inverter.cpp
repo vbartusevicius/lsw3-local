@@ -16,6 +16,7 @@ void DRV_Mutex_Free();
 }
 
 #include "drv_inverter.h"
+#include "inverter/line_test.h"
 #include "inverter/publish.h"
 
 #if ENABLE_DRIVER_INVERTER
@@ -161,8 +162,13 @@ private:
 
 ObkSerialPort serialPort;
 Monitor monitor(serialPort, detectableProfiles());
+LineTest lineTest(serialPort);
 MqttPublisher publisher;
 bool running;
+bool testing;	// reading stops while someone uses the line test
+
+// Stock firmware also waits before its first question
+const Millis StartPause = 20000;
 
 const char* describeVerdict(Verdict verdict)
 {
@@ -298,6 +304,52 @@ int http_fn_inverter_all(http_request_t* request)
 	return 0;
 }
 
+long numberArgument(http_request_t* request, const char* name, long otherwise)
+{
+	char text[16];
+	return http_getArg(request->url, name, text, sizeof(text)) ? strtol(text, NULL, 0) : otherwise;
+}
+
+// inverter_test?baud=9600&function=3&start=0x400&count=50&time=3000 asks once. Without count it only listens.
+// inverter_test shows the result, inverter_test?resume=1 goes back to normal.
+void startLineTest(http_request_t* request)
+{
+	const long baud = numberArgument(request, "baud", 9600), count = numberArgument(request, "count", 0);
+	const long time = numberArgument(request, "time", 3000);
+	if(baud < 1200 || baud > 921600 || count < 0 || count > RegisterRange::MaxCount || time < 100 || time > 600000)
+		return;
+	const Request question = { { static_cast<uint32_t>(baud) }, { static_cast<uint8_t>(numberArgument(request, "unit", 1)) },
+		{ numberArgument(request, "function", 3) == 4 ? FunctionCode::ReadInput : FunctionCode::ReadHolding,
+			static_cast<uint16_t>(numberArgument(request, "start", 0)), static_cast<uint8_t>(count) } };
+	testing = true;
+	lineTest.begin(question.baud, count ? &question : nullptr, static_cast<Millis>(time), g_timeMs);
+}
+
+int http_fn_inverter_test(http_request_t* request)
+{
+	http_setup(request, httpMimeTypeJson);
+	if(DRV_Mutex_Take(500))
+	{
+		if(numberArgument(request, "resume", 0))
+		{
+			testing = false;
+			lineTest.stop();
+			monitor.start(g_timeMs);
+		}
+		else if(numberArgument(request, "time", 0))
+			startLineTest(request);
+		hprintf255(request, "{\"testing\":%s,\"running\":%s,\"first_ms\":%u,\"last_ms\":%u,\"bytes\":\"", testing ? "true" : "false",
+			lineTest.running() ? "true" : "false", static_cast<unsigned>(lineTest.firstByteAfter()),
+			static_cast<unsigned>(lineTest.lastByteAfter()));
+		for(size_t i = 0; i < lineTest.length(); i++)
+			hprintf255(request, "%02x", static_cast<unsigned>(lineTest.bytes()[i]));
+		poststr(request, "\"}");
+		DRV_Mutex_Free();
+	}
+	poststr(request, NULL);
+	return 0;
+}
+
 commandResult_t chooseProfile(const void*, const char*, const char* args, int)
 {
 	return choose(args) ? CMD_RES_OK : CMD_RES_BAD_ARGUMENT;
@@ -332,9 +384,11 @@ bool Inverter_IsSending(void)
 void Inverter_Init(void)
 {
 	CFG_SetFlag(OBK_FLAG_USE_SECONDARY_UART, true);
-	monitor.start(g_timeMs);
+	monitor.start(g_timeMs, StartPause);
+	testing = false;
 	running = true;
 	// OpenBeken takes the first one the address starts with, so the longer one goes first
+	HTTP_RegisterCallback("/inverter_test", HTTP_GET, http_fn_inverter_test, 1);
 	HTTP_RegisterCallback("/inverter_all", HTTP_GET, http_fn_inverter_all, 1);
 	HTTP_RegisterCallback("/inverter", HTTP_GET, http_fn_inverter, 1);
 	//cmddetail:{"name":"inverterProfile","args":"[auto or profile name]",
@@ -351,7 +405,10 @@ void Inverter_Stop(void)
 
 void Inverter_RunQuickTick(void)
 {
-	monitor.tick(g_timeMs);
+	if(testing)
+		lineTest.tick(g_timeMs);
+	else
+		monitor.tick(g_timeMs);
 }
 
 void Inverter_OnEverySecond(void)
@@ -380,8 +437,8 @@ void Inverter_AppendInformationToHTTPIndexPage(http_request_t* request, int bPre
 		printValues(request);
 	else
 		printSearch(request);
-	hprintf255(request, "<h5>Read only. %u answers, %u failed reads. <a href='/inverter_all'>All values and models</a>, <a href='/inverter'>JSON</a></h5>",
-		static_cast<unsigned>(monitor.answers()), static_cast<unsigned>(monitor.failures()));
+	hprintf255(request, "<h5>Read only, %u baud. %u answers, %u failed reads. <a href='/inverter_all'>All values and models</a>, <a href='/inverter'>JSON</a></h5>",
+		static_cast<unsigned>(monitor.speed().value), static_cast<unsigned>(monitor.answers()), static_cast<unsigned>(monitor.failures()));
 }
 
 }

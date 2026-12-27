@@ -14,10 +14,13 @@
 #define COM_PIN			GPIO_PIN22
 #define READY_PIN		GPIO_PIN3
 
+#define MAIN_STUCK_STEPS 100	// tenths of a second without a round of the main program
+
 static gpio_t g_watchdog;
 static int g_level;
 static int g_flash = LSW3_OK;
 static bool g_started;
+static volatile unsigned int g_mainLoops;
 
 // mbed calls this before main(), for board code
 void mbed_main(void)
@@ -32,8 +35,14 @@ static void LedThread(void* unused)
 	gpio_t leds[3];
 	for(int i = 0; i < 3; i++)
 		gpio_init_out_ex(&leds[i], pins[i], 1);
+	unsigned int seen = 0, seenAt = 0;
 	for(unsigned int step = 0;; step++)
 	{
+		if(seen != g_mainLoops)
+		{
+			seen = g_mainLoops;
+			seenAt = step;
+		}
 		LedPattern patterns[3];
 		LedInputs in = {
 			.ownNetwork = Main_IsOpenAccessPointMode(),
@@ -42,7 +51,7 @@ static void LedThread(void* unused)
 			.mqtt = Main_HasMQTTConnected(),
 			.link = Inverter_GetLink(),
 			.inverterFault = Inverter_HasFault(),
-			.deviceProblem = bSafeMode || g_flash != LSW3_OK,
+			.deviceProblem = bSafeMode || g_flash != LSW3_OK || step - seenAt > MAIN_STUCK_STEPS,
 		};
 		LSW3_Leds_Choose(&in, &patterns[0], &patterns[1], &patterns[2]);
 		// They light when the pin is low
@@ -59,6 +68,7 @@ void __real_HAL_Run_WDT(void);
 void __wrap_HAL_Run_WDT(void)
 {
 	__real_HAL_Run_WDT();
+	g_mainLoops++;
 	g_level = !g_level;
 	gpio_write(&g_watchdog, g_level);
 	if(g_started)

@@ -1,18 +1,20 @@
 # Bench guide
 
 The tools need macOS and Python 3.9 or newer, with nothing to install. Run them from the repository root.
-Keep the logger disconnected from the inverter.
+Keep the logger disconnected from the inverter while the box is open or wires are attached. To install and use the
+firmware you do not need any of this: see the [user guide](user-guide.md).
 
 ## Simulated inverter: no opening needed
 Plug the logger's USB plug into the computer.
 
 ```sh
-python3 tools/fake_inverter.py --seconds 900     # answer reads with invented values
-python3 tools/fake_inverter.py --listen-only     # only show what the logger asks
+python3 tools/fake_inverter.py --baud 9600                # for stock firmware
+python3 tools/fake_inverter.py                            # for our firmware, 115200 baud like a real Sofar
+python3 tools/fake_inverter.py --baud 9600 --listen-only  # only show what the logger asks
 ```
 
-The first request can take a few minutes. Writes are refused and logged. The values are invented, so keep the logger
-offline or they could reach a Solarman account.
+The first request can take a few minutes. Writes are refused and logged. The values are invented. Keep stock firmware
+offline, and our firmware off your real MQTT broker, or they end up in your history.
 
 ## Serial header: needs the board exposed
 
@@ -24,7 +26,7 @@ offline or they could reach a Solarman account.
 
 1. **Check that the adapter's `TXD` is about 3.3 V.** 5 V can damage the module.
 2. Leave the adapter's `VCC` disconnected. Power the logger through its own USB plug.
-3. Keep the wires short, and plug the adapter in directly rather than through a dock.
+3. Keep the wires short. A USB dock worked, but dropped out once; the tools check every write and can carry on.
 
 The CH341T adapter used here (USB ID `1a86:5523`) needed WCH's macOS driver. It then appears as
 `/dev/cu.wchusbserial…`. The logger shows up under the same prefix, with a longer number that is its **serial number**,
@@ -74,16 +76,17 @@ None of these writes to flash.
 ## Reading firmware
 ```sh
 docker build -t lsw3-re tools/re
-docker run --rm -v "$PWD:/repo" -w /repo lsw3-re python tools/re/unpack_firmware.py LSW3_15_270A_1.53.bin app.dec
+docker run --rm -v "$PWD:/repo" -w /repo lsw3-re python tools/re/unpack_firmware.py firmware/original/LSW3_15_270A_1.53.bin app.dec
 docker run --rm -v "$PWD:/repo" -w /repo lsw3-re python tools/re/disasm.py app.dec --base 0x1800C000 range 0x18023CC4 0x18023D06
 ```
-Get the firmware from [solarman-firmwares](https://github.com/cvandesande/solarman-firmwares). Do not commit it.
+Other versions are in [solarman-firmwares](https://github.com/cvandesande/solarman-firmwares).
 
 ## Check the tools
 ```sh
 python3 -m unittest discover -s tests
 ```
-No hardware needed. The tests include the safety refusals: no flash writes, no inverter writes, no menu programming.
+No hardware needed. Run them in the `lsw3-tester` image as well, because some need tools that macOS lacks. They include
+the safety refusals: no flash writes, no inverter writes, no menu programming.
 
 ## Build and test the firmware
 ```sh
@@ -94,17 +97,29 @@ docker run --rm --network none -v "$PWD:/r:ro" lsw3-tester \
 ```
 `DUMP.bin` is your own backup. The tester only reads it. **A pass does not mean the firmware works on hardware.**
 
-## Update a logger that already runs this firmware
-Open `http://LOGGER/ota`, choose the file and press **START OTA**. Do not use OpenBeken's separate Web App for this.
+```sh
+docker run --rm --network none -v "$PWD:/r:ro" -w /r lsw3-tester python -B -m unittest discover -s tests
+```
+Install only if **both** pass.
 
-To go back to stock, choose the stock 1.53 file on the same page. It warns that the name does not match; that is expected.
-The logger checks the contents, not the name. OpenBeken's settings can survive a visit to stock, so it may rejoin your
-Wi-Fi straight away instead of opening its own network.
-
-Or from a terminal:
+## Update from a terminal
 ```sh
 curl --data-binary @build/out/lsw3/OpenRDA5981_LSW3_1.18.331.bin http://LOGGER/api/ota
 curl -X POST http://LOGGER/api/reboot
 ```
 It is offline for about 40 seconds. Do not cut the power during that time. Files made for other OpenBeken devices are
 refused.
+
+## When an inverter does not answer
+The line test works over Wi-Fi, with the box closed. It can only send reads. Normal reading pauses until you resume it.
+
+```sh
+curl "http://LOGGER/inverter_test?baud=115200&function=3&start=0x400&count=50&time=3000"   # ask once
+curl "http://LOGGER/inverter_test?baud=9600&time=15000"                                    # only listen
+curl "http://LOGGER/inverter_test"                                                         # show the bytes
+curl "http://LOGGER/inverter_test?resume=1"
+```
+Try other speeds first: 115200 and 9600 are tried automatically, others are not.
+
+## Update the inverter tables
+Change the version in `tools/update_definitions.sh` and run it. It must end with "0 differences".

@@ -30,6 +30,7 @@ public:
 	void ask(const Request& request, Millis now);
 	// True once the request is finished
 	bool finished(Millis now, Outcome& outcome);
+	void cancel() { waiting = false; }
 	const uint16_t* values() const { return registers; }
 
 	static constexpr Millis Timeout = 1000;
@@ -50,5 +51,8 @@ private:
 };
 
 uint16_t modbusCrc(const uint8_t* data, size_t length);
+
+constexpr size_t ReadRequestLength = 8;
+void buildReadRequest(const Request& request, uint8_t (&frame)[ReadRequestLength]);
 
 }

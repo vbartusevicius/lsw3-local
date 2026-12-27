@@ -1,6 +1,14 @@
 # Inverter protocol
 
-The logger speaks standard **Modbus RTU** over its USB plug: 9600 baud, 8N1, inverter address 1 (**measured**).
+The inverter speaks standard **Modbus RTU** over the logger's USB plug: 8N1, address 1 (**measured**).
+
+**The speed is chosen by the USB host, which is the inverter.** A real Sofar HYD three-phase, software V120005, uses
+**115200 baud** and stays silent at any other speed (**measured**, ten speeds tried). It answers within about 50 ms.
+
+## What stock firmware asks
+Measured with a computer in the inverter's place, at 9600 baud, a speed the computer had set. How stock firmware finds
+the right speed is not known.
+
 Its first request is always the same:
 
 `01 03 04 00 00 32 C5 2F`: read 50 registers from `0x0400`
@@ -61,11 +69,13 @@ Start address in hex, then the number of registers. 679 registers in total.
 | `1061` +1 | `1110` +1 | `1144` +3 | `2000` +6 | `203D` +3 |
 | `7000` +2 | `9000` +23 | `9040` +59 | `9080` +56 | `A044` +30 |
 
-## Compared with Home Assistant
+## Compared with Home Assistant, and with our firmware
 The addresses match the Sofar G3 register map. Of the 177 registers used by `sofar_g3hyd.yaml` in
 [ha-solarman](https://github.com/davidrapan/ha-solarman) v26.01.31, the stock firmware reads 151. It does not read:
 
 `0460`-`0465`, `104D`-`104E`, `1052`, `1111`-`111A`, `111F`, `1187`-`118C`
+
+Our firmware reads all 177, and shows those the inverter answers.
 
 `1187`-`118C` set the battery's charge and discharge limits when the inverter is in Passive mode. Writing them changes what
 the real system does. See [Battery control](battery-control.md).

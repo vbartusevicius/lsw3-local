@@ -50,7 +50,6 @@ public:
 	virtual const char* id() const = 0;
 	virtual const char* name() const = 0;
 	virtual UnitAddress unit() const { return { 1 }; }
-	virtual BaudRate baud() const { return { 9600 }; }
 
 	// Everything else this family can tell, from the generated tables. nullptr when there are none.
 	virtual const Definition* definition() const { return nullptr; }

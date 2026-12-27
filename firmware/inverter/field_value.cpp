@@ -339,9 +339,18 @@ void writeKey(const char* name, Text& out)
 	}
 }
 
-Register firstRegister(const Definition& definition, size_t index)
+bool startsAt(const Definition& definition, size_t index, Register source)
 {
-	return registerOf(definition.fields[index], termOf(definition, index, 0), 0);
+	const Field& field = definition.fields[index];
+	const Term& term = termOf(definition, index, 0);
+	uint16_t lowest = 0xFFFF;
+	for(uint8_t i = 0; i < term.count; i++)
+	{
+		const uint16_t address = registerOf(field, term, i).address;
+		if(address < lowest)
+			lowest = address;
+	}
+	return field.function == source.function && lowest == source.address;
 }
 
 bool anyRegisterSet(const Definition& definition, size_t index, const RegisterStore& registers)

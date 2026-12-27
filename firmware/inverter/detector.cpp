@@ -2,27 +2,28 @@
 
 namespace inverter {
 
-void Detector::begin(ProfileList list)
+void Detector::begin(ProfileList list, BaudRate speed)
 {
 	chosen = nullptr;
-	restart(list);
+	restart(list, speed);
 }
 
-void Detector::beginChosen(const Profile& profile)
+void Detector::beginChosen(const Profile& profile, BaudRate speed)
 {
 	chosen = &profile;
-	restart(ProfileList(&chosen, 1));
+	restart(ProfileList(&chosen, 1), speed);
 }
 
-void Detector::restart(ProfileList list)
+void Detector::restart(ProfileList list, BaudRate speed)
 {
+	baud = speed;
 	candidates = list;
 	match = nullptr;
 	matchIdentity = {};
 	registers.clear();
 	position = step = matches = 0;
 	failures = 0;
-	heard = false;
+	heard = understood = false;
 	for(Verdict& verdict : verdicts)
 		verdict = Verdict::NotTried;
 }
@@ -40,7 +41,7 @@ bool Detector::next(Millis, Request& request)
 	if(finished())
 		return false;
 	const Profile& profile = *candidates[position];
-	request = { profile.baud(), profile.unit(), questions()[step] };
+	request = { baud, profile.unit(), questions()[step] };
 	return true;
 }
 
@@ -48,6 +49,8 @@ void Detector::done(const Request& request, Outcome outcome, const uint16_t* val
 {
 	if(outcome != Outcome::Silent)
 		heard = true;
+	if(outcome == Outcome::Answered || outcome == Outcome::Refused)
+		understood = true;
 	switch(outcome)
 	{
 		case Outcome::Answered:

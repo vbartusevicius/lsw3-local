@@ -170,6 +170,8 @@ class Generator:
             field = self.describe(name, item, source, count, needed)
             if not field:
                 continue
+            if not slug(field["name"]):
+                field["name"] = f"Register {min(used_registers(item, 0) or {0})}"
             base, number = field["name"], 2
             while slug(field["name"]) in names:
                 field["name"] = f"{base} {number}"

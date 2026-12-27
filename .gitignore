@@ -1,6 +1,7 @@
 backups/
 logs/
 build/
+tools/rda5981_ram_stub.bin
 *.dec
 third_party/
 __pycache__/

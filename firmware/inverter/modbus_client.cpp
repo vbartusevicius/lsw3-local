@@ -31,13 +31,23 @@ uint16_t modbusCrc(const uint8_t* data, size_t length)
 	return crc;
 }
 
-void ModbusClient::ask(const Request& request, Millis now)
+void buildReadRequest(const Request& request, uint8_t (&frame)[ReadRequestLength])
 {
-	uint8_t frame[8] = { request.unit.value, static_cast<uint8_t>(request.range.function), high(request.range.start),
-		low(request.range.start), 0, request.range.count };
+	frame[0] = request.unit.value;
+	frame[1] = static_cast<uint8_t>(request.range.function);
+	frame[2] = high(request.range.start);
+	frame[3] = low(request.range.start);
+	frame[4] = 0;
+	frame[5] = request.range.count;
 	const uint16_t crc = modbusCrc(frame, 6);
 	frame[6] = low(crc);
 	frame[7] = high(crc);
+}
+
+void ModbusClient::ask(const Request& request, Millis now)
+{
+	uint8_t frame[ReadRequestLength];
+	buildReadRequest(request, frame);
 	current = request;
 	askedAt = now;
 	waiting = true;

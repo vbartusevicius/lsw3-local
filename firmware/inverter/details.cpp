@@ -26,10 +26,9 @@ bool Details::isShown(size_t index) const
 	if(field(index).group && !(present >> field(index).group & 1))
 		return false;
 	// Already published under its common name
-	const Register source = firstRegister(*definition, index);
 	if(field(index).termCount == 1 && isNumber(field(index)))
 		for(const Sensor& sensor : profile->sensors())
-			if(sensor.source.function == source.function && sensor.source.address == source.address)
+			if(startsAt(*definition, index, sensor.source))
 				return false;
 	return true;
 }

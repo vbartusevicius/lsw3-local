@@ -31,6 +31,7 @@ small library of its own, and one inverter family is one class in it.
 | `RegisterStore` | the latest registers. What was not read is unknown, never zero |
 | `Metric` | the list of things we publish, the same for every inverter |
 | `publish` | JSON and Home Assistant messages |
+| `LineTest` | asks one question at any speed and shows every byte that comes back, for finding faults |
 | `SerialPort` | the interface the firmware or a test fills in |
 
 Rules that keep it that way:
@@ -59,8 +60,10 @@ ha-solarman fills in a default.
 1. A profile can have a fingerprint: a few registers to read, and a check whether the answer can only be its family.
 2. All of those are tried. **Exactly one must match.** With none or several, nothing is published: a wrong guess would
    look like real numbers. The web page shows how each profile judged the inverter.
-3. When the inverter stops answering, detection starts again, so moving the logger to another inverter works.
-4. Most families have no fingerprint we trust. Their owner chooses on `/inverter_all`, or with the command
+3. All this starts 20 seconds after power-on, at 115200 baud, then at 9600. The speed belongs to the connection, not to
+   the inverter family.
+4. When the inverter stops answering, detection starts again, so moving the logger to another inverter works.
+5. Most families have no fingerprint we trust. Their owner chooses on `/inverter_all`, or with the command
    `inverterProfile NAME`. `inverterProfile auto` goes back.
 
 | Recognised by itself | How |
@@ -80,14 +83,14 @@ place where the number is found matters more.
 2. To recognise it by itself, add a profile with a fingerprint, as in `profiles/sofar_hyd_es.*`, and list it in
    `profiles.cpp`.
 3. To give it common values, add blocks and sensors, as in `profiles/deye.cpp`.
-4. Add a simulated inverter to `tests/test_inverter.cpp`.
+4. Add a simulated inverter to `firmware/inverter/tests/test_inverter.cpp`.
 5. Say "untested" in its name until someone has compared it with a real inverter.
 
 ## What LSW-3 loggers are used with
 From public sources, not tested here:
 
 Deye, Sofar, Solis, KSTAR, Afore, INVT, Chint, ZCS Azzurro and others. The 35 tables here cover 30 published definitions,
-some with variants. **None has been compared with a real inverter by this project yet.**
+some with variants. **Only Sofar G3 has read a real inverter**, a HYD three-phase with software V120005.
 
 - Solarman gives each inverter maker its own logger firmware. The number in the name says which: `270A` for this Sofar
   version, `1214` on a KSTAR logger, `FFFF` on many Sofar and Deye ones.

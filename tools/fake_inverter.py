@@ -49,6 +49,7 @@ def main():
     ap.add_argument("port", nargs="?", help="serial port (default: auto-detect)")
     ap.add_argument("--seconds", type=float, default=float("inf"), help="capture duration")
     ap.add_argument("--listen-only", action="store_true", help="log frames, never reply")
+    ap.add_argument("--baud", type=int, default=115200, help="a real Sofar HYD uses 115200, the default")
     ap.add_argument("--model", choices=("sofar", "deye"), default="sofar")
     ap.add_argument("--trouble", type=int, default=0, metavar="PERCENT", help="lose or damage this many replies")
     args = ap.parse_args()
@@ -56,14 +57,14 @@ def main():
     log = Path(__file__).resolve().parent.parent / "logs" / "fake_inverter.log"
     log.parent.mkdir(exist_ok=True)
     port, seen, start, last = Port(path), collections.Counter(), time.time(), time.time()
-    port.baud(9600)
+    port.baud(args.baud)
     port.flush()
     with log.open("a", buffering=1) as out:
         def say(line):
             line = time.strftime("%T ") + line
             print(line, flush=True)
             out.write(line + "\n")
-        say(f"simulated inverter on {path}, 9600 baud")
+        say(f"simulated inverter on {path}, {args.baud} baud")
         while time.time() - start < args.seconds:
             before = len(port.buf)
             port.fill(0.01)

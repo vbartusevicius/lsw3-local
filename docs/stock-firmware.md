@@ -35,17 +35,17 @@ The page is `http://<logger>/iweb.html`. A file has a 256-byte header followed b
 
 Both checksums use the CRC-32 polynomial with start value 0 and no final inversion. This matches every published file.
 
-`firmware/tester/test_firmware.py` packs and checks these files. This logger's bootloader accepts them **in an
-emulator**. Whether the stock web page accepts one is **not tested**.
+`firmware/tester/test_firmware.py` packs and checks these files. The stock 1.53 web page and this logger's bootloader
+accept them (**measured**, several times).
 
 ## How an update is installed
-From this unit's bootloader (**code**, and run in an emulator):
+From this unit's bootloader (**code**, run in an emulator, and working on the logger):
 
 1. The running firmware stores the file at `0x18100000`. In the boot settings it writes that address at offset 20 and
    `0x0A0A55A0` at offset 12, then updates the checksum at offset 4, which covers offsets 8 to 127.
 2. After a restart, the bootloader checks the file **before** erasing the app. A damaged file is ignored.
 3. It unpacks the app to `0x1800C000`, checks it, and writes `0x0505AA50` at offset 12.
-4. If power is lost while installing, it starts again on the next boot.
+4. If power is lost while installing, it starts again on the next boot (emulator only).
 
 Limits: 512 KB for the file, 800 KB for the app, and an LZMA dictionary of at most 64 KB.
 
@@ -59,14 +59,7 @@ A file with correct outer checksum but a wrong inner one would be tried forever,
 
 Published files: [cvandesande/solarman-firmwares](https://github.com/cvandesande/solarman-firmwares).
 
-To keep the stock app at hand for going back:
-```sh
-curl -L -o firmware/original/LSW3_15_270A_1.53.bin \
-  https://github.com/cvandesande/solarman-firmwares/raw/main/LSW3_15_270A_1.53.bin
-shasum -a 256 firmware/original/LSW3_15_270A_1.53.bin
-# db9301430f20cb3343caf0a0c8a391b4536db1866d1113a7f681da48eb8d8cd2
-```
-It is Solarman's firmware, so it is not included here. `backups/` is ignored by Git.
+The 1.53 file is also in [`firmware/original`](../firmware/original/README.md), for going back over the web.
 
 ## Two ways in over serial
 

@@ -6,14 +6,14 @@
 |---|---|---|---|---|
 | **NET** | connected | looking for your Wi-Fi | its own setup network is open | short gap every 2 s: Wi-Fi works, MQTT does not |
 | **COM** | inverter answers | no answer, normal while it is off | something answers, but it is not recognised: an unsupported model, or a bad connection | off: reading is stopped, also in safe mode |
-| **READY** | working, with a tiny gap every 5 s | the inverter reports a fault (1) | the logger has a problem: safe mode or unexpected flash layout | off, or lit without the gap: stuck (2) |
+| **READY** | working, with a tiny gap every 5 s | the inverter reports a fault (1) | the logger has a problem: safe mode, unexpected flash layout, or the main program hangs (2) | off, or lit without the gap: stuck |
 
 Stock firmware uses NET for its server, COM for the inverter and a steady READY blink for "running".
 
 1. Only for Sofar G3 and the Deye three-phase 48 V hybrid. For other inverters READY does not show faults; look at
    `/inverter_all`.
-2. The gap shows that the LED task runs, not that everything else does. If the main program hangs, READY can still look
-   normal until the external watchdog restarts the logger, after 3 to 4 minutes.
+2. If only the main program hangs, READY starts to blink fast after about 10 seconds. The external watchdog then restarts
+   the logger after 3 to 4 minutes.
 
 An inverter chosen by hand counts as "answers" as soon as anything replies, even if the choice was wrong.
 

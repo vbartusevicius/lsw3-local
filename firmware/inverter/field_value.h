@@ -16,7 +16,8 @@ const char* deviceClassOf(const Field& field);
 // "PV1 Power" becomes "pv1_power"
 void writeKey(const char* name, Text& out);
 
-Register firstRegister(const Definition& definition, size_t index);
+// Whether the value starts at this register, whichever way its words are ordered
+bool startsAt(const Definition& definition, size_t index, Register source);
 bool anyRegisterSet(const Definition& definition, size_t index, const RegisterStore& registers);
 
 }

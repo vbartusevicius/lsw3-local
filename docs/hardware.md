@@ -30,7 +30,7 @@ The module's MAC address and QR code are painted over. The white patch on the lo
 Board markings: `LSW_TOP_V3.0` (2019-12-04) and `LW_BOT_V2.0` (2019-12-10).
 
 The plug is real USB. The inverter is the USB host and sees the logger as a serial adapter, so a computer can stand in
-for the inverter.
+for the inverter. The host also sets the speed: see [Inverter protocol](inverter-protocol.md).
 
 ## Connectors
 - **`GND` / `RX` / `TX` header, antenna board:** the module's flashing and debug serial port. 3.3 V.
@@ -62,8 +62,8 @@ Pin 1 is by the white dot. The numbering skips the two `RX`/`TX` pads on the sho
 | 10 `EXT_RESETn` | - | Nuvoton 19 | module reset, 3.3 V when running |
 | **11 `nReady`** | **24** | **Nuvoton 16** | **keep-alive signal** |
 | 12 `nReload` | 25 | Nuvoton 20 | button signal, active low; 3.3 V when idle |
-| 13 `nLink` | 8 | an LED, `NET` by its use in the code | Wi-Fi state |
-| 14 | 3 | measured to 3.3 V, doubtful | flips every second in stock firmware, so probably `READY` |
+| 13 `nLink` | 8 | an LED, `NET` by its use in the code | Wi-Fi and MQTT |
+| 14 | 3 | `READY` LED (**measured** by driving it) | running |
 | 15 | - | flash 3 `WP` | 3.3 V supply |
 | 16 | - | Nuvoton 7, `GND` header pin | ground |
 | `RX` / `TX` | 26 / 27 | 3-pin header | flashing and debug serial |
@@ -100,6 +100,7 @@ The rest are not traced.
 |---|---|
 | No signal | restarted after 181.0, 239.5 and 239.6 s |
 | Our RAM program flipping GPIO24 every second | ran 900 s with no restart and no missed replies |
+| Our firmware flipping it every second | ran 7 h 26 min with no restart |
 
 The stock firmware flips the same pin once a second. The Nuvoton is the likely source of the restart, because it
 watches GPIO24 and is wired to reset. The reset pulse itself has not been captured.

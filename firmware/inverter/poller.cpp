@@ -2,9 +2,10 @@
 
 namespace inverter {
 
-void Poller::begin(const Profile& newProfile)
+void Poller::begin(const Profile& newProfile, BaudRate speed)
 {
 	end();
+	baud = speed;
 	profile = &newProfile;
 	plan.build(newProfile);
 }
@@ -54,7 +55,7 @@ bool Poller::next(Millis now, Request& request)
 		return false;
 	progress[current].asked = true;
 	progress[current].askedAt = now;
-	request = { profile->baud(), profile->unit(), rangeOf(current) };
+	request = { baud, profile->unit(), rangeOf(current) };
 	return true;
 }
 

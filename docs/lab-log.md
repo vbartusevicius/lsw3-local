@@ -20,6 +20,7 @@
 - Moved the port from patches in OpenBeken's C code to its own board folder. Same tests, all passing.
 - Found a trap: the RDA SDK assumes 1 MB flash, so an update written above that would land on the bootloader. The port
   checks for the 2 MB layout first, and disables updates if it is not there.
+
 ## 2026-12-27
 - **First flash write.** `write_flash.py selftest` wrote and checked 8 KB at `0x140000` over the 3-pin header, then erased
   it. The tool reported a mismatch after the erase: the chip still had the old bytes in its read cache. After reading
@@ -42,11 +43,12 @@
 - Updated over the web from one build to a different one: the build time changed, and the app, bootloader and factory data
   matched when read back. `/ota` now shows the upload page.
 - **Went back to stock over the web**: the user sent the stock 1.53 file through `/ota`. The stock firmware started within
-  34 s of the restart and sent its usual inverter request twice, 63 s apart. No wires were used. Its own Wi-Fi and web
-  page after this have not been checked yet.
-- Added a Wi-Fi scan to OpenBeken for this chip. Builds and passes the tester. Not tried on hardware.
+  34 s of the restart and sent its usual inverter request twice, 63 s apart. No wires were used. Later the
+  user installed OpenBeken again from there, so stock's own Wi-Fi and web page also worked after the return.
+- Added a Wi-Fi scan to OpenBeken for this chip.
 - The Wi-Fi scan works on hardware while joined to a network: 1.5 s, three times in a row, page complete. It showed every
-  network as open, because the SDK library leaves `secure_type` empty. Changed to the privacy bit in the next build, installed over the web: protected networks now show as secured.
+  network as open, because the SDK library leaves `secure_type` empty. Changed to the privacy
+  bit in the next build, installed over the web: protected networks now show as secured.
 - After stock and back to OpenBeken, the old OpenBeken settings were still there and it rejoined the Wi-Fi by itself.
 - Wrote the inverter library, its OpenBeken driver and the LED rules. The first build found the simulated inverter only
   after a fix: OpenBeken's serial send on RDA5981 waits for the send buffer to be **full**, so the first byte hung.
@@ -65,3 +67,12 @@
 - On the test logger: Sofar with 88 details, Deye with 1,104 registers in 30 reads and 10 % bad replies. The power values
   still came every 5 s. About 122 KB memory free at the lowest point.
 - For this test the logger was moved to a test broker, so no simulated values reached the real one.
+- **First real inverter**: Sofar HYD three-phase, software V120005, over USB. No answer at first: over 200 reads at 9600 baud
+  without a single byte back. A line test over Wi-Fi tried ten speeds; only 115200 answered, after 50 ms. The simulator
+  could not show this, because the Mac had set 9600 itself.
+- Now tries 115200, then 9600. Recognised 18 to 21 s after start, including a 20 s pause. 4 minutes, 40 samples, always
+  online, no failed read after detection. Home power equals inverter power minus grid power within 30 W in every
+  sample.
+- 44 common values and 86 details. Timed charge times read as impossible values such as 58:88; not understood yet.
+- One build was installed although a unit test had failed. The fault was in the test's own simulator. Installing now
+  requires unit tests and firmware tester to pass.

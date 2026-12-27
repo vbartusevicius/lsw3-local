@@ -3,8 +3,10 @@
 **Status: design only. The firmware cannot write to the inverter yet.**
 
 The model is [sofarsolar-mqtt](https://github.com/vbartusevicius/sofarsolar-mqtt), which already does this from an ESP8266
-on the inverter's RS485 port. Register facts below come from that project unless marked otherwise. They have **not** been
-checked through the logger's USB port.
+on the inverter's RS485 port. Register facts below come from that project unless marked otherwise.
+
+**Measured through the logger's USB port**, reading only: `0x1110` is 3, Passive, and `0x1187` to `0x118C` are all 0, which
+fits the battery being idle. Writing has not been tried there.
 
 ## Registers
 
@@ -53,17 +55,22 @@ measured grid power.
 - **Check `0x1110` first.** If the inverter is not in Passive mode, refuse and say so. Never change that mode ourselves.
 - **Only one controller.** If the ESP8266, this logger or a Home Assistant automation send commands at the same time, they
   override each other and cause extra writes. Turn control off in one before enabling it in the other.
-- **OpenBeken's general commands must not reach these registers.** Control gets its own commands with limits.
+- **OpenBeken's general commands must not reach these registers.** Done: only the inverter driver can send on that line.
+  Control gets its own commands with limits.
 - Limits must fit the inverter, not only the 20 kW model.
 
 ## Order of work
-1. Read-only Modbus driver. Done on the simulated inverter; the real one is next.
-2. The decision logic as plain C with the same test cases as the original, including clock wrap and lost replies.
+1. ~~Read-only Modbus driver.~~ Done, also on the real inverter.
+2. The decision logic as a part of `firmware/inverter/`, with the same test cases as the original, including clock wrap
+   and lost replies.
 3. The simulated inverter accepts writes to `0x1187`-`0x118C` only, counts them, and can ignore the window, fail or reply
    late.
 4. One supervised write on the real inverter: `standby`, then `auto`. **Needs the owner's go-ahead.** This shows whether
    the USB port accepts control at all.
 5. The remaining modes, then a day of counting writes.
+
+Today the library cannot even express a write: `FunctionCode` has only the two read functions. Adding one is a deliberate
+step, in one place that only the control code can use.
 
 ## Code and licence
 sofarsolar-mqtt descends from Sofar2MQTT, which is GPL-3.0. This repository is MIT. The files with the control logic

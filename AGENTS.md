@@ -10,13 +10,14 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 - The Hi-Flying bootloader stays in place. We replace only the app.
 - OpenBeken does the general work (Wi-Fi, MQTT, web page, Home Assistant). We add only what this board needs, written so
   it can be offered upstream.
-- Read-only towards the inverter first. Battery control follows `docs/battery-control.md`: off by default, one place that
+- Read-only towards the inverter for now. Battery control follows `docs/battery-control.md`: off by default, one place that
   writes, and only on change.
 
 ## OpenBeken must stay updatable
 - `firmware/openbeken/upstream.env` pins one release. Nothing from upstream is copied into this repository.
-- Everything for this board is one folder of **new files**: `firmware/openbeken/lsw3/`. `board.mk` picks the sources, start
-  address and linker settings. The build copies it into OpenBeken as `platforms/RDA5981/boards/lsw3/`.
+- What we add are **new files**, which the build copies into OpenBeken: `firmware/openbeken/lsw3/` for this board,
+  `firmware/openbeken/driver/` for the driver, `firmware/inverter/` for the inverter library. `lsw3/board.mk` picks the
+  sources, start address and linker settings.
 - Use existing extension points before touching upstream code:
 
   | Need | How |
@@ -25,6 +26,7 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
   | feed the external watchdog | linker `--wrap` on `HAL_Run_WDT`, which OpenBeken calls every second, also in safe mode |
   | replace web updates | `board.mk` leaves out `hal_ota_rda5981.c` and builds `lsw3_ota.c` |
   | upload page at `/ota` | `OBK_OTA_EXTENSION`, OpenBeken's own switch for it |
+  | keep other commands off the inverter line | linker `--wrap` on `HAL_UART_SendByte` |
   | inverter and MQTT features | an OpenBeken driver, `firmware/openbeken/driver/` |
 
 - Six patches remain in `firmware/openbeken/patches/`, all general and meant for upstream: load a board file, another code
@@ -48,15 +50,19 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 | Hardware and protocol facts | `docs/` | each marked measured, code or guess |
 | Inverter library | `firmware/inverter/` | detects and reads inverters; see `docs/architecture.md` |
 | OpenBeken driver | `firmware/openbeken/driver/` | connects the library to the serial port, web page and MQTT |
+| Inverter tables | `tools/update_definitions.sh` | generates them from ha-solarman and compares the results |
+| Stock firmware | `firmware/original/` | one file, the way back over the web; Solarman's, not MIT |
+| User guide | `docs/user-guide.md` | keep it true: it is what an owner follows |
 
 ## Facts that brick loggers
 1. **The SDK assumes 1 MB flash and masks addresses.** Until `rda5981_set_flash_size(0x200000)` has succeeded, a write to
    `0x18101000` lands on the bootloader. Only `lsw3_flash.c` may write above 1 MB.
 2. **Upstream's own `.bin` and `_ota.img` files are wrong for this board.** They include another bootloader or address.
    Only publish files made by `test_firmware.py pack`.
-3. **Flip GPIO24 every second** through OpenBeken's watchdog call, or an external chip restarts the logger after 3 to 4 minutes.
+3. **Flip GPIO24 every second** through OpenBeken's watchdog call, or an external chip restarts the logger after 3 to 4
+   minutes.
 4. Never write below `0x1800C000`, except the update request in the boot settings at `0x18004000`.
-5. The app starts at `0x1800C000`, and must end before OpenBeken's storage at `0x180E0000`.
+5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 512 KB. Now: 712 KB and 353 KB.
 6. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
 
 ## Commands
@@ -82,9 +88,12 @@ docker run --rm --network none -v "$PWD:/r:ro" lsw3-tester \
 
 ## Rules
 - **Never write to a logger's flash without the owner's clear go-ahead for that exact step.** Reading is fine.
-- A file may go on hardware only after every tester check passes. The emulator does not cover Wi-Fi, timing or start-up
-  of our app, so passing is necessary, not proof.
+- A file may go on hardware only after every unit test **and** every tester check passes. The emulator does not cover
+  Wi-Fi, timing or start-up of our app, so passing is necessary, not proof.
+- **A simulator only repeats our assumptions.** The real inverter was silent because the Mac, not the logger, had set the
+  speed in every test. Look for what a test takes for granted.
 - Order on hardware: spare with serial wires first; restore proven; sealed logger last.
-- Never commit flash dumps, vendor firmware, MAC addresses, serial numbers or Wi-Fi details. `backups/` is private.
+- Never commit flash dumps, MAC addresses, serial numbers or Wi-Fi details. `backups/` is private. The only vendor file here
+  is the one in `firmware/original/`, by the owner's decision.
 - Say what was measured and what was not. Do not call untested firmware safe.
 - Builds and tests run in Docker with pinned versions. Only USB tools run on the Mac.
