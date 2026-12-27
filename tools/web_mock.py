@@ -1,0 +1,605 @@
+#!/usr/bin/env python3
+"""Mock logger serving solar.html and the /solar/*.json endpoints.
+
+Stdlib only. Scenes: day, night, charging, discharging, no-battery,
+single-phase, fault, silent, unknown, table-only, fresh, unreachable.
+Switch scene at runtime via /?scene=<name>. unreachable returns 503 for
+the JSON endpoints but still serves the page.
+
+Physics: every scene satisfies
+  inverter_power = pv - battery - loss
+  load = inverter_power - grid
+  (battery > 0 = charging; grid > 0 = exporting)
+Asserted for live values AND every history point.
+
+  python3 tools/web_mock.py [--port 8080] [--scene day]
+"""
+import argparse
+import json
+import math
+import random
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PAGE = ROOT / "firmware" / "openbeken" / "web" / "solar.html"
+PAGE = DEFAULT_PAGE
+
+SCENES = ["day", "night", "charging", "charging-grid", "discharging",
+          "export", "no-battery", "single-phase", "fault", "silent",
+          "unknown", "table-only", "fresh", "hot", "unreachable"]
+
+STATE = {"scene": "day", "start": time.time(), "chosen": None}
+
+# Real model list from firmware/inverter/definitions/definitions.cpp
+MODELS = [
+    ["afore-2mppt", "afore 2mppt", False],
+    ["afore-bntxxxktl-2mppt", "afore BNTxxxKTL-2mppt", False],
+    ["afore-hybrid", "afore hybrid", False],
+    ["anenji-hybrid", "ANENJI Hybrid", False],
+    ["astro-energy-micro", "Astro-Energy TM-L series", False],
+    ["chint-cps-scetl", "CHINT CPS-SCETL", False],
+    ["deye-hybrid", "Deye SG0*LP1, variant 1", False],
+    ["deye-hybrid-v2", "Deye SG0*LP1, variant 2", False],
+    ["deye-micro", "Deye Microinverter", False],
+    ["deye-p3", "Deye SG0*LP3", False],
+    ["deye-p3-v2", "Deye SG0*HP3", False],
+    ["deye-p3-v3", "Deye SG0*HP3", False],
+    ["deye-string", "Deye G0*", False],
+    ["hinen-hybrid", "Hinen H5000", False],
+    ["invt-xd-tl", "invt xd-tl", False],
+    ["kstar-hybrid", "KSTAR Hybrid Inverter", False],
+    ["maxge-string", "maxge string", False],
+    ["megarevo-r-3h", "megarevo r-3h", False],
+    ["pylontech-force", "Pylontech Force H1", False],
+    ["pylontech-force-v2", "Pylontech Force H2", False],
+    ["pylontech-force-v3", "Pylontech Force H3", False],
+    ["renon-ifl", "renon ifl", False],
+    ["sofar-g3hyd", "Sofar G3", True],
+    ["sofar-hybrid", "sofar hybrid, variant 1", False],
+    ["sofar-hybrid-v2", "sofar hybrid, variant 2", False],
+    ["sofar-string", "sofar string", False],
+    ["solarman-dtsd422-d3", "solarman dtsd422-d3", False],
+    ["solis-1p-5g", "solis 1p-5g", False],
+    ["solis-3p-4g", "solis 3p-4g", False],
+    ["solis-3p-5g", "solis 3p-5g", False],
+    ["solis-hybrid", "solis hybrid", False],
+    ["solis-s6-gr1p", "solis s6-gr1p", False],
+    ["srne-asf", "SRNE ASF", False],
+    ["swatten-sih-th", "swatten sih-th", False],
+    ["tsun-tsol-ms", "tsun tsol-ms", False],
+]
+
+
+def now_s():
+    return time.time() - STATE["start"]
+
+
+def clamp(x, lo, hi):
+    return max(lo, min(hi, x))
+
+
+def fmt_val(x, ndigits):
+    if x is None:
+        return None
+    return round(x, ndigits)
+
+
+# --- Scene definitions: (pv, load, grid, battery, soc, loss) ---
+# Physics: inverter_power = pv - battery - loss; load = inverter_power - grid
+# battery > 0 = charging; grid > 0 = exporting
+
+def scene_values(scene):
+    """Return dict of live values, or None for unknown/table-only (no values)."""
+    if scene in ("unknown", "table-only"):
+        return None  # No values at all
+
+    has_battery = scene not in ("no-battery",)
+    has_3phase = scene not in ("single-phase",)
+
+    if scene == "day":
+        pv, load, bat, soc = 470, 870, 0, 80
+    elif scene == "night":
+        pv, load, bat, soc = 0, 320, 0, 80
+    elif scene == "charging":
+        pv, load, bat, soc = 4200, 800, 3200, 65
+    elif scene == "charging-grid":
+        pv, load, bat, soc = 1000, 800, 2000, 40
+    elif scene == "discharging":
+        pv, load, bat, soc = 0, 1200, -1200, 55
+    elif scene == "export":
+        pv, load, bat, soc = 5000, 800, 2000, 90
+    elif scene == "no-battery":
+        pv, load, bat, soc = 2000, 1500, 0, 0
+    elif scene == "single-phase":
+        pv, load, bat, soc = 2000, 1500, 0, 80
+    elif scene == "fault":
+        pv, load, bat, soc = 0, 0, 0, 80
+    elif scene == "silent":
+        pv, load, bat, soc = 0, 0, 0, 80
+    elif scene == "fresh":
+        pv, load, bat, soc = 470, 870, 0, 80
+    elif scene == "hot":
+        pv, load, bat, soc = 3000, 1200, 1500, 70
+    else:
+        pv, load, bat, soc = 470, 870, 0, 80
+
+    loss = 140 if pv > 0 else 0  # inverter loss only when producing
+    # inverter_power = pv - battery - loss
+    inv_p = pv - bat - loss
+    # grid = inverter_power - load
+    grid = inv_p - load
+
+    v = {}
+    v["pv_power"] = pv
+    v["load_power"] = load
+    v["grid_power"] = grid
+    v["inverter_power"] = inv_p
+    v["inverter_loss"] = loss
+
+    if has_battery:
+        v["battery_power"] = bat
+        v["battery_soc"] = soc
+        v["battery_voltage"] = 399.3
+        v["battery_current"] = round(bat / 399.3, 2) if abs(bat) > 30 else 0.01
+        v["battery_temperature"] = 58 if scene == "hot" else 28
+        v["battery_soh"] = 70 if scene == "hot" else 98
+        v["battery_cycles"] = 440
+        v["battery_capacity"] = 14.5
+        v["battery_reserve"] = 20
+        v["battery_minutes"] = 95 if bat > 30 else (120 if bat < -30 else None)
+        v["backup_minutes"] = 700
+    else:
+        v["battery_power"] = None
+        v["battery_soc"] = None
+
+    # Today's energy (kWh) — consistent with live power
+    if scene == "day":
+        v["solar_today"] = 0.83; v["solar_total"] = 79918.5
+        v["load_today"] = 12.83; v["load_total"] = 410200.0
+        v["import_today"] = 13.38; v["import_total"] = 150200.0
+        v["export_today"] = 0.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 0.05; v["charge_total"] = 88000.0
+            v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+    elif scene == "night":
+        v["solar_today"] = 0.0; v["solar_total"] = 79918.5
+        v["load_today"] = 12.83; v["load_total"] = 410200.0
+        v["import_today"] = 13.38; v["import_total"] = 150200.0
+        v["export_today"] = 0.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 0.0; v["charge_total"] = 88000.0
+            v["discharge_today"] = 2.1; v["discharge_total"] = 79000.0
+    elif scene == "charging":
+        v["solar_today"] = 18.5; v["solar_total"] = 79918.5
+        v["load_today"] = 8.2; v["load_total"] = 410200.0
+        v["import_today"] = 2.0; v["import_total"] = 150200.0
+        v["export_today"] = 0.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 10.3; v["charge_total"] = 88000.0
+            v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+    elif scene == "charging-grid":
+        v["solar_today"] = 5.2; v["solar_total"] = 79918.5
+        v["load_today"] = 6.0; v["load_total"] = 410200.0
+        v["import_today"] = 8.0; v["import_total"] = 150200.0
+        v["export_today"] = 0.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 6.5; v["charge_total"] = 88000.0
+            v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+    elif scene == "export":
+        v["solar_today"] = 22.0; v["solar_total"] = 79918.5
+        v["load_today"] = 6.0; v["load_total"] = 410200.0
+        v["import_today"] = 0.0; v["import_total"] = 150200.0
+        v["export_today"] = 12.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 4.0; v["charge_total"] = 88000.0
+            v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+    elif scene == "discharging":
+        v["solar_today"] = 0.0; v["solar_total"] = 79918.5
+        v["load_today"] = 14.5; v["load_total"] = 410200.0
+        v["import_today"] = 0.0; v["import_total"] = 150200.0
+        v["export_today"] = 0.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 0.0; v["charge_total"] = 88000.0
+            v["discharge_today"] = 8.2; v["discharge_total"] = 79000.0
+    elif scene in ("no-battery", "single-phase"):
+        v["solar_today"] = 12.5; v["solar_total"] = 79918.5
+        v["load_today"] = 15.0; v["load_total"] = 410200.0
+        v["import_today"] = 3.0; v["import_total"] = 150200.0
+        v["export_today"] = 0.5; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 0.0; v["charge_total"] = 88000.0
+            v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+    elif scene == "fault":
+        v["solar_today"] = 0.0; v["solar_total"] = 79918.5
+        v["load_today"] = 0.0; v["load_total"] = 410200.0
+        v["import_today"] = 0.0; v["import_total"] = 150200.0
+        v["export_today"] = 0.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 0.0; v["charge_total"] = 88000.0
+            v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+    elif scene == "silent":
+        v["solar_today"] = 0.0; v["solar_total"] = 79918.5
+        v["load_today"] = 0.0; v["load_total"] = 410200.0
+        v["import_today"] = 0.0; v["import_total"] = 150200.0
+        v["export_today"] = 0.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 0.0; v["charge_total"] = 88000.0
+            v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+    elif scene == "fresh":
+        v["solar_today"] = 0.83; v["solar_total"] = 79918.5
+        v["load_today"] = 12.83; v["load_total"] = 410200.0
+        v["import_today"] = 13.38; v["import_total"] = 150200.0
+        v["export_today"] = 0.0; v["export_total"] = 2200.0
+        if has_battery:
+            v["charge_today"] = 0.05; v["charge_total"] = 88000.0
+            v["discharge_today"] = 0.0; v["discharge_total"] = 79000.0
+
+    # Self-sufficiency / self-consumption
+    if v.get("load_today", 0) and v.get("import_today") is not None:
+        if v["load_today"] > 0.1:
+            v["self_sufficiency"] = clamp(
+                round((v["load_today"] - v["import_today"]) / v["load_today"] * 100), 0, 100)
+        else:
+            v["self_sufficiency"] = None
+    if v.get("solar_today", 0) and v.get("export_today") is not None:
+        if v["solar_today"] > 0.1:
+            v["self_consumption"] = clamp(
+                round((v["solar_today"] - v["export_today"]) / v["solar_today"] * 100), 0, 100)
+        else:
+            v["self_consumption"] = None
+
+    # PV strings
+    if pv > 0:
+        v["pv1_voltage"] = 512.7; v["pv1_current"] = 0.49; v["pv1_power"] = 250
+        v["pv2_voltage"] = 510.2; v["pv2_current"] = 0.43; v["pv2_power"] = 220
+    else:
+        v["pv1_voltage"] = 0.0; v["pv1_current"] = 0.0; v["pv1_power"] = 0
+        v["pv2_voltage"] = 0.0; v["pv2_current"] = 0.0; v["pv2_power"] = 0
+
+    v["grid_frequency"] = 49.97
+    if has_3phase:
+        v["l1_voltage"] = 237.5; v["l1_current"] = 2.06; v["l1_power"] = -460
+        v["l2_voltage"] = 238.1; v["l2_current"] = 1.98; v["l2_power"] = -450
+        v["l3_voltage"] = 236.9; v["l3_current"] = 2.11; v["l3_power"] = -470
+        v["phase_imbalance"] = 20
+    else:
+        v["l1_voltage"] = 237.5; v["l1_current"] = 6.3; v["l1_power"] = grid
+        v["phase_imbalance"] = None
+
+    v["inverter_temperature"] = 80 if scene == "hot" else 49
+    v["heatsink_temperature"] = 70 if scene == "hot" else 42
+    v["pv_insulation"] = 436
+    return v
+
+
+def assert_physics(v):
+    """Assert inverter_power = pv - battery - loss and load = inverter_power - grid."""
+    pv = v.get("pv_power", 0) or 0
+    bat = v.get("battery_power") or 0
+    loss = v.get("inverter_loss", 0) or 0
+    inv = v.get("inverter_power", 0) or 0
+    load = v.get("load_power", 0) or 0
+    grid = v.get("grid_power", 0) or 0
+    assert abs(inv - (pv - bat - loss)) < 2, \
+        f"inv={inv} != pv={pv}-bat={bat}-loss={loss}={pv-bat-loss}"
+    assert abs(load - (inv - grid)) < 2, \
+        f"load={load} != inv={inv}-grid={grid}={inv-grid}"
+
+
+# --- 24-hour history curves ---
+
+def history_curves(scene):
+    """Return dict of pv/load/grid/battery/soc arrays, 288 points, oldest first.
+    Physics asserted for each point. 'now' at the right edge = live values."""
+    has_battery = scene not in ("no-battery",)
+    has_3phase = scene not in ("single-phase",)
+    loss = 140
+
+    # Get live values for the right edge
+    live = scene_values(scene)
+    if live is None:
+        return {"pv": [None]*288, "load": [None]*288, "grid": [None]*288,
+                "battery": [None]*288, "soc": [None]*288}
+
+    live_pv = live.get("pv_power", 0) or 0
+    live_load = live.get("load_power", 0) or 0
+    live_bat = live.get("battery_power") or 0
+    live_soc = live.get("battery_soc") or 0
+    live_grid = live.get("grid_power", 0) or 0
+
+    pv, load, grid, battery, soc = [], [], [], [], []
+    rng = random.Random(42)  # fixed seed for reproducibility
+
+    for i in range(288):
+        step_age = (287 - i) * 300 + 120
+        now = time.localtime()
+        hour = (now.tm_hour + now.tm_min / 60 - step_age / 3600) % 24
+
+        # Solar bell curve 07:30-16:30 with cloud noise
+        if 7.5 <= hour <= 16.5:
+            frac = (hour - 7.5) / 9.0
+            sun = math.sin(frac * math.pi)
+            cloud = 1.0 + rng.uniform(-0.15, 0.15)
+            pv_w = max(0, round(sun * 4500 * cloud))
+        else:
+            pv_w = 0
+
+        # Home: base load + morning/evening peaks + noise
+        base = 500
+        morning = 400 * math.exp(-((hour - 8) ** 2) / 2)
+        evening = 600 * math.exp(-((hour - 19) ** 2) / 2)
+        load_w = round(base + morning + evening + rng.uniform(-50, 50))
+        load_w = max(100, load_w)
+
+        # Battery: charge by surplus until full, discharge to reserve
+        if has_battery:
+            if pv_w > load_w + 100:  # surplus
+                bat_w = min(3000, pv_w - load_w - loss)
+                bat_w = round(bat_w * 0.8)
+            elif pv_w < load_w - 100:  # deficit
+                bat_w = -min(3000, load_w - pv_w)
+                bat_w = round(bat_w * 0.7)
+            else:
+                bat_w = 0
+            # SOC as integral of battery power (simplified)
+            soc_v = 50 + 30 * math.sin((hour - 13) / 24 * 2 * math.pi)
+            soc_v = clamp(soc_v, 15, 95)
+        else:
+            bat_w = None
+            soc_v = None
+
+        # Physics: inv = pv - bat - loss; grid = inv - load
+        bat_for_calc = bat_w if bat_w else 0
+        pt_loss = 140 if pv_w > 0 else 0
+        inv_p = pv_w - bat_for_calc - pt_loss
+        grid_w = inv_p - load_w
+
+        pv.append(pv_w)
+        load.append(load_w)
+        grid.append(grid_w)
+        battery.append(bat_w)
+        soc.append(round(soc_v) if soc_v is not None else None)
+
+    # Override the last point with live values so "now" matches
+    pv[-1] = live_pv
+    load[-1] = live_load
+    grid[-1] = live_grid
+    battery[-1] = live_bat
+    soc[-1] = round(live_soc) if live_soc else None
+
+    # Assert physics for every non-null point
+    for i in range(288):
+        p = pv[i] if pv[i] else 0
+        b = battery[i] if battery[i] else 0
+        l = load[i] if load[i] else 0
+        g = grid[i] if grid[i] else 0
+        # Loss only when producing
+        pt_loss = 140 if p > 0 else 0
+        inv = p - b - pt_loss
+        assert abs(l - (inv - g)) < 5, \
+            f"history[{i}]: load={l} != inv={inv}-grid={g}={inv-g}"
+
+    return {"pv": pv, "load": load, "grid": grid, "battery": battery, "soc": soc}
+
+
+def solar_json(scene):
+    inv = {
+        "link": "online",
+        "model": "Sofar G3 / HYD",
+        "serial": "SP1ES23X000123",
+        "software": "V120005",
+        "state": "On grid",
+        "mode": "Passive",
+        "fault": False,
+        "faults": [],
+        "silent_s": 0,
+        "battery_rated_cycles": 8000,
+    }
+    if scene == "silent":
+        inv["link"] = "silent"
+        inv["silent_s"] = 720
+        inv["state"] = ""
+        inv["mode"] = ""
+    elif scene == "fault":
+        inv["fault"] = True
+        inv["faults"] = ["ID002 Grid undervoltage"]
+        inv["state"] = "Fault"
+    elif scene == "unknown":
+        inv["link"] = "unknown"
+        inv["model"] = ""
+        inv["serial"] = ""
+        inv["software"] = ""
+        inv["state"] = ""
+        inv["mode"] = ""
+    elif scene == "table-only":
+        inv["model"] = "Solis 3p-4g"
+        inv["serial"] = ""
+        inv["software"] = ""
+        inv["state"] = ""
+        inv["mode"] = ""
+
+    values = scene_values(scene)
+    if values is not None:
+        assert_physics(values)
+
+    logger = {
+        "name": "LSW-3",
+        "version": "1.18.331-lsw3",
+        "uptime_s": int(now_s()) + 1003,
+        "rssi": -61,
+        "mqtt": "connected",
+        "clients": 1,
+        "client_reads": 120,
+        "answers": 1007,
+        "failed": 7,
+        "baud": 115200,
+        "free_memory": 122000,
+    }
+    inv = {k: v for k, v in inv.items() if v != ""}  # the firmware leaves out what it does not know
+    return {"inverter": inv, "values": {} if scene == "silent" else values or {}, "logger": logger}
+
+
+def history_json(scene):
+    if scene == "fresh":
+        c = history_curves(scene)
+        return {"step_s": 300, "newest_age_s": 120,
+                "pv": c["pv"][-5:], "load": c["load"][-5:],
+                "grid": c["grid"][-5:], "battery": c["battery"][-5:],
+                "soc": c["soc"][-5:]}
+    curves = history_curves(scene)
+    return {"step_s": 300, "newest_age_s": 120,
+            "pv": curves["pv"], "load": curves["load"],
+            "grid": curves["grid"], "battery": curves["battery"],
+            "soc": curves["soc"]}
+
+
+DETAILS_ITEMS = [
+    ["PV1 voltage", "512.7", "V"],
+    ["PV1 current", "0.49", "A"],
+    ["PV1 power", "250", "W"],
+    ["PV2 voltage", "510.2", "V"],
+    ["PV2 current", "0.43", "A"],
+    ["PV2 power", "220", "W"],
+    ["Grid frequency", "49.97", "Hz"],
+    ["Battery voltage", "399.3", "V"],
+    ["Battery current", "0.01", "A"],
+    ["Battery temperature", "28", "\u00b0C"],
+    ["Battery SOH", "98", "%"],
+    ["Battery cycles", "440", ""],
+    ["Inverter temperature", "49", "\u00b0C"],
+    ["Heatsink temperature", "42", "\u00b0C"],
+    ["PV insulation", "436", "k\u03a9"],
+    ["Reactive power L1", "120", "var"],
+    ["Reactive power L2", "115", "var"],
+    ["Reactive power L3", "125", "var"],
+    ["Power factor", "0.99", ""],
+    ["DC bus voltage", "380", "V"],
+    ["Internal communication", "OK", ""],
+    ["BMS communication", "OK", ""],
+    ["Fan speed", "0", "rpm"],
+    ["Relay state", "Closed", ""],
+    ["Ground fault current", "0.00", "mA"],
+]
+
+
+def details_json(from_n):
+    page_size = 10
+    items = DETAILS_ITEMS[from_n:from_n + page_size]
+    next_n = from_n + page_size if from_n + page_size < len(DETAILS_ITEMS) else None
+    return {"items": items, "next": next_n}
+
+
+def models_json(scene):
+    chosen = STATE.get("chosen")
+    if scene == "unknown":
+        return {"current": None, "chosen": chosen, "items": MODELS}
+    if chosen:
+        # Find the model name for the chosen id
+        name = next((m[1] for m in MODELS if m[0] == chosen), "Unknown")
+        return {"current": chosen, "chosen": chosen, "items": MODELS}
+    return {"current": "sofar-g3hyd", "chosen": None, "items": MODELS}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        from urllib.parse import urlparse, parse_qs
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+
+        if "scene" in qs and qs["scene"][0] in SCENES:
+            STATE["scene"] = qs["scene"][0]
+        scene = STATE["scene"]
+
+        if path == "/" or path == "/solar.html":
+            self.serve_page()
+        elif path == "/solar.json":
+            if scene == "unreachable":
+                self.send_error(503); return
+            self.send_json(solar_json(scene))
+        elif path == "/solar/history.json":
+            if scene == "unreachable":
+                self.send_error(503); return
+            self.send_json(history_json(scene))
+        elif path == "/solar/details.json":
+            if scene == "unreachable":
+                self.send_error(503); return
+            from_n = int(qs.get("from", ["0"])[0])
+            self.send_json(details_json(from_n))
+        elif path == "/solar/models.json":
+            if scene == "unreachable":
+                self.send_error(503); return
+            self.send_json(models_json(scene))
+        elif path in ("/index", "/cfg", "/ota"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<h1>OpenBeken page</h1>")
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        from urllib.parse import urlparse, parse_qs
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/solar/model":
+            use_id = parse_qs(parsed.query).get("use", [""])[0]
+            known = use_id == "auto" or any(m[0] == use_id for m in MODELS)
+            if not known or self.headers.get("X-Requested-With") != "solar":  # as the firmware does
+                self.send_error(400); return
+            STATE["chosen"] = None if use_id == "auto" else use_id
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"ok": True, "use": use_id}).encode())
+        else:
+            self.send_error(404)
+
+    def serve_page(self):
+        try:
+            html = PAGE.read_bytes()
+        except FileNotFoundError:
+            self.send_error(404, "solar.html not found"); return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(html)))
+        self.end_headers()
+        self.wfile.write(html)
+
+    def send_json(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def main():
+    global PAGE
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--scene", default="day", choices=SCENES)
+    ap.add_argument("--page", default=None,
+                    help="Path to solar.html to serve (default: firmware/openbeken/web/solar.html)")
+    args = ap.parse_args()
+    if args.page:
+        PAGE = Path(args.page).resolve()
+    STATE["scene"] = args.scene
+    STATE["start"] = time.time()
+    srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
+    print(f"web_mock on http://localhost:{args.port} scene={args.scene} page={PAGE}")
+    print(f"scenes: {', '.join(SCENES)}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

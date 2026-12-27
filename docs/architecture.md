@@ -30,12 +30,21 @@ small library of its own, and one inverter family is one class in it.
 | `ModbusClient` | one request at a time, never blocking; checks address, function, length and checksum |
 | `RegisterStore` | the latest registers. What was not read is unknown, never zero |
 | `Metric` | the list of things we publish, the same for every inverter |
-| `publish` | JSON and Home Assistant messages |
+| `derived` | values no inverter reports, such as self-sufficiency and time left; calculated once for everybody |
+| `History` | the last 24 hours in 5-minute steps, in memory |
+| `publish`, `web` | JSON for MQTT, Home Assistant and the web page |
+| `ControlWrite` | the few things that may be written, and nothing else |
+| `BatteryControl` | the battery modes; decides when a write is really needed |
+| `WriteTurn` | one writer at a time, and a limit of 20 writes an hour and 200 a day |
 | `LineTest` | asks one question at any speed and shows every byte that comes back, for finding faults |
 | `SerialPort` | the interface the firmware or a test fills in |
+| `gateway` | parses Modbus TCP and Solarman V5 requests and writes the answers; no sockets, no OpenBeken |
+| `inverter_server` | the server loop: one thread, two listening sockets (502 and 8899), up to 3 clients; seats network reads as guests on the Monitor; compiled from the same source on device and host |
+| `drv_inverter_net` | thin glue: provides the port layer (sockets, time, monitor mutex) and starts the server |
 
 Rules that keep it that way:
-- **Writing is impossible, not just unused.** `FunctionCode` has only the two read functions.
+- **Only a `ControlWrite` can be written**, and it cannot be made for any register or value outside its list. Only
+  battery control makes them, and only after the owner turned it on.
 - The library includes nothing from OpenBeken. The tests run exactly the code that runs on the logger.
 - No memory is allocated and nothing waits.
 - Signs are the same everywhere: battery power is positive while charging, grid power is positive while exporting. A
@@ -64,7 +73,10 @@ ha-solarman fills in a default.
    the inverter family.
 4. When the inverter stops answering, detection starts again, so moving the logger to another inverter works.
 5. Most families have no fingerprint we trust. Their owner chooses on `/inverter_all`, or with the command
-   `inverterProfile NAME`. `inverterProfile auto` goes back.
+   `inverterProfile NAME`. `inverterProfile auto` goes back. The choice is kept in `/inverter.cfg`, and it stays when nothing
+   answers. A damaged file, or a model the firmware does not know, means automatic.
+6. A chosen model is read without checking it. **Writing still needs the inverter's own fingerprint to fit**: battery
+   control does nothing for an owner who chose Sofar G3 for another inverter.
 
 | Recognised by itself | How |
 |---|---|
@@ -96,7 +108,7 @@ some with variants. **Only Sofar G3 has read a real inverter**, a HYD three-phas
   version, `1214` on a KSTAR logger, `FFFF` on many Sofar and Deye ones.
 - Solarman lists 9600 baud as the default, and USB, RS485, RS232 and TTL versions of its stick loggers. This port was
   only tried on the **USB** version with an `HF-LPT230` module.
-- The common local interface is Modbus wrapped in Solarman's own protocol on TCP port 8899. We do not offer it yet.
+- The common local interface is Modbus wrapped in Solarman's own protocol on TCP port 8899. This firmware offers it too.
 
 Sources: [ha-solarman](https://github.com/davidrapan/ha-solarman) (30 inverter definitions),
 [homeassistant-solax-modbus](https://github.com/wills106/homeassistant-solax-modbus),

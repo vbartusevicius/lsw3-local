@@ -16,6 +16,9 @@ enum class Metric : uint8_t
 	BatteryVoltage, BatteryCurrent, BatteryTemperature, BatteryHealth, BatteryCycles,
 	Battery2Power, Battery2Charge,
 	InverterTemperature, HeatsinkTemperature, PvInsulation,
+	// Calculated here, see derived.cpp
+	SelfSufficiency, SelfConsumption, GridImportPower, GridExportPower, BatteryChargePower, BatteryDischargePower,
+	InverterLoss, BatteryCapacity, BatteryReserve, BatteryMinutes, BackupMinutes, PhaseImbalance,
 	Count
 };
 

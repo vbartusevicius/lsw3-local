@@ -1,10 +1,14 @@
 #include "modbus_client.h"
 
+#include <string.h>
+
 namespace inverter {
 
 namespace {
 
 constexpr uint8_t ExceptionFlag = 0x80;
+constexpr uint8_t WriteMultiple = 0x10;
+constexpr size_t ConfirmationLength = 8;
 constexpr size_t ExceptionLength = 5;
 constexpr size_t StrayBytes = 16;
 
@@ -49,10 +53,36 @@ void ModbusClient::ask(const Request& request, Millis now)
 	uint8_t frame[ReadRequestLength];
 	buildReadRequest(request, frame);
 	current = request;
+	begin(frame, sizeof(frame), static_cast<uint8_t>(request.range.function), now);
+}
+
+void ModbusClient::ask(const ControlWrite& write, BaudRate baud, UnitAddress unit, Millis now)
+{
+	uint8_t frame[9 + 2 * ControlWrite::MaxRegisters] = { unit.value, WriteMultiple, high(write.start()), low(write.start()), 0,
+		write.size(), static_cast<uint8_t>(2 * write.size()) };
+	size_t length = 7;
+	for(size_t i = 0; i < write.size(); i++)
+	{
+		frame[length++] = high(write.value(i));
+		frame[length++] = low(write.value(i));
+	}
+	const uint16_t crc = modbusCrc(frame, length);
+	frame[length++] = low(crc);
+	frame[length++] = high(crc);
+	current = { baud, unit, {} };
+	for(size_t i = 0; i < sizeof(expected); i++)
+		expected[i] = frame[2 + i];
+	begin(frame, length, WriteMultiple, now);
+}
+
+void ModbusClient::begin(const uint8_t* frame, size_t length, uint8_t newFunction, Millis now)
+{
+	function = newFunction;
 	askedAt = now;
 	waiting = true;
+	refusalCode = 0;
 	port.discardInput();
-	port.transmit(frame, sizeof(frame));
+	port.transmit(frame, length);
 }
 
 bool ModbusClient::finished(Millis now, Outcome& outcome)
@@ -84,7 +114,6 @@ bool ModbusClient::finished(Millis now, Outcome& outcome)
 // An answer to an earlier question can arrive late with a valid checksum, so its length must match this question too
 ModbusClient::Frame ModbusClient::findAnswer(const uint8_t* data, size_t length)
 {
-	const uint8_t function = static_cast<uint8_t>(current.range.function);
 	const size_t payload = 2u * current.range.count, full = 5 + payload;
 	for(size_t start = 0; start + ExceptionLength <= length; start++)
 	{
@@ -92,7 +121,17 @@ ModbusClient::Frame ModbusClient::findAnswer(const uint8_t* data, size_t length)
 		if(frame[0] != current.unit.value)
 			continue;
 		if(frame[1] == (function | ExceptionFlag) && crcMatches(frame, ExceptionLength))
+		{
+			refusalCode = frame[2];
 			return Frame::Exception;
+		}
+		if(function == WriteMultiple)
+		{
+			if(frame[1] == function && start + ConfirmationLength <= length && !memcmp(frame + 2, expected, sizeof(expected))
+				&& crcMatches(frame, ConfirmationLength))
+				return Frame::Data;
+			continue;
+		}
 		if(frame[1] != function || frame[2] != payload || start + full > length || !crcMatches(frame, full))
 			continue;
 		for(size_t i = 0; i < current.range.count; i++)

@@ -8,21 +8,30 @@ SRC_C += $(LSW3_DIR)/lsw3_board.c
 SRC_C += $(LSW3_DIR)/lsw3_flash.c
 SRC_C += $(LSW3_DIR)/lsw3_ota.c
 SRC_C += $(LSW3_DIR)/lsw3_leds.c
+SRC_C += $(LSW3_DIR)/lsw3_spiflash.c
 
 INVERTER_SRC := $(OBK_DIR)/src/driver/drv_inverter.cpp
+INVERTER_SRC += $(OBK_DIR)/src/driver/drv_inverter_net.cpp $(OBK_DIR)/src/driver/drv_inverter_web.cpp
+INVERTER_SRC += $(OBK_DIR)/src/driver/drv_inverter_control.cpp $(OBK_DIR)/src/driver/drv_inverter_file.cpp
+INVERTER_SRC += $(OBK_DIR)/src/driver/inverter_server.cpp
 INVERTER_SRC += $(wildcard $(OBK_DIR)/src/driver/inverter/*.cpp $(OBK_DIR)/src/driver/inverter/profiles/*.cpp \
-	$(OBK_DIR)/src/driver/inverter/definitions/*.cpp)
+	$(OBK_DIR)/src/driver/inverter/definitions/*.cpp $(OBK_DIR)/src/driver/inverter/gateway/*.cpp $(OBK_DIR)/src/driver/inverter/control/*.cpp)
 SRC_CPP += $(INVERTER_SRC)
 CC_FLAGS += -DENABLE_DRIVER_INVERTER=1
 CPPC_FLAGS += -DENABLE_DRIVER_INVERTER=1
 $(INVERTER_SRC:.cpp=.o): CPPC_FLAGS += -std=gnu++14 -fno-rtti -fno-threadsafe-statics
 INCLUDE_PATHS += -I$(OBK_DIR)
+INCLUDE_PATHS += -I$(OBK_DIR)/src/driver
+
+# lwIP: more sockets so the HTTP server and the inverter network server can run at once.
+CC_FLAGS += -DMBED_CONF_LWIP_SOCKET_MAX=13 -DMBED_CONF_LWIP_TCP_SOCKET_MAX=10 -DMAX_SOCKETS_TCP=5
+CPPC_FLAGS += -DMBED_CONF_LWIP_SOCKET_MAX=13 -DMBED_CONF_LWIP_TCP_SOCKET_MAX=10 -DMAX_SOCKETS_TCP=5
 
 CC_FLAGS += -DRDA_PADDR_OFST=0x0000C000UL
 CPPC_FLAGS += -DRDA_PADDR_OFST=0x0000C000UL
 # Turns on OpenBeken's own upload page at /ota
 CC_FLAGS += -DOBK_OTA_EXTENSION='".bin"'
-LD_FLAGS += -Wl,--wrap,HAL_Run_WDT -Wl,--wrap,HAL_UART_SendByte -Wl,-Map,OpenBeken.map
+LD_FLAGS += -Wl,--wrap,HAL_Run_WDT -Wl,--wrap,HAL_UART_SendByte -Wl,--wrap,http_fn_empty_url -Wl,-Map,OpenBeken.map
 
 # The SDK's own linker script with only the flash region changed
 override LINKER_SCRIPT := lsw3.ld

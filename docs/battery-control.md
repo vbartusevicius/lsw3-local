@@ -1,6 +1,7 @@
 # Battery control
 
-**Status: design only. The firmware cannot write to the inverter yet.**
+**Status: built, off by default, tested only against a simulated inverter. No write has ever been sent to a real one.**
+`docs/features-plan.md` lists the supervised steps for the first one.
 
 The model is [sofarsolar-mqtt](https://github.com/vbartusevicius/sofarsolar-mqtt), which already does this from an ESP8266
 on the inverter's RS485 port. Register facts below come from that project unless marked otherwise.
@@ -69,8 +70,9 @@ measured grid power.
    the USB port accepts control at all.
 5. The remaining modes, then a day of counting writes.
 
-Today the library cannot even express a write: `FunctionCode` has only the two read functions. Adding one is a deliberate
-step, in one place that only the control code can use.
+The console command is `inverterControl KEY VALUE`, for example `inverterControl control on`, then
+`inverterControl battery_mode standby`. Turning it off writes nothing: **the last battery window stays in force**, because
+the passive timeout of this inverter is off.
 
 ## Code and licence
 sofarsolar-mqtt descends from Sofar2MQTT, which is GPL-3.0. This repository is MIT. The files with the control logic

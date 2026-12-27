@@ -17,6 +17,7 @@ public:
 
 	bool fits() const { return complete; }
 	size_t length() const { return used; }
+	size_t room() const { return complete ? capacity - used - 1 : 0; }
 	const char* c_str() const { return buffer; }
 
 private:

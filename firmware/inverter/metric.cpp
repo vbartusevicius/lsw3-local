@@ -59,6 +59,18 @@ constexpr MetricInfo Infos[] = {
 	celsius("inverter_temperature", "Inverter temperature"),
 	celsius("heatsink_temperature", "Heatsink temperature"),
 	{ "pv_insulation", "PV insulation", "k\xCE\xA9", nullptr, "measurement" },
+	{ "self_sufficiency", "Self-sufficiency today", "%", nullptr, "measurement" },
+	{ "self_consumption", "Self-consumption today", "%", nullptr, "measurement" },
+	power("grid_import_power", "Grid import power"),
+	power("grid_export_power", "Grid export power"),
+	power("battery_charge_power", "Battery charge power"),
+	power("battery_discharge_power", "Battery discharge power"),
+	power("inverter_loss", "Inverter loss"),
+	{ "battery_capacity", "Battery capacity", "kWh", "energy_storage", "measurement" },
+	{ "battery_reserve", "Battery reserve", "%", nullptr, "measurement" },
+	{ "battery_minutes", "Battery time left", "min", "duration", "measurement" },
+	{ "backup_minutes", "Backup time", "min", "duration", "measurement" },
+	power("phase_imbalance", "Phase imbalance"),
 };
 static_assert(sizeof(Infos) / sizeof(Infos[0]) == static_cast<size_t>(Metric::Count), "one entry for each metric");
 

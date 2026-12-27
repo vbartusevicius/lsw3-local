@@ -81,10 +81,13 @@ apply_lsw3() {
 	mkdir -p platforms/RDA5981/boards
 	cp -R "$HERE/lsw3" platforms/RDA5981/boards/lsw3
 	cp "$HERE"/driver/* src/driver/
-	mkdir src/driver/inverter src/driver/inverter/profiles src/driver/inverter/definitions
+	python3 "$HERE/web/embed.py" "$HERE/web/solar.html" src/driver/solar_page.h
+	mkdir -p src/driver/inverter/profiles src/driver/inverter/definitions src/driver/inverter/gateway src/driver/inverter/control
 	cp "$REPO"/firmware/inverter/definitions/* src/driver/inverter/definitions/
 	cp "$REPO"/firmware/inverter/*.cpp "$REPO"/firmware/inverter/*.h src/driver/inverter/
 	cp "$REPO"/firmware/inverter/profiles/* src/driver/inverter/profiles/
+	cp "$REPO"/firmware/inverter/gateway/* src/driver/inverter/gateway/
+	cp "$REPO"/firmware/inverter/control/* src/driver/inverter/control/
 }
 
 build_in_docker() {

@@ -22,6 +22,7 @@ void Detector::restart(ProfileList list, BaudRate speed)
 	matchIdentity = {};
 	registers.clear();
 	position = step = matches = 0;
+	fits = false;
 	failures = 0;
 	heard = understood = false;
 	for(Verdict& verdict : verdicts)
@@ -77,12 +78,15 @@ void Detector::judge()
 {
 	Identity identity = {};
 	const Profile& profile = *candidates[position];
-	if(!profile.recognise(registers, identity) && !chosen)
+	const bool complete = profile.fingerprint().size() && step == profile.fingerprint().size();
+	const bool recognised = profile.recognise(registers, identity) && complete;
+	if(!recognised && !chosen)
 	{
 		conclude(Verdict::Different);
 		return;
 	}
 	match = &profile;
+	fits = recognised;
 	matchIdentity = identity;
 	matches++;
 	conclude(Verdict::Match);

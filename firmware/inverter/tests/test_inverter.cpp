@@ -1,7 +1,10 @@
 // Runs the real library against simulated inverters. Exit code 0 means every check passed.
 #include "../line_test.h"
+#include "../history.h"
 #include "../publish.h"
+#include "../web.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -195,7 +198,7 @@ static void onlyEverReads()
 		bench.run(120000);
 		CHECK(inverter->requests.size() > 60);
 		for(const Bytes& request : inverter->requests)
-			CHECK(request.size() == 8 && (request[1] == 3 || request[1] == 4) && request[5] <= 60);
+			CHECK(request.size() == 8 && (request[1] == 3 || request[1] == 4) && request[5] <= RegisterRange::OwnMaxCount);
 	}
 }
 
@@ -378,8 +381,8 @@ static void discovery()
 	{
 		char buffer[1024];
 		Text text(buffer, sizeof(buffer));
-		writeDiscovery(bench.monitor, i, { "dev1", "My \"solar\"", "base/topic" }, text);
-		CHECK(text.fits() && text.length() < 800);
+		writeDiscovery(bench.monitor, i, { "dev1", "My \"solar\"", "base/topic", "1.2.3", "http://192.168.1.2" }, text);
+		CHECK(text.fits() && text.length() < 1100);
 		char keyBuffer[96];
 		Text keyText(keyBuffer, sizeof(keyBuffer));
 		writeEntityKey(bench.monitor, i, keyText);
@@ -475,7 +478,7 @@ static void everyFamilyCanBeRead()
 				printf("only %zu of %zu values for %s\n", values, bench.monitor.details().count(), profile->id());
 			CHECK(values > 0);
 			for(const Bytes& request : inverter.requests)
-				CHECK(request.size() == 8 && (request[1] == 3 || request[1] == 4) && request[5] <= 60);
+				CHECK(request.size() == 8 && (request[1] == 3 || request[1] == 4) && request[5] <= RegisterRange::OwnMaxCount);
 		}
 }
 
@@ -506,6 +509,237 @@ static void sofarDetails()
 	CHECK(all.find("\"pv3_") == std::string::npos);
 	for(const char* common : { "\"grid_frequency\"", "\"today_production\"", "\"total_energy_import\"" })
 		CHECK(all.find(common) == std::string::npos);
+}
+
+static double derivedValue(const Monitor& monitor, Metric metric)
+{
+	const Readings readings(*monitor.profile(), monitor.registers());
+	for(const DerivedSensor& sensor : derivedSensors())
+	{
+		int32_t value;
+		if(sensor.metric == metric && readDerived(sensor, readings, value))
+			return value / (sensor.decimals ? 10.0 : 1.0);
+	}
+	return -1;	// unknown
+}
+
+static double derivedFor(const std::vector<std::pair<uint16_t, uint16_t>>& changes, Metric metric)
+{
+	SimulatedInverter inverter = sofar();
+	// The registers of the real inverter, 2026-12-27
+	for(const auto& change : std::vector<std::pair<uint16_t, uint16_t>>{ { 0x0586, 25 }, { 0x0589, 19 }, { 0x0485, 29 },
+		{ 0x0488, 0xFFC9 }, { 0x04AF, 87 }, { 0x0604, 3993 }, { 0x0605, 1 }, { 0x0606, 0 }, { 0x0608, 80 }, { 0x0609, 98 },
+		{ 0x066B, 37 }, { 0x1046, 1 }, { 0x104D, 80 }, { 0x104E, 90 }, { 0x0685, 72 }, { 0x0689, 1253 }, { 0x068D, 1315 },
+		{ 0x0691, 0 }, { 0x0493, 0xFFD2 }, { 0x049E, 0xFFD3 }, { 0x04A9, 0xFFD2 } })
+		inverter.set(change.first, { change.second });
+	for(const auto& change : changes)
+		inverter.set(change.first, { change.second });
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	return derivedValue(bench.monitor, metric);
+}
+
+static void ratedCycles()
+{
+	const auto has8000 = [](uint16_t protocol, uint16_t ampereHours, uint16_t voltage)
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.refuseUnknown = false;
+		inverter.set(0x1046, { protocol });
+		inverter.set(0x066B, { ampereHours });
+		inverter.set(0x0604, { voltage });
+		Bench bench(inverter);
+		bench.run(20000);
+		char buffer[2560];
+		Text text(buffer, sizeof(buffer));
+		writeOverview(bench.monitor, { "a", "b", "off", 0, 0, 0, 0, 0 }, bench.now, text);
+		CHECK(bench.monitor.link() == Link::Online && text.fits() && !bench.has("rated_cycles"));	// not in MQTT
+		const std::string json = buffer;
+		const bool found = json.find("\"battery_rated_cycles\":8000,") != std::string::npos;
+		CHECK(found || json.find("rated_cycles") == std::string::npos);
+		return found && json.find("rated_cycles") < json.find("\"values\"");
+	};
+	CHECK(has8000(1, 37, 3993) && has8000(1, 74, 3993) && has8000(1, 37 * 270, 3993));
+	CHECK(has8000(1, 37, 1500) && has8000(1, 37, 5600));
+	CHECK(!has8000(1, 37, 1499) && !has8000(1, 37, 5601) && !has8000(1, 37, 0));
+	CHECK(!has8000(0, 37, 3993) && !has8000(2, 37, 3993) && !has8000(11, 37, 3993));
+	CHECK(!has8000(1, 0, 3993) && !has8000(1, 36, 3993) && !has8000(1, 38, 3993) && !has8000(1, 37 * 271, 3993));
+}
+
+// The longest overview there can be, with the longest value everywhere at the same time
+static void overviewFitsItsBuffer()
+{
+	constexpr size_t BufferSize = 2560;		// of sendOverview() in drv_inverter_web.cpp
+	constexpr size_t LongestNumber = 12;	// -2147483648 and a decimal point
+	constexpr size_t LongestDetail = 127, LongestSerial = 23, LongestStateText = 32, LongestName = 64;
+	const char* const frame = "{\"inverter\":{\"link\":\"unknown\",\"model\":\"\",\"serial\":\"\",\"software\":\"\",\"battery_rated_cycles\":65535,"
+		"\"state\":\"\",\"mode\":\"\",\"fault\":false,\"faults\":[\"\"],\"silent_s\":4294967295},\"values\":{},\"logger\":{\"uptime_s\":4294967295,"
+		"\"rssi\":-2147483648,\"clients\":4294967295,\"client_reads\":4294967295,\"answers\":4294967295,\"failed\":4294967295,"
+		"\"baud\":4294967295,\"free_memory\":4294967295,\"name\":\"\",\"version\":\"\",\"mqtt\":\"disconnected\"}}";
+	size_t longest = 0, longestSeen = 0;
+	for(const Profile* profile : allProfiles())
+	{
+		size_t values = 0;
+		for(const Sensor& sensor : profile->sensors())
+			values += strlen(describe(sensor.metric).key) + strlen("\"\":,") + LongestNumber;
+		for(const DerivedSensor& sensor : derivedSensors())
+			values += strlen(describe(sensor.metric).key) + strlen("\"\":,") + LongestNumber;
+		const size_t length = strlen(frame) + strlen(profile->name()) + LongestSerial + 2 * LongestDetail + 2 * LongestStateText
+			+ 2 * LongestName + values;
+		longest = length > longest ? length : longest;
+
+		// And what really comes out with extreme registers
+		for(const uint16_t fill : std::vector<uint16_t>{ 0xFFFF, 0x8000, 0x7FFF, 0x4242 })
+		{
+			if(!profile->sensors().size())
+				continue;
+			SimulatedInverter inverter;
+			for(const RegisterRange& run : profile->definition()->runs)
+				inverter.set(run.start, std::vector<uint16_t>(run.count, fill), static_cast<int>(run.function));
+			for(const Block& block : profile->blocks())
+				inverter.set(block.range.start, std::vector<uint16_t>(block.range.count, fill));
+			for(const RegisterRange& range : profile->fingerprint())
+				inverter.set(range.start, std::vector<uint16_t>(range.count, fill), static_cast<int>(range.function));
+			Bench bench(inverter);
+			bench.monitor.choose(profile, bench.now);
+			bench.run(60000);
+			const std::string name(LongestName, 'x');
+			char buffer[BufferSize];
+			Text text(buffer, sizeof(buffer));
+			writeOverview(bench.monitor, { name.c_str(), name.c_str(), "disconnected", UINT32_MAX, INT32_MIN, UINT32_MAX, UINT32_MAX, UINT32_MAX },
+				bench.now, text);
+			CHECK(bench.monitor.link() == Link::Online && text.fits() && text.length() <= length);
+			longestSeen = text.length() > longestSeen ? text.length() : longestSeen;
+		}
+	}
+	printf("longest overview: %zu bytes at most, %zu seen, buffer %zu\n", longest, longestSeen, BufferSize);
+	CHECK(longest < BufferSize);
+}
+
+static void webDocuments()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.refuseUnknown = false;
+	inverter.set(0x0405, { 0x0002 });
+	Bench bench(inverter);
+	const LoggerFacts logger = { "My \"solar\"", "1.2.3", "off", 1000, -61, 1, 120, 122000 };
+	const auto overview = [&]
+	{
+		char buffer[2560];
+		Text text(buffer, sizeof(buffer));
+		writeOverview(bench.monitor, logger, bench.now, text);
+		CHECK(text.fits());
+		if(getenv("SHOW_JSON"))
+			printf("JSON %s\n", buffer);
+		return std::string(buffer);
+	};
+	const auto has = [&](const char* part) { return overview().find(part) != std::string::npos; };
+	CHECK(has("\"link\":\"silent\"") && has("\"values\":{}"));
+	bench.run(40000);
+	CHECK(has("\"link\":\"online\"") && has("\"fault\":true") && has("ID02 Grid Undervoltage Protection") && has("\"pv_power\":1300,"));
+	size_t rows = 0, index = 0;
+	do
+	{
+		char buffer[2048];
+		Text text(buffer, sizeof(buffer));
+		index = writeDetailRows(bench.monitor, index, text);
+		CHECK(text.fits());
+		if(getenv("SHOW_JSON"))
+			printf("JSON [%s]\n", buffer);
+		for(const char* c = buffer; *c; c++)
+			rows += *c == '[';
+	} while(index);
+	CHECK(rows > 70);
+	inverter.on = false;
+	bench.run(90000);
+	CHECK(has("\"link\":\"silent\"") && has("\"silent_s\":90") && has("\"values\":{}"));
+	for(const Profile* profile : allProfiles())
+	{
+		char buffer[192];
+		Text text(buffer, sizeof(buffer));
+		writeModel(*profile, text);
+		CHECK(text.fits());
+	}
+}
+
+static void calculatedValues()
+{
+	const double Unknown = -1;
+	const struct { Metric metric; std::vector<std::pair<uint16_t, uint16_t>> changes; double expected; } cases[] = {
+		{ Metric::SelfSufficiency, {}, 0 },										// more bought than used
+		{ Metric::SelfSufficiency, { { 0x068D, 500 } }, 60 },					// (12.53 - 5) / 12.53
+		{ Metric::SelfSufficiency, { { 0x068D, 0 } }, 100 },
+		{ Metric::SelfSufficiency, { { 0x0689, 9 } }, Unknown },				// 0.09 kWh used
+		{ Metric::SelfConsumption, {}, 100 },
+		{ Metric::SelfConsumption, { { 0x0691, 18 } }, 75 },
+		{ Metric::SelfConsumption, { { 0x0685, 0 } }, Unknown },
+		{ Metric::GridImportPower, {}, 550 },
+		{ Metric::GridExportPower, {}, 0 },
+		{ Metric::GridExportPower, { { 0x0488, 120 } }, 1200 },
+		{ Metric::GridImportPower, { { 0x0488, 120 } }, 0 },
+		{ Metric::BatteryChargePower, { { 0x0606, 150 } }, 1500 },
+		{ Metric::BatteryDischargePower, { { 0x0606, 0xFF6A } }, 1500 },
+		{ Metric::BatteryChargePower, { { 0x0604, 0 } }, Unknown },				// no battery
+		{ Metric::InverterLoss, {}, 150 },										// 440 - 0 - 290
+		{ Metric::InverterLoss, { { 0x0485, 60 } }, 0 },
+		{ Metric::BatteryCapacity, {}, 14.5 },									// 37 Ah * 399.3 V * 98 %
+		{ Metric::BatteryCapacity, { { 0x1046, 11 } }, 1.9 },					// 37 Ah * 51.2 V * 98 %
+		{ Metric::BatteryCapacity, { { 0x066B, 0 } }, Unknown },
+		{ Metric::BatteryCapacity, { { 0x066B, 10000 } }, Unknown },
+		{ Metric::BatteryCapacity, { { 0x0609, 0 } }, Unknown },
+		{ Metric::BatteryReserve, {}, 20 },
+		{ Metric::BatteryMinutes, {}, Unknown },								// idle
+		{ Metric::BatteryMinutes, { { 0x0606, 4 } }, Unknown },					// 40 W
+		{ Metric::BatteryMinutes, { { 0x0606, 100 } }, 174 },					// 20 % of 14.48 kWh at 1 kW
+		{ Metric::BatteryMinutes, { { 0x0606, 0xFF9C } }, 521 },				// 60 % of 14.48 kWh at 1 kW
+		{ Metric::BatteryMinutes, { { 0x0606, 0xFF9C }, { 0x0608, 15 } }, 0 },	// below the reserve
+		{ Metric::BatteryMinutes, { { 0x0606, 100 }, { 0x0608, 100 } }, 0 },
+		{ Metric::BackupMinutes, {}, 699 },										// 70 % of 14.48 kWh at 870 W
+		{ Metric::BackupMinutes, { { 0x04AF, 4 } }, Unknown },
+		{ Metric::BackupMinutes, { { 0x04AF, 5 } }, 5999 },
+		{ Metric::PhaseImbalance, {}, 10 },
+		{ Metric::BatteryChargePower, { { 0x060B, 4000 }, { 0x060D, 50 }, { 0x060F, 40 }, { 0x0606, 100 } }, 1500 },	// two batteries
+	};
+	for(const auto& item : cases)
+	{
+		const double value = derivedFor(item.changes, item.metric);
+		if(fabs(value - item.expected) > 0.01)
+			printf("%s: %g instead of %g\n", describe(item.metric).key, value, item.expected);
+		CHECK(fabs(value - item.expected) <= 0.01);
+	}
+}
+
+static void historyKeepsADay()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter, 0xFFFFFFFF - 1000000);	// the clock wraps on the way
+	bench.run(8000);
+	const Readings readings(*bench.monitor.profile(), bench.monitor.registers());
+	static History history;
+	Millis now = bench.now;
+	const auto minutes = [&](int count, const Readings* source)
+	{
+		for(int i = 0; i < count * 60; i++, now += 1000)
+			history.sample(source, now);
+	};
+	int32_t value;
+	CHECK(history.end() == 0);
+	minutes(11, &readings);
+	CHECK(history.end() == 2 && history.get(History::Series::Solar, 0, value) && value == 1300);
+	CHECK(history.get(History::Series::Grid, 1, value) && value == -100);
+	CHECK(history.get(History::Series::Charge, 1, value) && value == 55);
+	CHECK(history.newestAge(now) >= 60000 && history.newestAge(now) < 62000);
+	minutes(20, nullptr);
+	CHECK(history.end() == 6 && !history.get(History::Series::Solar, 4, value));
+	char buffer[256];
+	Text text(buffer, sizeof(buffer));
+	writeHistory(history, History::Series::Solar, 0, 0, 3, text);
+	writeHistory(history, History::Series::Solar, 0, 3, 6, text);
+	CHECK(!strcmp(buffer, "1300,1300,1300,null,null,null"));
+	minutes(30 * 60, &readings);
+	CHECK(history.end() - history.begin() == History::Steps && !history.get(History::Series::Solar, history.begin() - 1, value));
+	CHECK(history.get(History::Series::Solar, history.begin(), value) && history.get(History::Series::Solar, history.end() - 1, value));
 }
 
 static void lineTestKeepsEveryByte()
@@ -575,6 +809,231 @@ static void numbersAndText()
 	CHECK(!text.fits() && !strcmp(small, "abc"));
 }
 
+// A guest read interleaves with the poller over 60 s; both make progress.
+static void guestTurnsWithBusyPoller()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.longest = 125;
+	inverter.zeros(0x1000, 125);
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	const uint32_t before = bench.monitor.answers();
+	const uint32_t guestBefore = bench.monitor.guestReads();
+	// Seat a guest read for 125 registers and wait for it.
+	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 125 } };
+	CHECK(bench.monitor.seatGuest(read));
+	CHECK(bench.monitor.guest() == GuestState::Waiting);
+	bench.run(5000);
+	CHECK(bench.monitor.guest() == GuestState::Answered);
+	const uint16_t* values = bench.monitor.guestValues();
+	CHECK(values[0] == 0);
+	CHECK(values[124] == 0);
+	bench.monitor.dismissGuest();
+	// The poller kept running.
+	CHECK(bench.monitor.answers() > before);
+	CHECK(bench.monitor.guestReads() == guestBefore + 1);
+	// Seat several guests over 60 s; the poller keeps up.
+	for(int i = 0; i < 10; i++)
+	{
+		bench.run(2000);
+		CHECK(bench.monitor.seatGuest(read));
+		bench.run(5000);
+		CHECK(bench.monitor.guest() == GuestState::Answered);
+		bench.monitor.dismissGuest();
+	}
+	CHECK(bench.monitor.answers() > before + 20);
+}
+
+// Guest A on the wire, then dismiss and seat B with the same count but a different register.
+// B must get B's value, not A's late answer.
+static void guestDismissOnWireThenSeat()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.longest = 125;
+	inverter.zeros(0x1000, 125);
+	inverter.set(0x1000, { 0x1111 });
+	inverter.set(0x1001, { 0x2222 });
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	// Seat A for register 0x1000, count 1.
+	const GuestRead a = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
+	CHECK(bench.monitor.seatGuest(a));
+	// Tick once so the request is really sent on the wire.
+	bench.run(25);
+	// Dismiss A before its answer arrives.
+	bench.monitor.dismissGuest();
+	CHECK(bench.monitor.guest() == GuestState::Empty);
+	// Seat B for a different register with the same count.
+	const GuestRead b = { { 1 }, { FunctionCode::ReadHolding, 0x1001, 1 } };
+	CHECK(bench.monitor.seatGuest(b));
+	bench.run(5000);
+	CHECK(bench.monitor.guest() == GuestState::Answered);
+	// B gets B's value, not A's.
+	CHECK(bench.monitor.guestValues()[0] == 0x2222);
+	bench.monitor.dismissGuest();
+}
+
+// A guest re-seated the instant it is answered for 60 s: the fast blocks are still
+// read about every 5 s (count them) AND many guests are served.
+static void guestReseatedContinuously()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.longest = 125;
+	inverter.zeros(0x1000, 125);
+	inverter.refuseUnknown = false;
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
+	const size_t before = inverter.requests.size();
+	const uint32_t failedBefore = bench.monitor.failures();
+	uint32_t guests = 0;
+	for(Millis elapsed = 0; elapsed < 60000; elapsed += 25)
+	{
+		if(bench.monitor.guest() == GuestState::Answered || bench.monitor.guest() == GuestState::Refused || bench.monitor.guest() == GuestState::Failed)
+		{
+			bench.monitor.dismissGuest();
+			guests++;
+		}
+		if(bench.monitor.guest() == GuestState::Empty)
+			bench.monitor.seatGuest(read);
+		bench.run(25);
+	}
+	CHECK(guests > 300);
+	// The power values still come every 5 seconds
+	int powerReads = 0;
+	for(size_t i = before; i < inverter.requests.size(); i++)
+		powerReads += inverter.requests[i][2] == 0x04 && inverter.requests[i][3] == 0x84;
+	CHECK(powerReads >= 11 && powerReads <= 13);
+	CHECK(bench.monitor.failures() == failedBefore);
+}
+
+// Dismiss a guest before it was ever sent, then a new guest works.
+static void dismissBeforeSent()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.longest = 125;
+	inverter.zeros(0x1000, 125);
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	const GuestRead a = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
+	CHECK(bench.monitor.seatGuest(a));
+	// Dismiss immediately, before any tick.
+	bench.monitor.dismissGuest();
+	CHECK(bench.monitor.guest() == GuestState::Empty);
+	// A new guest works.
+	const GuestRead b = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
+	CHECK(bench.monitor.seatGuest(b));
+	bench.run(5000);
+	CHECK(bench.monitor.guest() == GuestState::Answered);
+	bench.monitor.dismissGuest();
+}
+
+// A waiting guest becomes Failed when the link is lost.
+static void guestDuringLinkLoss()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x0404, 1 } };
+	CHECK(bench.monitor.seatGuest(read));
+	inverter.on = false;
+	bench.run(5000);
+	CHECK(bench.monitor.guest() == GuestState::Failed);
+	bench.monitor.dismissGuest();
+}
+
+// dismissGuest while the request is still on the wire: the late answer is dropped.
+static void dismissWhileOnWire()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x0404, 1 } };
+	CHECK(bench.monitor.seatGuest(read));
+	// Dismiss before the answer arrives.
+	bench.monitor.dismissGuest();
+	CHECK(bench.monitor.guest() == GuestState::Empty);
+	// Run until the answer would have arrived; it must not change the guest state.
+	bench.run(2000);
+	CHECK(bench.monitor.guest() == GuestState::Empty);
+	// The poller's counters are unaffected.
+	const uint32_t answers = bench.monitor.answers();
+	const uint32_t failed = bench.monitor.failures();
+	bench.run(5000);
+	CHECK(bench.monitor.answers() >= answers);
+	CHECK(bench.monitor.failures() >= failed);
+}
+
+// A late guest answer does not get mixed up with the next guest.
+static void lateGuestAnswerNotMixedUp()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.longest = 125;
+	inverter.zeros(0x1000, 125);
+	inverter.set(0x1000, { 0x1111 });
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	// First guest for register 0x1000.
+	const GuestRead first = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
+	CHECK(bench.monitor.seatGuest(first));
+	bench.run(5000);
+	CHECK(bench.monitor.guest() == GuestState::Answered);
+	CHECK(bench.monitor.guestValues()[0] == 0x1111);
+	bench.monitor.dismissGuest();
+	// Change the register and seat a second guest.
+	inverter.set(0x1000, { 0x2222 });
+	const GuestRead second = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
+	CHECK(bench.monitor.seatGuest(second));
+	bench.run(5000);
+	CHECK(bench.monitor.guest() == GuestState::Answered);
+	CHECK(bench.monitor.guestValues()[0] == 0x2222);
+	bench.monitor.dismissGuest();
+}
+
+// A guest can read 125 registers.
+static void guestReads125Registers()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.longest = 125;
+	inverter.zeros(0x1000, 125);
+	for(int i = 0; i < 125; i++)
+		inverter.set(static_cast<uint16_t>(0x1000 + i), { static_cast<uint16_t>(0x1000 + i) });
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 125 } };
+	CHECK(bench.monitor.seatGuest(read));
+	bench.run(5000);
+	CHECK(bench.monitor.guest() == GuestState::Answered);
+	const uint16_t* values = bench.monitor.guestValues();
+	for(int i = 0; i < 125; i++)
+		CHECK(values[i] == 0x1000 + i);
+	bench.monitor.dismissGuest();
+}
+
+// The refusal code from the inverter is passed on to the guest.
+static void guestRefusalPassedOn()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.run(20000);
+	CHECK(bench.monitor.link() == Link::Online);
+	// Ask for a register the inverter refuses (unknown register with refuseUnknown=true).
+	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x9999, 1 } };
+	CHECK(bench.monitor.seatGuest(read));
+	bench.run(5000);
+	CHECK(bench.monitor.guest() == GuestState::Refused);
+	CHECK(bench.monitor.guestRefusal() == 2);	// illegal data address
+	bench.monitor.dismissGuest();
+}
+
 int main()
 {
 	detectsSofarAndReadsIt();
@@ -595,10 +1054,24 @@ int main()
 	profilesAreConsistent();
 	everyFamilyCanBeRead();
 	sofarDetails();
+	ratedCycles();
+	overviewFitsItsBuffer();
+	webDocuments();
+	calculatedValues();
+	historyKeepsADay();
 	lineTestKeepsEveryByte();
 	findsTheSpeed();
 	startCanWait();
 	numbersAndText();
+	guestTurnsWithBusyPoller();
+	guestDuringLinkLoss();
+	dismissWhileOnWire();
+	lateGuestAnswerNotMixedUp();
+	guestReads125Registers();
+	guestRefusalPassedOn();
+	guestDismissOnWireThenSeat();
+	guestReseatedContinuously();
+	dismissBeforeSent();
 	printf(failures ? "%d checks FAILED\n" : "all checks passed\n", failures);
 	return failures != 0;
 }

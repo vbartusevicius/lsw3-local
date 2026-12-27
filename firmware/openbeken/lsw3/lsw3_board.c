@@ -78,7 +78,10 @@ void __wrap_HAL_Run_WDT(void)
 		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "LSW-3: %s", LSW3_ErrorText(g_flash));
 	rda_thread_new((const r_u8*)"leds", LedThread, NULL, 1024, osPriorityNormal);
 	if(!bSafeMode)
+	{
 		DRV_StartDriver("Inverter");
+		LSW3_SpiFlash_Init();
+	}
 }
 
 // The serial port leads to the inverter. OpenBeken's own serial commands could send it a write, so only the inverter

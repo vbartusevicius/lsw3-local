@@ -78,3 +78,11 @@
   requires unit tests and firmware tester to pass.
 - The owner checked: Home Assistant found the new device by itself, and the values match. Which values were compared was
   not noted.
+- Built Modbus TCP and Solarman's protocol, read only. ha-solarman's own code (commit d27ed49) reads 1, 60 and 125
+  registers and gets "illegal function" for writes. A simulated inverter behind the real server saw only functions 3 and 4.
+- Found why the timed hours read 58:88: they are hour × 256 + minute, and ha-solarman reads hour × 100. They are 00:01 to
+  23:00 for charging and 23:01 to 23:59 for discharging.
+- Read from the real inverter for the control plan: battery 37 Ah, protocol 1, discharge limits 80 % and 90 %, passive
+  timeout 0 (never), passive window all 0, export limit off, output limit off.
+- Built battery control from sofarsolar-mqtt's logic. About 1.5 million simulated requests: writes went only to `1187`,
+  count 6, and to the storage mode when asked. Nothing was written to the real inverter.

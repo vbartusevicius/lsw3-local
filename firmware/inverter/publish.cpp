@@ -1,5 +1,9 @@
 #include "publish.h"
 
+#include <string.h>
+
+#include "derived.h"
+
 namespace inverter {
 
 namespace {
@@ -17,6 +21,20 @@ const TextEntity TextEntities[] = {
 	{ "faults", "Faults", [](const Status& status) -> const char* { return status.faults; } },
 };
 constexpr size_t MaxDetailText = 128;
+
+struct BinaryEntity
+{
+	const char* key;
+	const char* name;
+	const char* deviceClass;
+	bool whileOnline;	// or always known
+};
+
+const BinaryEntity BinaryEntities[] = {
+	{ "online", "Inverter answers", "connectivity", false },
+	{ "fault", "Fault", "problem", true },
+};
+constexpr size_t BinaryEntityCount = sizeof(BinaryEntities) / sizeof(BinaryEntities[0]);
 constexpr size_t TextEntityCount = sizeof(TextEntities) / sizeof(TextEntities[0]);
 
 const char* knownText(const TextEntity& entity, const Status& status)
@@ -34,6 +52,26 @@ void addOptional(Text& out, const char* key, const char* value)
 {
 	if(value)
 		out.addFormat(",\"%s\":\"%s\"", key, value);
+}
+
+void writeCommon(const Monitor& monitor, const char* separator, Text& out)
+{
+	if(!monitor.profile())
+		return;
+	const auto add = [&](Metric metric, int32_t value, uint8_t decimals)
+	{
+		out.addFormat("%s\"%s\":", separator, describe(metric).key);
+		writeNumber(out, value, decimals);
+		separator = ",";
+	};
+	int32_t value;
+	for(const Sensor& sensor : monitor.profile()->sensors())
+		if(readSensor(sensor, monitor.registers(), value))
+			add(sensor.metric, value, sensor.decimals);
+	const Readings readings(*monitor.profile(), monitor.registers());
+	for(const DerivedSensor& sensor : derivedSensors())
+		if(readDerived(sensor, readings, value))
+			add(sensor.metric, value, sensor.decimals);
 }
 
 }
@@ -57,15 +95,24 @@ void writeState(const Monitor& monitor, Text& out)
 	const Status status = monitor.status();
 	for(const TextEntity& entity : TextEntities)
 		addOptional(out, entity.key, knownText(entity, status));
-	for(const Sensor& sensor : sensorsOf(monitor))
-	{
-		int32_t value;
-		if(!readSensor(sensor, monitor.registers(), value))
-			continue;
-		out.addFormat(",\"%s\":", describe(sensor.metric).key);
-		writeNumber(out, value, sensor.decimals);
-	}
+	if(status.state)
+		out.add(status.fault ? ",\"fault\":true" : ",\"fault\":false");
+	writeCommon(monitor, ",", out);
 	out.add("}");
+}
+
+void writeValues(const Monitor& monitor, Text& out)
+{
+	writeCommon(monitor, "", out);
+}
+
+bool writeDetailNamed(const Monitor& monitor, const char* part, Text& out)
+{
+	const Details& details = monitor.details();
+	for(size_t i = 0; i < details.count(); i++)
+		if(strstr(details.field(i).name, part) && details.writeValue(i, monitor.registers(), out))
+			return true;
+	return false;
 }
 
 size_t detailMessages(const Monitor& monitor)
@@ -94,16 +141,40 @@ size_t writeDetails(const Monitor& monitor, size_t message, Text& out)
 
 namespace {
 
-// Everything Home Assistant needs to know about one entity
+enum class Kind : uint8_t { Value, Derived, Text, Binary, Detail };
+
 struct Entity
 {
-	const char* name;
-	const char* unit;
-	const char* deviceClass;
-	const char* stateClass;
-	size_t detail;		// index among the details, or NoDetail
+	Kind kind;
+	size_t index;	// among those of its kind
 };
-constexpr size_t NoDetail = static_cast<size_t>(-1);
+
+size_t countOf(const Monitor& monitor, Kind kind)
+{
+	const bool hasCommonValues = sensorsOf(monitor).size() > 0;
+	switch(kind)
+	{
+		case Kind::Value: return sensorsOf(monitor).size();
+		case Kind::Derived: return hasCommonValues ? derivedSensors().size() : 0;
+		case Kind::Text: return TextEntityCount;
+		case Kind::Binary: return BinaryEntityCount;
+		default: return monitor.details().count();
+	}
+}
+
+constexpr Kind Kinds[] = { Kind::Value, Kind::Derived, Kind::Text, Kind::Binary, Kind::Detail };
+
+Entity entityAt(const Monitor& monitor, size_t index)
+{
+	for(const Kind kind : Kinds)
+	{
+		const size_t count = countOf(monitor, kind);
+		if(index < count)
+			return { kind, index };
+		index -= count;
+	}
+	return { Kind::Detail, index };
+}
 
 const char* nameOf(StateClass stateClass)
 {
@@ -116,82 +187,127 @@ const char* nameOf(StateClass stateClass)
 	}
 }
 
-Entity entityAt(const Monitor& monitor, size_t index)
+MetricInfo infoOf(const Monitor& monitor, const Entity& entity)
 {
-	const Span<Sensor> sensors = sensorsOf(monitor);
-	if(index < sensors.size())
+	switch(entity.kind)
 	{
-		const MetricInfo& info = describe(sensors[index].metric);
-		return { info.name, info.unit, info.deviceClass, info.stateClass, NoDetail };
+		case Kind::Value: return describe(sensorsOf(monitor)[entity.index].metric);
+		case Kind::Derived: return describe(derivedSensors()[entity.index].metric);
+		case Kind::Text: return { TextEntities[entity.index].key, TextEntities[entity.index].name, nullptr, nullptr, nullptr };
+		case Kind::Binary:
+		{
+			const BinaryEntity& binary = BinaryEntities[entity.index];
+			return { binary.key, binary.name, nullptr, binary.deviceClass, nullptr };
+		}
+		default: break;
 	}
-	index -= sensors.size();
-	if(index < TextEntityCount)
-		return { TextEntities[index].name, nullptr, nullptr, nullptr, NoDetail };
-	index -= TextEntityCount;
-	const Field& field = monitor.details().field(index);
-	return { field.name, unitOf(field), deviceClassOf(field), nameOf(field.stateClass), index };
+	const Field& field = monitor.details().field(entity.index);
+	return { nullptr, field.name, unitOf(field), deviceClassOf(field), nameOf(field.stateClass) };
 }
 
+// As it is called in the state messages
+void writeMember(const MetricInfo& info, Text& out)
+{
+	if(info.key)
+		out.add(info.key);
+	else
+		writeKey(info.name, out);
+}
+
+// Home Assistant calls this maker
+void writeMaker(const Profile& profile, Text& out)
+{
+	for(const char* c = profile.name(); *c && *c != ' '; c++)
+		out.addFormat("%c", *c);
+}
+
+}
+
+void writeDevice(const Monitor& monitor, const Device& device, Text& out)
+{
+	char software[32];
+	Text version(software, sizeof(software));
+	out.addFormat(",\"dev\":{\"ids\":[\"%s\"],\"name\":\"", device.id);
+	out.addSafe(device.name).add("\",\"mf\":\"");
+	writeMaker(*monitor.profile(), out);
+	out.add("\",\"mdl\":\"").addSafe(monitor.profile()->name());
+	if(writeDetailNamed(monitor, "Software Version", version) || writeDetailNamed(monitor, "Firmware Version", version))
+		out.add("\",\"hw\":\"").addSafe(software);
+	if(monitor.identity().serial[0])
+		out.add("\",\"sn\":\"").addSafe(monitor.identity().serial);
+	out.add("\",\"sw\":\"").addSafe(device.version);
+	out.add("\",\"cu\":\"").addSafe(device.url).add("\"}");
 }
 
 size_t entityCount(const Monitor& monitor)
 {
-	return monitor.profile() ? sensorsOf(monitor).size() + TextEntityCount + monitor.details().count() : 0;
+	size_t count = 0;
+	if(monitor.profile())
+		for(const Kind kind : Kinds)
+			count += countOf(monitor, kind);
+	return count;
+}
+
+const char* entityComponent(const Monitor& monitor, size_t index)
+{
+	return entityAt(monitor, index).kind == Kind::Binary ? "binary_sensor" : "sensor";
 }
 
 // Details get a prefix: some have the same name as a common value
 void writeEntityKey(const Monitor& monitor, size_t index, Text& out)
 {
-	const Span<Sensor> sensors = sensorsOf(monitor);
-	if(index < sensors.size())
-		out.add(describe(sensors[index].metric).key);
-	else if(index < sensors.size() + TextEntityCount)
-		out.add(TextEntities[index - sensors.size()].key);
-	else
-		writeKey(entityAt(monitor, index).name, out.add("detail_"));
+	const Entity entity = entityAt(monitor, index);
+	out.add(entity.kind == Kind::Detail ? "detail_" : "");
+	writeMember(infoOf(monitor, entity), out);
 }
 
 bool entityHasValue(const Monitor& monitor, size_t index)
 {
-	const Span<Sensor> sensors = sensorsOf(monitor);
+	const Entity entity = entityAt(monitor, index);
 	int32_t value;
-	if(index < sensors.size())
-		return readSensor(sensors[index], monitor.registers(), value);
-	if(index < sensors.size() + TextEntityCount)
-		return knownText(TextEntities[index - sensors.size()], monitor.status()) != nullptr;
+	switch(entity.kind)
+	{
+		case Kind::Value: return readSensor(sensorsOf(monitor)[entity.index], monitor.registers(), value);
+		case Kind::Derived: return readDerived(derivedSensors()[entity.index], Readings(*monitor.profile(), monitor.registers()), value);
+		case Kind::Text: return knownText(TextEntities[entity.index], monitor.status()) != nullptr;
+		case Kind::Binary: return !BinaryEntities[entity.index].whileOnline || monitor.status().state;
+		default: break;
+	}
 	char buffer[MaxDetailText];
 	Text text(buffer, sizeof(buffer));
-	return monitor.details().writeValue(entityAt(monitor, index).detail, monitor.registers(), text);
+	return monitor.details().writeValue(entity.index, monitor.registers(), text);
 }
 
 void writeDiscovery(const Monitor& monitor, size_t index, const Device& device, Text& out)
 {
 	const Entity entity = entityAt(monitor, index);
-	const bool isDetail = entity.detail != NoDetail;
+	const MetricInfo info = infoOf(monitor, entity);
+	const bool isDetail = entity.kind == Kind::Detail, isBinary = entity.kind == Kind::Binary;
 	char keyBuffer[96], topicBuffer[24];
 	Text key(keyBuffer, sizeof(keyBuffer)), topic(topicBuffer, sizeof(topicBuffer));
-	if(isDetail)
-		writeKey(entity.name, key);
-	else
-		writeEntityKey(monitor, index, key);
+	writeMember(info, key);
 	topic.add("~/inverter");
 	if(isDetail)
-		topic.addFormat("/%u", static_cast<unsigned>(entity.detail / DetailsPerMessage));
-	out.addFormat("{\"name\":\"%s\",\"uniq_id\":\"%s_", entity.name, device.id);
+		topic.addFormat("/%u", static_cast<unsigned>(entity.index / DetailsPerMessage));
+	out.addFormat("{\"name\":\"%s\",\"uniq_id\":\"%s_", info.name, device.id);
 	writeEntityKey(monitor, index, out);
 	out.add("\",\"~\":\"").addSafe(device.baseTopic);
-	out.addFormat("\",\"stat_t\":\"%s\",\"val_tpl\":\"{{value_json.%s}}\"", topicBuffer, keyBuffer);
-	out.add(",\"avty_mode\":\"all\",\"avty\":[{\"t\":\"~/connected\"},{\"t\":\"~/inverter\","
-		"\"val_tpl\":\"{{'online' if value_json.online else 'offline'}}\"},");
-	out.addFormat("{\"t\":\"%s\",\"val_tpl\":\"{{'online' if value_json.%s is defined else 'offline'}}\"}]", topicBuffer, keyBuffer);
-	addOptional(out, "unit_of_meas", entity.unit);
-	addOptional(out, "dev_cla", entity.deviceClass);
-	addOptional(out, "stat_cla", entity.stateClass);
-	if(isDetail)
+	out.addFormat(isBinary ? "\",\"stat_t\":\"%s\",\"val_tpl\":\"{{'ON' if value_json.%s else 'OFF'}}\""
+		: "\",\"stat_t\":\"%s\",\"val_tpl\":\"{{value_json.%s}}\"", topicBuffer, keyBuffer);
+	out.add(",\"avty_mode\":\"all\",\"avty\":[{\"t\":\"~/connected\"}");
+	if(!isBinary || BinaryEntities[entity.index].whileOnline)
+	{
+		out.add(",{\"t\":\"~/inverter\",\"val_tpl\":\"{{'online' if value_json.online else 'offline'}}\"}");
+		out.addFormat(",{\"t\":\"%s\",\"val_tpl\":\"{{'online' if value_json.%s is defined else 'offline'}}\"}", topicBuffer, keyBuffer);
+	}
+	out.add("]");
+	addOptional(out, "unit_of_meas", info.unit);
+	addOptional(out, "dev_cla", info.deviceClass);
+	addOptional(out, "stat_cla", info.stateClass);
+	if(isDetail || isBinary)
 		out.add(",\"ent_cat\":\"diagnostic\"");
-	out.addFormat(",\"dev\":{\"ids\":[\"%s\"],\"name\":\"", device.id);
-	out.addSafe(device.name);
-	out.add("\"}}");
+	writeDevice(monitor, device, out);
+	out.add("}");
 }
 
 }

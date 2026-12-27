@@ -13,6 +13,8 @@ import yaml
 OUT = Path(__file__).resolve().parent.parent / "firmware" / "inverter" / "definitions"
 # The second file only adds what the first does not have
 MERGED = {"sofar_g3hyd": "sofar_g3"}
+# ha-solarman reads these as hour * 100 + minute. A real inverter had 0x1700 for 23:00.
+HOUR_IN_HIGH_BYTE = {"sofar_g3hyd"}
 FORMATS = {5: "Ascii", 6: "HexList", 7: "Version", 8: "DateTime", 9: "Time", 10: "RawList"}
 SIGNED, MAGNITUDE, BIT = 1, 2, 4
 NO_BIT = 0xFFFF
@@ -205,6 +207,8 @@ class Generator:
             code = item.get("code", table.get(min(registers), default.get("code", 3)))
             code = code.get("read", default.get("code", 3)) if isinstance(code, dict) else code
             try:
+                if name in HOUR_IN_HIGH_BYTE and item["rule"] == 9:
+                    item = {**item, "dec": 256}
                 built = self.field(item, default, code, default.get("digits", 6), variant)
             except ValueError as reason:
                 self.skipped.append(f"{name}: {item['name']} ({reason})")

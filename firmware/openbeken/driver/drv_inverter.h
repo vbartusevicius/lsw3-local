@@ -24,4 +24,13 @@ bool Inverter_IsSending(void);
 }
 #endif
 
+#ifdef __cplusplus
+namespace inverter { class Monitor; class History; }
+// Take the driver mutex before using these
+inverter::Monitor& Inverter_Monitor();
+inverter::History& Inverter_History();
+// An id from the list of models, or "auto"
+bool Inverter_Choose(const char* id);
+#endif
+
 #endif

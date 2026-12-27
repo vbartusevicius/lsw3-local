@@ -59,11 +59,27 @@ class InverterLibraryTest(unittest.TestCase):
         return result.stdout
 
     def test_library(self):
-        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*.cpp"), *LIBRARY.glob("definitions/*.cpp"),
+        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
                    LIBRARY / "tests" / "test_inverter.cpp"]
         out = self.run_program(sources, "-std=gnu++14", *STRICT, env={"SHOW_JSON": "1"})
         documents = [json.loads(line[5:]) for line in out.splitlines() if line.startswith("JSON ")]
         self.assertGreater(len(documents), 40)
+        entities = {d["uniq_id"]: [d["uniq_id"], d["name"], d["stat_t"], d.get("unit_of_meas"), d.get("dev_cla"), d.get("stat_cla")]
+                    for d in documents if isinstance(d, dict) and "uniq_id" in d}
+        # What Home Assistant already knows must stay as it was
+        for known in json.loads((ROOT / "tests" / "home_assistant_ids.json").read_text()):
+            self.assertEqual(entities.get(known[0]), known)
+
+    def test_control(self):
+        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
+                   LIBRARY / "tests" / "test_control.cpp"]
+        out = self.run_program(sources, "-std=gnu++14", *STRICT, env={"SHOW_JSON": "1"})
+        documents = [json.loads(line[5:]) for line in out.splitlines() if line.startswith("JSON ")]
+        self.assertEqual(sum("cmd_t" in d for d in documents), 8)
+
+    def test_gateway(self):
+        sources = [LIBRARY / "gateway" / "gateway.cpp", LIBRARY / "modbus_client.cpp", LIBRARY / "tests" / "test_gateway.cpp"]
+        self.run_program(sources, "-std=gnu++14", *STRICT)
 
     def test_leds(self):
         for name, target in (("src/driver/drv_inverter.h", "driver/drv_inverter.h"), ("lsw3_leds.h", "lsw3/lsw3_leds.h")):

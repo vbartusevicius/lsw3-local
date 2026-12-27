@@ -1,0 +1,276 @@
+// Runs the driver's part of battery control (drv_inverter_control.cpp and drv_inverter_web.cpp) with a pretended OpenBeken:
+// what it subscribes to, publishes, stores and answers. Exit code 0 means every check passed.
+#include "pretended_openbeken.h"
+#include "simulated_sofar.h"
+#include "src/driver/drv_inverter.h"
+#include "src/driver/drv_inverter_control.h"
+#include "src/driver/drv_inverter_net.h"
+#include "src/driver/drv_inverter_web.h"
+#include "src/driver/inverter/history.h"
+#include "src/driver/inverter/publish.h"
+
+static InverterLink link = INVERTER_LINK_ONLINE;
+
+static SimulatedInverter simulated = sofar();
+static Monitor monitor(simulated, detectableProfiles());
+static History history;
+
+Monitor& Inverter_Monitor() { return monitor; }
+History& Inverter_History() { return history; }
+bool Inverter_Choose(const char*) { return false; }
+unsigned InverterNetwork_ClientCount(void) { return 0; }
+unsigned InverterNetwork_ReadCount(void) { return 0; }
+extern "C" InverterLink Inverter_GetLink(void) { return link; }
+
+// As the driver does it
+static void run(int seconds)
+{
+	const Device device = { CFG_GetDeviceName(), CFG_GetShortDeviceName(), CFG_GetMQTTClientId(), "1.2.3", "http://192.168.1.2" };
+	static char buffer[1792];
+	for(int second = 0; second < seconds; second++)
+	{
+		for(int i = 0; i < 40; i++, g_timeMs += 25)
+		{
+			simulated.advance(25);
+			monitor.tick(g_timeMs);
+		}
+		CHECK(DRV_Mutex_Take(100));
+		InverterControl_OnEverySecond();
+		const size_t before = published.size();
+		if(mqttConnected)
+			CHECK(InverterControl_SendNext("homeassistant", device, buffer, sizeof(buffer)) || published.size() == before);
+		CHECK(published.size() <= before + 1);
+		DRV_Mutex_Free();
+	}
+}
+
+static size_t count(const std::string& part, bool emptyOnly = false)
+{
+	size_t found = 0;
+	for(const Message& message : published)
+		found += message.topic.find(part) != std::string::npos && (!emptyOnly || message.text.empty());
+	return found;
+}
+
+static bool command(const char* args) { return command("inverterControl", args); }
+
+static int receive(const std::string& topic, const std::string& payload)
+{
+	obk_mqtt_request_t request = {};
+	const std::string notTerminated = payload + "0";
+	request.received = reinterpret_cast<const unsigned char*>(notTerminated.data());
+	request.receivedLen = static_cast<int>(payload.size());
+	snprintf(request.topic, sizeof(request.topic), "%s", topic.c_str());
+	return subscriber(&request);
+}
+
+static std::string state()
+{
+	ask(HTTP_GET, "/solar/control.json", "solar/control.json", {});
+	return answer;
+}
+static bool stateHas(const char* part) { return state().find(part) != std::string::npos; }
+
+static int post(const char* url, std::vector<std::string> headers, bool complete = true)
+{
+	const int code = ask(HTTP_POST, "/solar/control", url, headers, complete);
+	CHECK(answer == (code == 200 ? "{\"ok\":true}" : "{\"ok\":false}"));
+	return code;
+}
+
+// ---- The tests, in one story
+
+static void nothingWhileOff()
+{
+	run(3600);
+	CHECK(monitor.link() == Link::Online && monitor.writes() == 0);
+	CHECK(published.empty() && subscriptions == 0 && fileWrites == 0 && !fileSystem && !InverterControl_IsOn());
+	CHECK(stateHas("\"enabled\":false") && stateHas("\"condition\":\"off\""));
+	mqttConnected = false;
+	run(5);
+	mqttConnected = true;
+	InverterControl_AnnounceAgain();
+	run(60);
+	CHECK(published.empty() && subscriptions == 0 && fileWrites == 0);
+}
+
+static void turnedOn()
+{
+	CHECK(!command("") && !command("control") && !command("control maybe") && !command("nonsense 5") && !command("control  on"));
+	CHECK(command("control on") && InverterControl_IsOn() && !locked);
+	run(20);
+	CHECK(subscriptions == 1 && subscribed == "logger1/inverter/set/+");
+	CHECK(count("homeassistant/") == 9 && count("logger1/inverter/control") == 1);
+	CHECK(count("homeassistant/select/Logger_1_control_battery_mode/config") == 1 && count("homeassistant/number/Logger_1_control_charge_floor/config") == 1);
+	for(const Message& message : published)
+		CHECK(message.retained == (message.topic.find("homeassistant/") == 0) && !message.text.empty());
+	CHECK(fileWrites == 1 && files["/battery.cfg"].find("1 1 monitor ") == 0 && monitor.writes() == 0);
+	published.clear();
+	run(600);
+	CHECK(count("logger1/inverter/control") == 10 && count("homeassistant/") == 0 && fileWrites == 1 && monitor.writes() == 0);
+	published.clear();
+	InverterControl_AnnounceAgain();
+	run(20);
+	CHECK(count("homeassistant/") == 9 && subscriptions == 1);
+}
+
+static void commandsOverMqtt()
+{
+	published.clear();
+	CHECK(receive("logger1/inverter/set/battery_mode", "standby") == 1);
+	run(5);
+	CHECK(simulated.writes.size() == 1 && simulated.writes[0].is(0, 0) && count("inverter/control") >= 1);
+	CHECK(stateHas("\"mode\":\"standby\"") && stateHas("\"condition\":\"active\""));
+	CHECK(receive("logger1/inverter/set/charge_power", "250") == 1 && stateHas("\"charge_power\":250,"));	// and not 2500
+	for(const std::string& payload : { std::string(), std::string(33, '1'), std::string("25001") })
+		CHECK(receive("logger1/inverter/set/charge_power", payload) == 1 && stateHas("\"charge_power\":250,"));
+	CHECK(receive("logger1/1/set", "1") == 0 && receive("other/inverter/set/charge_power", "9") == 0);
+	CHECK(!locked);
+	// In the middle of the driver's own work a command is refused, and nothing hangs
+	CHECK(DRV_Mutex_Take(0));
+	CHECK(!command("charge_power 300") && locked);
+	DRV_Mutex_Free();
+	CHECK(stateHas("\"charge_power\":250,"));
+	// The MQTT settings changed: OpenBeken forgets all subscriptions
+	clientId = "logger2";
+	run(2);
+	CHECK(subscriptions == 2 && subscribed == "logger2/inverter/set/+");
+	subscribed.clear();
+	mqttConnected = false;
+	run(2);
+	mqttConnected = true;
+	run(2);
+	CHECK(subscriptions == 3);
+	clientId = "logger1";
+	run(2);
+}
+
+static void savingIsSlow()
+{
+	run(30);
+	const int before = fileWrites;
+	for(int i = 0; i < 60; i++)
+	{
+		CHECK(command(i % 2 ? "auto_limit 5000" : "auto_limit 6000"));
+		run(1);
+	}
+	CHECK(fileWrites - before >= 4 && fileWrites - before <= 7);
+	run(20);
+	CHECK(files["/battery.cfg"].find(" 5000 ") != std::string::npos);
+	const int settled = fileWrites;
+	run(600);
+	CHECK(fileWrites == settled);
+	otaProgress = 50;	// never during an update
+	CHECK(command("auto_limit 7000"));
+	run(60);
+	CHECK(fileWrites == settled);
+	otaProgress = -1;
+	run(2);
+	CHECK(fileWrites == settled + 1);
+	fileSystemFails = true;
+	CHECK(command("auto_limit 7100"));
+	run(600);
+	CHECK(fileWrites == settled + 4);	// gives up after three tries
+	fileSystemFails = false;
+	CHECK(command("auto_limit 7200"));
+	run(20);
+	CHECK(fileWrites == settled + 5 && files["/battery.cfg"].find(" 7200 ") != std::string::npos);
+}
+
+static void onlyOurPageMayPost()
+{
+	const std::string ours = "X-Requested-With: solar", host = "Host: 192.168.1.2";
+	CHECK(post("solar/control?key=charge_power&value=400", { host, ours, "Origin: http://192.168.1.2" }) == 200 && stateHas("\"charge_power\":400,"));
+	CHECK(post("solar/control?key=charge_power&value=500", { "host: 192.168.1.2", "x-requested-with: solar" }) == 200 && stateHas("\"charge_power\":500,"));
+	const char* url = "solar/control?key=charge_power&value=600";
+	CHECK(post(url, { host, ours, "Origin: http://evil.example" }) == 400 && post(url, { host, ours, "Origin: null" }) == 400);
+	CHECK(post(url, { host, "Origin: http://192.168.1.2" }) == 400 && post(url, { host }) == 400 && post(url, {}) == 400);
+	CHECK(post(url, { host, ours }, false) == 400);		// the rest of the headers is missing
+	std::vector<std::string> many(14, "Accept: x");
+	many.push_back(host);
+	many.push_back(ours);
+	CHECK(post(url, many) == 400);			// there may have been an Origin after these
+	many[0] = "Origin: http://192.168.1.2";
+	CHECK(stateHas("\"charge_power\":500,") && post(url, many) == 200 && stateHas("\"charge_power\":600,"));
+	CHECK(post("solar/control?key=charge_power&value=20001", { host, ours }) == 400 && post("solar/control?key=charge_power", { host, ours }) == 400);
+	CHECK(post("solar/control", { host, ours }) == 400 && stateHas("\"charge_power\":600,"));
+}
+
+static void storageModeByCommand()
+{
+	modeWritesAllowed = true;
+	const size_t before = simulated.writes.size();
+	CHECK(!command("storage_mode off_grid") && command("storage_mode passive") && command("storage_mode self_use"));
+	run(60);
+	CHECK(simulated.writes.size() == before + 1 && simulated.registers[0x1110] == 0 && stateHas("\"storage_mode\":\"self_use\""));
+	CHECK(command("storage_mode passive"));
+	run(60);
+	CHECK(simulated.writes.size() == before + 2 && stateHas("\"storage_mode\":\"passive\"") && stateHas("\"condition\":\"active\""));
+	modeWritesAllowed = false;
+}
+
+static void turnedOff()
+{
+	published.clear();
+	run(20);
+	CHECK(command("auto_limit 7300"));
+	run(2);
+	const int saves = fileWrites;
+	const size_t writes = simulated.writes.size();
+	published.clear();
+	publishFails = true;
+	CHECK(command("control off") && !InverterControl_IsOn());
+	run(2);
+	CHECK(fileWrites == saves + 1 && files["/battery.cfg"].find("1 0 ") == 0);	// at once
+	publishFails = false;
+	run(60);
+	CHECK(count("homeassistant/", true) == 9 && count("homeassistant/") == 9 && count("inverter/control") == 1);
+	CHECK(published[0].text.find("\"enabled\":false") != std::string::npos);
+	for(const Message& message : published)
+		CHECK(message.retained == message.text.empty());
+	published.clear();
+	run(3600);
+	CHECK(published.empty() && simulated.writes.size() == writes);
+	CHECK(receive("logger1/inverter/set/control", "on") == 1 && !InverterControl_IsOn());	// not by a left over subscription
+	CHECK(command("control on"));
+	run(5);
+	CHECK(command("control off") && command("control on"));
+	run(30);
+	CHECK(count("homeassistant/", true) == 0);
+	link = INVERTER_LINK_OFF;	// the driver was stopped
+	CHECK(!command("control off"));
+}
+
+int main(int count, char** arguments)
+{
+	monitor.start(0);
+	const std::string saved = count > 1 ? arguments[1] : "";
+	if(!saved.empty())
+	{
+		fileSystem = true;
+		files["/battery.cfg"] = saved == "none" ? "" : saved + "\n";
+		if(saved == "none")
+			files.clear();
+	}
+	CHECK(DRV_Mutex_Take(0));
+	InverterControl_Init();
+	InverterWeb_Init();
+	DRV_Mutex_Free();
+	if(!saved.empty())	// only tell what the start made of the file
+	{
+		run(120);
+		printf("on=%d writes=%zu saves=%d subscriptions=%d\n", InverterControl_IsOn(), simulated.writes.size(), fileWrites, subscriptions);
+		return failures != 0;
+	}
+	nothingWhileOff();
+	turnedOn();
+	commandsOverMqtt();
+	savingIsSlow();
+	onlyOurPageMayPost();
+	storageModeByCommand();
+	turnedOff();
+	CHECK(forbiddenRequests == 0);
+	printf("FILE %s", files["/battery.cfg"].c_str());
+	printf(failures ? "%d checks FAILED\n" : "all checks passed\n", failures);
+	return failures != 0;
+}

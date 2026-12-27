@@ -70,13 +70,15 @@ def flags(item, raw):
     return ", ".join(names.get(b, f"bit {b}") for b in range(raw.bit_length()) if raw >> b & 1) or (nothing + ["None"])[0]
 
 
-def same(form, ours, their, item, raw):
+def same(form, ours, their, item, raw, hour_in_high_byte):
     if form == "Ascii":
         their = "".join(c for c in their or "" if " " < c < "\x7f" and c not in '"\\') or None
     if ours == UNKNOWN and any("default" in (item.get(k) or {}) for k in ("range", "validation")):
         return True  # they fill in a default, we say nothing
     if ours == UNKNOWN or their is None:
         return ours == UNKNOWN and their is None
+    if form == "Time" and hour_in_high_byte:
+        return ours == f"{raw >> 8:02}:{raw & 255:02}"
     if form in ("Time", "TimeHex") and len(item["registers"]) == 1:
         return ours == their
     if form == "Flags":
@@ -120,7 +122,7 @@ def main():
                 item, value = their[name]
                 counts[form] += 1
                 raw = sum(registers.get((common.get_code(item, "read", 3), r), 0) << 16 * i for i, r in enumerate(item["registers"]))
-                if not same(form, ours, value, item, raw):
+                if not same(form, ours, value, item, raw, definition["file"] in gen.HOUR_IN_HIGH_BYTE):
                     wrong.append(f"{definition['id']}: {name} [{form}] ours {ours!r}, theirs {value!r}")
     print(dict(counts))
     print("not compared, by definition:", dict(missing))

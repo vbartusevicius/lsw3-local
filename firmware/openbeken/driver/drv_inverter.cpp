@@ -1,4 +1,5 @@
-// Connects the inverter library to OpenBeken: serial port, web page, MQTT and Home Assistant. Read only.
+// Connects the inverter library to OpenBeken: serial port, web page, MQTT and Home Assistant. Read only, except for
+// drv_inverter_control.cpp.
 // Everything about inverters themselves is in the inverter folder.
 
 extern "C" {
@@ -10,13 +11,20 @@ extern "C" {
 #include "../cmnds/cmd_public.h"
 #include "../httpserver/new_http.h"
 #include "../mqtt/new_mqtt.h"
+#include "../hal/hal_wifi.h"
 #include "drv_uart.h"
 bool DRV_Mutex_Take(int del);
 void DRV_Mutex_Free();
 }
 
 #include "drv_inverter.h"
+#include "drv_inverter_control.h"
+#include "drv_inverter_file.h"
+#include "drv_inverter_net.h"
+#include "drv_inverter_web.h"
+#include "inverter/history.h"
 #include "inverter/line_test.h"
+#include "inverter/model_choice.h"
 #include "inverter/publish.h"
 
 #if ENABLE_DRIVER_INVERTER
@@ -30,7 +38,8 @@ class ObkSerialPort final : public SerialPort
 public:
 	void open(BaudRate baud) override
 	{
-		UART_InitReceiveRingBuffer(256);
+		// 125-register answer is 255 bytes; the ring needs one byte of headroom.
+		UART_InitReceiveRingBuffer(512);
 		UART_InitUART(static_cast<int>(baud.value), 0, false);
 	}
 
@@ -80,6 +89,10 @@ public:
 		if(!connected)
 			return;
 		const int turn = second++ % StateSeconds;
+		const bool controlMayGo = turn && !controlWentLast;
+		controlWentLast = controlMayGo && sendControl();
+		if(controlWentLast)
+			return;
 		if(turn == 0)
 			sendState(monitor);
 		else if(turn % 2)
@@ -92,6 +105,7 @@ public:
 	{
 		memset(announced, 0, sizeof(announced));
 		second = 0;
+		InverterControl_AnnounceAgain();
 	}
 
 	void setPrefix(const char* topic)
@@ -104,6 +118,18 @@ private:
 	static const size_t MaxEntities = 768;
 
 	bool isAnnounced(size_t index) const { return announced[index / 8] >> index % 8 & 1; }
+
+	static Device describeUs(char (&url)[32])
+	{
+		snprintf(url, sizeof(url), "http://%s", HAL_GetMyIPString());
+		return { CFG_GetDeviceName(), CFG_GetShortDeviceName(), CFG_GetMQTTClientId(), USER_SW_VER, url };
+	}
+
+	bool sendControl()
+	{
+		char url[32];
+		return InverterControl_SendNext(prefix, describeUs(url), buffer, sizeof(buffer));
+	}
 
 	void sendState(const Monitor& monitor)
 	{
@@ -137,12 +163,12 @@ private:
 				continue;
 			char topicBuffer[160];
 			Text topic(topicBuffer, sizeof(topicBuffer));
-			topic.addFormat("sensor/%s_", CFG_GetDeviceName());
+			topic.addFormat("%s/%s_", entityComponent(monitor, i), CFG_GetDeviceName());
 			writeEntityKey(monitor, i, topic);
 			topic.add("/config");
 			Text text(buffer, sizeof(buffer));
-			const Device device = { CFG_GetDeviceName(), CFG_GetShortDeviceName(), CFG_GetMQTTClientId() };
-			writeDiscovery(monitor, i, device, text);
+			char url[32];
+			writeDiscovery(monitor, i, describeUs(url), text);
 			if(!text.fits() || !topic.fits()
 				|| MQTT_Publish(prefix, topicBuffer, buffer, OBK_PUBLISH_FLAG_RETAIN) == OBK_PUBLISH_OK)
 				announced[i / 8] = static_cast<uint8_t>(announced[i / 8] | 1 << i % 8);
@@ -151,6 +177,7 @@ private:
 	}
 
 	bool connected = false;
+	bool controlWentLast = false;
 	const Profile* profile = nullptr;
 	Link link = Link::Silent;
 	unsigned second = 0;
@@ -163,7 +190,9 @@ private:
 ObkSerialPort serialPort;
 Monitor monitor(serialPort, detectableProfiles());
 LineTest lineTest(serialPort);
+History history;
 MqttPublisher publisher;
+InverterFile modelFile("/inverter.cfg");
 bool running;
 bool testing;	// reading stops while someone uses the line test
 
@@ -269,13 +298,36 @@ void printDetails(http_request_t* request)
 	poststr(request, "</table>");
 }
 
+// Buttons, because a link could be on any web page. Each says in its address what it chooses: a browser may send the
+// contents of a form separately, and OpenBeken does not wait for them.
 void printChoices(http_request_t* request)
 {
-	poststr(request, "<h4>Choose the inverter</h4><p><a href='/inverter_all?use=auto'>Recognise it automatically</a></p>");
+	const Profile* choice = monitor.choice();
+	hprintf255(request, "<h4>Choose the inverter</h4><p>Now: %s</p><form method='post'>", choice ? choice->name() : "recognised automatically");
+	poststr(request, "<button formaction='/inverter_all?use=auto'>Recognise it automatically</button><br>");
 	for(const Profile* profile : allProfiles())
-		hprintf255(request, "<a href='/inverter_all?use=%s'>%s</a> (%s)<br>", profile->id(), profile->name(), profile->id());
-	poststr(request, "<p>The choice lasts until a restart. To keep it, put <b>startDriver Inverter; inverterProfile NAME</b> in "
-		"Config, Startup command.</p>");
+		hprintf255(request, "<button formaction='/inverter_all?use=%s'>%s</button> (%s)<br>", profile->id(), profile->name(), profile->id());
+	poststr(request, "</form><p>The choice is kept after a restart. An <b>inverterProfile</b> in Config, Startup command, goes "
+		"before it, and is not needed any more.</p>");
+}
+
+const char* lineOfChoice(char (&buffer)[LongestLine])
+{
+	Text text(buffer, sizeof(buffer));
+	writeChoice(monitor.choice(), text);
+	return buffer;
+}
+
+void loadChoice()
+{
+	const Profile* choice = nullptr;
+	const char* line = modelFile.load();
+	if(line[0] && !parseChoice(line, allProfiles(), choice))
+		ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: the stored model is damaged or unknown, so it is recognised automatically");
+	if(choice)
+		monitor.choose(choice, g_timeMs);
+	char buffer[LongestLine];
+	modelFile.standsFor(lineOfChoice(buffer));
 }
 
 bool choose(const char* id)
@@ -283,25 +335,43 @@ bool choose(const char* id)
 	const Profile* profile = findProfile(allProfiles(), id);
 	if((!profile && strcmp(id, "auto")) || !DRV_Mutex_Take(500))
 		return false;
-	monitor.choose(profile, g_timeMs);
+	if(profile != monitor.choice())	// a startup command repeats it at every start
+		monitor.choose(profile, g_timeMs);
 	DRV_Mutex_Free();
 	return true;
 }
 
-int http_fn_inverter_all(http_request_t* request)
+int finishPage(http_request_t* request)
 {
-	char id[48];
-	http_setup(request, httpMimeTypeHTML);
-	http_html_start(request, "Inverter");
-	if(http_getArg(request->url, "use", id, sizeof(id)))
-		poststr(request, choose(id) ? "<h4>Chosen. Give it a minute, then look again.</h4>" : "<h4>Unknown inverter</h4>");
-	else
-		printDetails(request);
 	printChoices(request);
 	poststr(request, htmlFooterReturnToMainPage);
 	http_html_end(request);
 	poststr(request, NULL);
 	return 0;
+}
+
+int http_fn_inverter_all(http_request_t* request)
+{
+	http_setup(request, httpMimeTypeHTML);
+	http_html_start(request, "Inverter");
+	printDetails(request);
+	return finishPage(request);
+}
+
+int http_fn_inverter_choose(http_request_t* request)
+{
+	char id[48];
+	const bool isOwn = InverterWeb_IsOwnForm(request);
+	const bool good = isOwn && http_getArg(request->url, "use", id, sizeof(id)) && choose(id);
+	if(!good)
+		request->responseCode = 400;
+	http_setup(request, httpMimeTypeHTML);
+	http_html_start(request, "Inverter");
+	poststr(request, good ? "<h4>Chosen. Give it a minute, then <a href='/inverter_all'>look again</a>.</h4>"
+		: isOwn ? "<h4>Unknown inverter</h4>"
+		: "<h4>Refused: this did not come from the logger's own page, or the browser is too old to say so. "
+			"The command inverterProfile works too.</h4>");
+	return finishPage(request);
 }
 
 long numberArgument(http_request_t* request, const char* name, long otherwise)
@@ -357,6 +427,10 @@ commandResult_t chooseProfile(const void*, const char*, const char* args, int)
 
 }
 
+inverter::Monitor& Inverter_Monitor() { return monitor; }
+inverter::History& Inverter_History() { return history; }
+bool Inverter_Choose(const char* id) { return choose(id); }
+
 extern "C" {
 
 InverterLink Inverter_GetLink(void)
@@ -384,22 +458,31 @@ bool Inverter_IsSending(void)
 void Inverter_Init(void)
 {
 	CFG_SetFlag(OBK_FLAG_USE_SECONDARY_UART, true);
+	static bool loaded = false;
+	if(!loaded)
+		loadChoice();
+	loaded = true;
 	monitor.start(g_timeMs, StartPause);
 	testing = false;
 	running = true;
 	// OpenBeken takes the first one the address starts with, so the longer one goes first
 	HTTP_RegisterCallback("/inverter_test", HTTP_GET, http_fn_inverter_test, 1);
 	HTTP_RegisterCallback("/inverter_all", HTTP_GET, http_fn_inverter_all, 1);
+	HTTP_RegisterCallback("/inverter_all", HTTP_POST, http_fn_inverter_choose, 1);
 	HTTP_RegisterCallback("/inverter", HTTP_GET, http_fn_inverter, 1);
 	//cmddetail:{"name":"inverterProfile","args":"[auto or profile name]",
-	//cmddetail:"descr":"Chooses the inverter model by hand when automatic detection does not recognise it. The page /inverter_all lists the names.",
+	//cmddetail:"descr":"Fixes the inverter model when automatic detection does not recognise it, also over a restart. auto goes back. The page /inverter_all lists the names.",
 	//cmddetail:"fn":"chooseProfile","file":"driver/drv_inverter.cpp","requires":"",
 	//cmddetail:"examples":"inverterProfile auto"}
 	CMD_RegisterCommand("inverterProfile", chooseProfile, NULL);
+	InverterControl_Init();
+	InverterNetwork_Init();
+	InverterWeb_Init();
 }
 
 void Inverter_Stop(void)
 {
+	InverterNetwork_Stop();
 	running = false;
 }
 
@@ -420,6 +503,16 @@ void Inverter_OnEverySecond(void)
 		ADDLOG_INFO(LOG_FEATURE_DRV, "Inverter: %s", monitor.profile() ? monitor.profile()->name()
 			: reported == Link::Unknown ? "not a supported model" : "no answer");
 	}
+	if(monitor.profile())
+	{
+		const Readings readings(*monitor.profile(), monitor.registers());
+		history.sample(&readings, g_timeMs);
+	}
+	else
+		history.sample(nullptr, g_timeMs);
+	char line[LongestLine];
+	modelFile.everySecond(lineOfChoice(line), false);
+	InverterControl_OnEverySecond();
 	publisher.everySecond(monitor);
 }
 
@@ -437,8 +530,9 @@ void Inverter_AppendInformationToHTTPIndexPage(http_request_t* request, int bPre
 		printValues(request);
 	else
 		printSearch(request);
-	hprintf255(request, "<h5>Read only, %u baud. %u answers, %u failed reads. <a href='/inverter_all'>All values and models</a>, <a href='/inverter'>JSON</a></h5>",
-		static_cast<unsigned>(monitor.speed().value), static_cast<unsigned>(monitor.answers()), static_cast<unsigned>(monitor.failures()));
+	hprintf255(request, "<h5>%s, %u baud. %u answers, %u failed reads. Modbus TCP: %u clients, %u reads. <a href='/solar'>Overview</a>, <a href='/inverter_all'>all values and models</a>, <a href='/inverter'>JSON</a></h5>",
+		InverterControl_IsOn() ? "Battery control is on" : "Read only", static_cast<unsigned>(monitor.speed().value), static_cast<unsigned>(monitor.answers()), static_cast<unsigned>(monitor.failures()),
+		InverterNetwork_ClientCount(), InverterNetwork_ReadCount());
 }
 
 }

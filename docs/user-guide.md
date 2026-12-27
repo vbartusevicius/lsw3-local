@@ -25,16 +25,37 @@ There is no download yet. Build the file as in the [bench guide](bench-guide.md#
 
 | Page | Shows |
 |---|---|
-| `http://LOGGER/` | the common values: solar, home, grid, battery, energy |
+| `http://LOGGER/` | the overview: what happens now, the battery, today, the last 24 hours |
+| `http://LOGGER/index` | OpenBeken's own page, with the common values and the settings |
 | `http://LOGGER/inverter_all` | everything else the inverter tells, and the list of supported models |
 | `http://LOGGER/inverter` | the common values as JSON |
 
 - Battery power is positive while charging. Grid power is positive while **exporting**.
-- The inverter is recognised about 20 seconds after start. If it is not, choose the model on `/inverter_all`.
+- The inverter is recognised about 20 seconds after start. If it is not, choose the model on `/inverter_all`. The choice
+  is kept after a restart, also when nothing answers. **Recognise it automatically** goes back.
+- Someone who put `inverterProfile NAME` in the startup command can remove it. While it is there, it goes before the choice
+  on the page at every start.
 - In Home Assistant a new device appears by itself. It takes about 5 minutes until all values are there. The ones from
   `/inverter_all` are marked "diagnostic".
 - When the inverter does not answer, for example at night, the values become unavailable. Old numbers are never repeated.
 - What the lights mean: [LEDs](leds.md).
+- Energy dashboard, cards and automations: [Home Assistant](home-assistant.md).
+
+## Read from another tool (Modbus TCP and Solarman V5)
+The logger also serves the inverter's registers over the network, read only. Two ports, both on by default:
+
+| Port | Protocol | Tools that use it |
+|---|---|---|
+| 502 | Modbus TCP | pymodbus, Home Assistant's Sofar integration, any Modbus TCP client |
+| 8899 | Solarman V5 | ha-solarman, pysolarmanv5 |
+
+- For **ha-solarman**: set the host to the logger's address, port 8899, transport `tcp`, and leave the serial empty (or 0).
+  The logger fills in its own serial in the answer.
+- For **Home Assistant's Sofar** integration: set the host and port 502.
+- For **pymodbus**: connect to port 502 and read holding or input registers, unit 1.
+- Up to 125 registers can be read in one request. Writes are refused with exception 1 (illegal function).
+- The logger keeps polling the inverter itself; network clients send read requests that are interleaved with the logger's own polling. No write request ever reaches the inverter.
+- Turn the server off with `inverterNetwork 0` and back on with `inverterNetwork 1`.
 
 ## Update
 Open `http://LOGGER/ota`, choose the new file and press **START OTA**. It is back after about 40 seconds. Do not cut the

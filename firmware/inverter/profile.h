@@ -35,6 +35,16 @@ struct Identity
 	char serial[24];
 };
 
+// What is needed to turn a charge level into energy and time
+struct BatteryFacts
+{
+	double ampereHours;
+	double ratedVolts;		// 0 when the measured voltage is the one to use
+	double reserve;			// lowest charge in % while the grid is there
+	double backupReserve;	// and without it
+	uint16_t ratedCycles;	// full cycles its maker promises, 0 while unknown
+};
+
 struct Status
 {
 	const char* state;	// nullptr while unknown
@@ -62,6 +72,10 @@ public:
 	virtual Span<Block> blocks() const = 0;
 	virtual Span<Sensor> sensors() const = 0;
 	virtual void readStatus(const RegisterStore& registers, Status& status) const = 0;
+	// Whether what control/control_write.h can write is meant for this family
+	virtual bool takesControl() const { return false; }
+	// False while unknown
+	virtual bool readBattery(const RegisterStore&, BatteryFacts&) const { return false; }
 
 protected:
 	~Profile() = default;

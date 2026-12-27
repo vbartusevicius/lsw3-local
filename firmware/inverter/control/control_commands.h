@@ -1,0 +1,42 @@
+#pragma once
+
+#include "../stored_line.h"
+#include "storage_mode_control.h"
+
+namespace inverter {
+
+// A setting that is a whole number, as commands, reports and Home Assistant call it
+struct NumberSetting
+{
+	const char* key;
+	const char* name;
+	const char* unit;
+	int32_t lowest;
+	int32_t highest;
+	int32_t step;	// only a hint for buttons; every whole number is fine
+	int32_t (*get)(const ControlSettings& settings);
+	void (*set)(ControlSettings& settings, int32_t value);
+};
+Span<NumberSetting> numberSettings();
+
+// Changes one setting: "control" (on, off), "battery_mode" (a name), or a number. False, and nothing changed, for anything
+// that is not exactly right or does not fit the other settings.
+bool applyCommand(const char* key, const char* value, ControlSettings& settings);
+
+struct StorageModeName
+{
+	StorageMode mode;
+	const char* name;
+};
+Span<StorageModeName> storageModeNames();
+bool parseStorageMode(const char* name, StorageMode& mode);
+
+// One line for storing, with a checksum. Anything that is not exactly what writeSettings() makes gives the defaults, which
+// means off, and false.
+void writeSettings(const ControlSettings& settings, Text& out);
+bool parseSettings(const char* text, ControlSettings& settings);
+
+// Everything about control as one JSON object. Unknown members are left out.
+void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const Monitor& monitor, Text& out);
+
+}

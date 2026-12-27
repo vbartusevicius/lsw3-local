@@ -25,6 +25,8 @@ public:
 	bool finished() const { return position == candidates.size(); }
 	const Profile* found() const { return finished() && matches == 1 ? match : nullptr; }
 	const Identity& identity() const { return matchIdentity; }
+	// The whole fingerprint was read and fits. Otherwise found() is only what the owner chose.
+	bool recognised() const { return found() && fits; }
 	bool heardSomething() const { return heard; }
 	// A valid answer arrived, even if only a refusal
 	bool understoodSomething() const { return understood; }
@@ -53,6 +55,7 @@ private:
 	size_t position = 0;
 	size_t step = 0;
 	size_t matches = 0;
+	bool fits = false;
 	uint8_t failures = 0;
 	bool heard = false;
 	bool understood = false;

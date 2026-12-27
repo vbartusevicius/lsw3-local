@@ -7,7 +7,7 @@ namespace inverter {
 
 using Millis = uint32_t;
 
-// There is no code for writing on purpose: nothing built on these types can change an inverter.
+// Reading only, on purpose. What may be written is in control/control_write.h, and nothing else can be.
 enum class FunctionCode : uint8_t
 {
 	ReadHolding = 3,
@@ -29,7 +29,10 @@ struct RegisterRange
 	uint16_t start;
 	uint8_t count;
 
-	static constexpr uint8_t MaxCount = 60;
+	// The wire can carry up to 125 registers in one Modbus frame; guests (ha-solarman, pymodbus) may ask for that many.
+	static constexpr uint8_t MaxCount = 125;
+	// Our own poller never asks for more than this, so its plan is unchanged.
+	static constexpr uint8_t OwnMaxCount = 60;
 };
 
 constexpr Register holding(uint16_t address) { return { FunctionCode::ReadHolding, address }; }

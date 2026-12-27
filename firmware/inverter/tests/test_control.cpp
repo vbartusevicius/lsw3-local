@@ -1,0 +1,1699 @@
+// Runs the real monitor and battery control against a simulated Sofar that takes writes. Exit code 0 means every check passed.
+#include "../control/battery_control.h"
+#include "../control/control_commands.h"
+#include "../control/control_entities.h"
+#include "../model_choice.h"
+#include "../profiles/sofar_g3.h"
+#include "../web.h"
+#include "simulated_sofar.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+using namespace inverter;
+
+static int failures = 0;
+#define CHECK(condition) \
+	do { if(!(condition)) { failures++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); } } while(0)
+
+using Condition = ControlReport::Condition;
+using Reason = ControlReport::Reason;
+
+static SimulatedInverter deye()
+{
+	SimulatedInverter i;
+	i.set(0, { 0x0500, 1, 0x0104 });
+	putText(i, 3, "2301234567");
+	i.set(500, { 2 });
+	i.set(0x1110, { 3 });	// even with a register that looks like passive mode
+	return i;
+}
+
+struct Bench
+{
+	explicit Bench(SimulatedInverter& inverter, Millis start = 0, ProfileList profiles = detectableProfiles())
+		: inverter(inverter), now(start), monitor(inverter, profiles), control(monitor), storage(control, monitor)
+	{
+		monitor.start(now);
+	}
+	void run(Millis time)
+	{
+		for(Millis passed = 0; passed < time; passed += 25, now += 25)
+		{
+			inverter.advance(25);
+			monitor.tick(now);
+			if(inverter.time() % Second == 0)
+			{
+				storage.tick(now);
+				control.tick(now);
+			}
+		}
+	}
+	size_t writes() const { return inverter.writes.size(); }
+	const RecordedWrite& last() const { return inverter.writes.back(); }
+	Condition condition() const { return control.report().condition; }
+	SaverStrategy strategy() const { return control.report().strategy; }
+
+	SimulatedInverter& inverter;
+	Millis now;
+	Monitor monitor;
+	BatteryControl control;
+	StorageModeControl storage;
+};
+
+static ControlSettings settingsFor(BatteryMode mode)
+{
+	ControlSettings settings;
+	settings.enabled = true;
+	settings.mode = mode;
+	return settings;
+}
+
+static ControlSettings charging(int32_t power)
+{
+	ControlSettings settings = settingsFor(BatteryMode::Charge);
+	settings.chargePower = power;
+	return settings;
+}
+
+// Battery saver without topping up
+static ControlSettings saverOnly()
+{
+	ControlSettings settings = settingsFor(BatteryMode::BatterySaver);
+	settings.chargeFloor = 0;
+	return settings;
+}
+
+// ---- What is sent
+
+class CapturePort : public SerialPort
+{
+public:
+	Bytes sent;
+	void open(BaudRate) override {}
+	void discardInput() override {}
+	void transmit(const uint8_t* data, size_t length) override { sent.assign(data, data + length); }
+	size_t received(uint8_t*, size_t) override { return 0; }
+};
+
+static Bytes frameOf(const ControlWrite& order)
+{
+	CapturePort port;
+	ModbusClient client(port);
+	client.ask(order, { 115200 }, { 1 }, 0);
+	return port.sent;
+}
+
+// The checksums were calculated with another program
+static void framesAreExact()
+{
+	ControlWrite order;
+	CHECK(ControlWrite::passiveWindow(0, 0, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x75, 0x10 }));
+	CHECK(ControlWrite::passiveWindow(-16384, 16384, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0xFF, 0xFF, 0xC0, 0x00, 0x00, 0x00, 0x40, 0x00,
+		0x15, 0xDB }));
+	CHECK(ControlWrite::passiveWindow(0, 20000, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x4E, 0x20, 0x41, 0x68 }));
+	CHECK(ControlWrite::passiveWindow(-20000, -20000, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0xFF, 0xFF, 0xB1, 0xE0, 0xFF, 0xFF, 0xB1, 0xE0,
+		0xDA, 0xD0 }));
+	CHECK(ControlWrite::passiveWindow(300, 300, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0x00, 0x00, 0x01, 0x2C, 0x00, 0x00, 0x01, 0x2C,
+		0xE5, 0x4A }));
+	CHECK(ControlWrite::storageMode(StorageMode::Passive, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x10, 0x00, 0x01, 0x02, 0x00, 0x03, 0xE5, 0xC0 }));
+	CHECK(ControlWrite::storageMode(StorageMode::SelfUse, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x10, 0x00, 0x01, 0x02, 0x00, 0x00, 0xA5, 0xC1 }));
+	CHECK(ControlWrite::passiveTimeout(300, TimeoutAction::PreviousMode, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x84, 0x00, 0x02, 0x04, 0x01, 0x2C, 0x00, 0x01, 0x3B, 0x99 }));
+	CHECK(ControlWrite::passiveTimeout(0, TimeoutAction::Standby, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x84, 0x00, 0x02, 0x04, 0, 0, 0, 0, 0x3A, 0x6C }));
+	CHECK(ControlWrite::passiveTimeout(21600, TimeoutAction::Standby, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x84, 0x00, 0x02, 0x04, 0x54, 0x60, 0, 0, 0x2A, 0x42 }));
+	CHECK(ControlWrite::exportLimit(true, 20000, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x10, 0x23, 0x00, 0x02, 0x04, 0x00, 0x01, 0x00, 0xC8, 0x2C, 0x34 }));
+	CHECK(ControlWrite::exportLimit(false, 0, order));
+	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x10, 0x23, 0x00, 0x02, 0x04, 0, 0, 0, 0, 0x7C, 0x62 }));
+}
+
+static void writesHaveLimits()
+{
+	ControlWrite order;
+	CHECK(order.isEmpty());
+	CHECK(!ControlWrite::passiveWindow(-20001, 0, order) && !ControlWrite::passiveWindow(0, 20001, order));
+	CHECK(!ControlWrite::passiveWindow(1, 0, order) && !ControlWrite::passiveWindow(INT32_MIN, INT32_MAX, order));
+	CHECK(!ControlWrite::passiveWindow(20001, 20001, order) && !ControlWrite::passiveWindow(-20001, -20001, order));
+	for(int mode = 0; mode < 256; mode++)
+	{
+		const bool allowed = mode <= 4 || mode == 7;	// never off-grid or generator
+		ControlWrite made;
+		CHECK(ControlWrite::storageMode(static_cast<StorageMode>(mode), made) == allowed && made.isEmpty() == !allowed);
+	}
+	CHECK(!ControlWrite::passiveTimeout(1, TimeoutAction::Standby, order) && !ControlWrite::passiveTimeout(299, TimeoutAction::Standby, order));
+	CHECK(!ControlWrite::passiveTimeout(21601, TimeoutAction::Standby, order) && !ControlWrite::passiveTimeout(65535, TimeoutAction::Standby, order));
+	CHECK(!ControlWrite::passiveTimeout(300, static_cast<TimeoutAction>(2), order));
+	CHECK(!ControlWrite::exportLimit(true, -100, order) && !ControlWrite::exportLimit(true, 20100, order));
+	CHECK(!ControlWrite::exportLimit(true, 150, order) && !ControlWrite::exportLimit(true, 99, order));
+	CHECK(order.isEmpty());	// a refused value changes nothing
+	CHECK(ControlWrite::passiveWindow(-20000, 20000, order) && order.start() == 0x1187 && order.size() == 6);
+}
+
+// The other tests rely on the simulated inverter being strict
+static void simulatorIsStrict()
+{
+	SimulatedInverter inverter = sofar();
+	CHECK(inverter.answerWrite(withCrc({ 1, 0x10, 0x11, 0x87, 0, 4, 8, 0, 0, 0, 0, 0, 0, 0, 0 }))[1] == 0x90);
+	CHECK(inverter.answerWrite(withCrc({ 1, 0x10, 0x11, 0x04, 0, 1, 2, 0, 0 }))[1] == 0x90);
+	CHECK(inverter.answerWrite(withCrc({ 1, 0x10, 0x11, 0x10, 0, 1, 2, 0, 0 }))[1] == 0x10);
+	CHECK(inverter.answerWrite({ 1, 0x10, 0x11, 0x10, 0, 1, 2, 0, 0, 0, 0 }).empty());	// wrong checksum
+}
+
+// ---- Decisions, mostly the original test cases
+
+static void modesAndSettings()
+{
+	const BatteryMode modes[] = { BatteryMode::Monitor, BatteryMode::Auto, BatteryMode::BatterySaver, BatteryMode::Charge, BatteryMode::Standby };
+	for(const BatteryMode mode : modes)
+	{
+		BatteryMode back = BatteryMode::Monitor;
+		CHECK(parseMode(modeName(mode), back) && back == mode);
+	}
+	BatteryMode mode = BatteryMode::Charge;
+	for(const char* wrong : { "chargeX", "stop", "au", "", "Auto", " auto", "auto " })
+		CHECK(!parseMode(wrong, mode));
+	CHECK(!parseMode(nullptr, mode) && mode == BatteryMode::Charge);
+
+	BatteryWindow window = { 7, 7 };
+	ControlSettings settings = charging(3500);
+	settings.autoLimit = 8000;
+	CHECK(fixedWindow(settings, window) && window == (BatteryWindow{ 3500, 3500 }));
+	settings.mode = BatteryMode::Standby;
+	CHECK(fixedWindow(settings, window) && window == (BatteryWindow{ 0, 0 }));
+	settings.mode = BatteryMode::Auto;
+	CHECK(fixedWindow(settings, window) && window == (BatteryWindow{ -8000, 8000 }));
+	settings.mode = BatteryMode::BatterySaver;
+	CHECK(!fixedWindow(settings, window));
+	settings.mode = BatteryMode::Monitor;
+	CHECK(!fixedWindow(settings, window));
+}
+
+static void settingsHaveLimits()
+{
+	CHECK(ControlSettings().isValid() && !ControlSettings().enabled && ControlSettings().mode == BatteryMode::Monitor);
+	const auto valid = [](const std::function<void(ControlSettings&)>& change)
+	{
+		ControlSettings settings;
+		change(settings);
+		return settings.isValid();
+	};
+	CHECK(valid([](ControlSettings& s) { s.chargePower = 20000; }) && !valid([](ControlSettings& s) { s.chargePower = 20001; }));
+	CHECK(valid([](ControlSettings& s) { s.chargePower = -20000; }) && !valid([](ControlSettings& s) { s.chargePower = -20001; }));
+	CHECK(valid([](ControlSettings& s) { s.autoLimit = 100; }) && !valid([](ControlSettings& s) { s.autoLimit = 99; }));
+	CHECK(valid([](ControlSettings& s) { s.autoLimit = 20000; }) && !valid([](ControlSettings& s) { s.autoLimit = 20001; }));
+	CHECK(valid([](ControlSettings& s) { s.saverMaxPower = 2000; }) && !valid([](ControlSettings& s) { s.saverMaxPower = 20001; }));
+	CHECK(!valid([](ControlSettings& s) { s.saverMaxPower = -1; }) && !valid([](ControlSettings& s) { s.saverMaxPower = 1999; }));
+	CHECK(valid([](ControlSettings& s) { s.topUpPower = 0; }) && !valid([](ControlSettings& s) { s.topUpPower = -1; }));
+	CHECK(!valid([](ControlSettings& s) { s.topUpPower = 20001; }));
+	CHECK(valid([](ControlSettings& s) { s.chargeFloor = 95; s.chargeTarget = 100; }));
+	CHECK(!valid([](ControlSettings& s) { s.chargeFloor = 96; s.chargeTarget = 100; }));
+	CHECK(!valid([](ControlSettings& s) { s.chargeTarget = 101; }) && !valid([](ControlSettings& s) { s.chargeTarget = 64; }));
+	CHECK(valid([](ControlSettings& s) { s.chargeTarget = 65; }) && valid([](ControlSettings& s) { s.chargeFloor = 0; }));
+	CHECK(!valid([](ControlSettings& s) { s.mode = static_cast<BatteryMode>(5); }));
+}
+
+static void saverRules()
+{
+	CHECK(saver::followSurplus(500, -800, 20000) == 0 && saver::followSurplus(19900, 500, 20000) == 20000);
+	CHECK(saver::followSurplus(1000, 250, 20000) == 1250);
+
+	CHECK(!saver::isWorthWriting(1050, 1000) && saver::isWorthWriting(1150, 1000) && saver::isWorthWriting(850, 1000));
+	CHECK(saver::isWorthWriting(0, 50) && saver::isWorthWriting(50, 0) && !saver::isWorthWriting(0, 0) && !saver::isWorthWriting(1000, 1000));
+
+	const auto sample = [](int32_t grid, int32_t battery, double charge) { return BatterySample{ true, grid, battery, true, charge }; };
+	CHECK(!saver::ignoresWindow(sample(40, 1500, 60), 20000) && saver::ignoresWindow(sample(0, -450, 60), 20000));
+	CHECK(saver::ignoresWindow(sample(600, 0, 60), 20000) && !saver::ignoresWindow(sample(600, 0, 96), 20000));
+	CHECK(!saver::ignoresWindow(sample(300, 0, 60), 20000) && !saver::ignoresWindow(sample(0, -300, 60), 20000));
+	CHECK(!saver::ignoresWindow({ true, 600, 0, false, 0 }, 20000));	// perhaps it is full
+	CHECK(!saver::ignoresWindow(sample(600, 0, 60), 200));
+
+	const ControlSettings settings = settingsFor(BatteryMode::BatterySaver);
+	bool low = false;
+	const struct { double charge; bool expected; } steps[] = { { 75, false }, { 61, false }, { 60.5, false }, { 60, true }, { 61, true },
+		{ 84, true }, { 85, false }, { 84, false }, { 59, true } };
+	for(const auto& step : steps)
+	{
+		low = saver::shouldTopUp(low, true, step.charge, settings);
+		CHECK(low == step.expected);
+	}
+	CHECK(!saver::shouldTopUp(false, false, 0, settings) && saver::shouldTopUp(true, false, 100, settings));
+	CHECK(!saver::shouldTopUp(true, true, 50, saverOnly()));
+	CHECK(saver::takes(0, 0) && saver::takes(1000, 700) && !saver::takes(1000, 690) && saver::takes(10000, 9000) && !saver::takes(10000, 8900));
+}
+
+static void saverNeedsTenViolations()
+{
+	const ControlSettings settings = saverOnly();
+	const BatterySample bad = { true, 600, 0, true, 60 }, good = { true, 0, 600, true, 60 };
+	for(const Millis start : { Millis(0), Millis(0) - 20000 })
+	{
+		BatterySaver saver;
+		Millis now = start;
+		const auto look = [&](const BatterySample& sample, int seconds)
+		{
+			for(int i = 0; i < seconds; i++, now += Second)
+				saver.watch(settings, sample, true, false, now);
+		};
+		for(int i = 0; i < 100; i++, now += Second)	// the inverter does not have the window yet
+			saver.watch(settings, bad, false, false, now);
+		look(bad, 45);
+		look(good, 5);
+		look(bad, 45);	// nine new ones, each seen five times
+		CHECK(saver.strategy(settings) == SaverStrategy::Window);
+		look(bad, 1);
+		CHECK(saver.strategy(settings) == SaverStrategy::Loop && saver.window(settings) == (BatteryWindow{ 600, 600 }));
+		look({ true, 600, 0, true, 60 }, 30);		// more is pointless while the battery does not take it
+		look({ true, 600, 600, true, 60 }, 29);	// and the same surplus is not added again and again
+		CHECK(saver.window(settings) == (BatteryWindow{ 600, 600 }));
+		look({ true, 600, 600, true, 60 }, 1);
+		CHECK(saver.window(settings) == (BatteryWindow{ 1200, 1200 }));
+		look({ true, -1500, 1200, true, 60 }, 9);
+		CHECK(saver.window(settings) == (BatteryWindow{ 1200, 1200 }));	// not settled yet
+		look({ true, -1500, 1200, true, 60 }, 6);
+		CHECK(saver.window(settings) == (BatteryWindow{ 0, 0 }));		// stopping does not wait for the gap
+		look({ true, -300, 0, true, 60 }, 590);
+		CHECK(!saver.isIdle(settings));
+		look({ true, -300, 0, true, 60 }, 20);
+		CHECK(saver.isIdle(settings));
+		look(bad, 5);
+		CHECK(!saver.isIdle(settings) && saver.window(settings) == (BatteryWindow{ 600, 600 }));
+	}
+}
+
+static void loopSparesWrites()
+{
+	const ControlSettings settings = saverOnly();
+	BatterySaver saver;
+	Millis now = 0;
+	const auto look = [&](int32_t grid, bool sparing)
+	{
+		for(int i = 0; i < 70; i++, now += Second)
+			saver.watch(settings, { true, grid, saver.window(settings).highest, true, 60 }, true, sparing, now);
+		return saver.window(settings).highest;
+	};
+	saver.watch(settings, { true, 3000, 0, true, 60 }, true, false, now);	// what the loop will start from
+	CHECK(saver.useOtherWay(settings, now) && !saver.useOtherWay(settings, now));
+	CHECK(look(0, true) == 3000);
+	CHECK(look(500, true) == 3000);		// more has to wait
+	CHECK(look(-500, true) == 0);		// less means stopping
+	CHECK(look(5000, true) == 0);
+	CHECK(look(500, false) == 1000);	// two steps, a minute apart
+}
+
+using Step = WritePolicy::Step;
+
+static void writesOnlyOnChange()
+{
+	const BatteryWindow a = { 1000, 1000 }, b = { -3000, 5000 }, c = { -5000, 5000 };
+	WritePolicy policy;
+	policy.tick(1000);
+	CHECK(policy.next(a, 0, 1000) == Step::Go);
+	policy.sent(a);
+	policy.confirmed(1000);
+	CHECK(policy.next(a, 45000, 5000) == Step::Nothing && policy.next(a, 45000, 46000) == Step::Go);
+	CHECK(policy.next(c, 45000, 2000) == Step::Go);
+	policy.sent(c);
+	policy.confirmed(2000);
+	CHECK(policy.next(b, 0, 2000) == Step::Go);		// one side is enough
+	// Without a passive timeout the same window is never repeated
+	for(const Millis now : { Millis(2001), 24 * Hour, UINT32_MAX })
+		CHECK(policy.next(c, 0, now) == Step::Nothing);
+	WritePolicy wrapping;
+	wrapping.tick(UINT32_MAX - 10);
+	wrapping.sent(a);
+	wrapping.confirmed(UINT32_MAX - 10);
+	CHECK(wrapping.next(a, 45000, 5) == Step::Nothing && wrapping.next(a, 45000, 45000) == Step::Go);
+}
+
+static void refusalsCountPerWindow()
+{
+	const BatteryWindow a = { 1000, 1000 }, b = { 0, 0 };
+	WritePolicy policy;
+	policy.tick(0);
+	for(const BatteryWindow& window : { a, a, b, b })
+	{
+		policy.sent(window);
+		policy.refused(0);
+		CHECK(!policy.refusedTooOften());
+	}
+	CHECK(policy.next(b, 0, 9999) == Step::Later && policy.next(b, 0, 10000) == Step::Go);
+	policy.sent(b);
+	policy.refused(0);
+	CHECK(policy.refusedTooOften());
+}
+
+static void readableCopyMayLag()
+{
+	const BatteryWindow a = { 1000, 1000 }, b = { 0, 0 };
+	WritePolicy policy;
+	policy.tick(0);
+	policy.compare(a, &a, 0);
+	CHECK(policy.isInForce(a));
+	policy.sent(b);
+	policy.confirmed(0);
+	policy.restart();
+	policy.compare(a, &a, 60000);	// the inverter still shows what was there before b
+	CHECK(!policy.isInForce(a));
+	policy.restart();
+	policy.tick(WritePolicy::MirrorDelay);
+	policy.compare(a, &a, WritePolicy::MirrorDelay);
+	CHECK(policy.isInForce(a));
+}
+
+static void budgetCounts()
+{
+	for(const Millis start : { Millis(0), Millis(0) - Hour / 2, Millis(0) - 12 * Hour })
+	{
+		WriteBudget budget;
+		Millis now = start;
+		budget.tick(now);
+		for(size_t i = 0; i < WriteBudget::MostPerHour; i++, now += Minute)
+		{
+			CHECK(budget.allowsAnother());
+			budget.count(now);
+		}
+		CHECK(!budget.allowsAnother() && budget.lastHour() == 20);
+		budget.tick(start + Hour - 1);
+		CHECK(!budget.allowsAnother());
+		budget.tick(start + Hour);
+		CHECK(budget.allowsAnother() && budget.lastHour() == 19);
+		for(now = start + Hour + 20 * Minute; budget.lastDay() < 200; now += 5 * Minute)
+		{
+			budget.tick(now);
+			CHECK(budget.allowsAnother());
+			budget.count(now);
+		}
+		CHECK(!budget.allowsAnother() && budget.lastHour() <= 12 && budget.total() == 200);
+		budget.tick(start + 24 * Hour - 1);
+		CHECK(!budget.allowsAnother());		// all of them are less than a day old
+		budget.tick(start + 26 * Hour);
+		CHECK(budget.allowsAnother());
+	}
+}
+
+// ---- The whole chain
+
+static void neverWritesByDefault()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	for(int hour = 0; hour < 24; hour++)
+	{
+		ControlSettings settings;
+		settings.chargePower = hour * 500 - 6000;
+		settings.autoLimit = 1000 + hour * 100;
+		settings.saverMaxPower = 5000 + hour * 100;
+		settings.chargeFloor = static_cast<uint8_t>(hour * 3);
+		settings.topUpPower = hour * 100;
+		if(hour % 2)
+			settings.enabled = true;	// but monitoring
+		else
+			settings.mode = static_cast<BatteryMode>(hour / 2 % 5);	// but off
+		CHECK(settings.isValid());
+		bench.control.apply(settings);
+		inverter.setCharge(hour * 4);
+		inverter.setPower(hour % 3 * 1000 - 1000, hour % 5 * 1000 - 2000);
+		bench.run(Hour);
+		CHECK(bench.condition() == (hour % 2 ? Condition::Monitoring : Condition::Off));
+	}
+	CHECK(bench.monitor.link() == Link::Online);
+	CHECK(bench.writes() == 0 && bench.monitor.writes() == 0 && bench.control.report().writesSinceStart == 0);
+	SimulatedInverter untouched = sofar();
+	Bench second(untouched);	// and without any call of apply()
+	second.run(10 * Minute);
+	CHECK(second.writes() == 0 && second.condition() == Condition::Off);
+}
+
+static void eachModeWritesOnce()
+{
+	ControlSettings limited = settingsFor(BatteryMode::Auto);
+	limited.autoLimit = 8000;
+	const struct { ControlSettings settings; int32_t lowest, highest; } cases[] = {
+		{ settingsFor(BatteryMode::Auto), -16384, 16384 }, { limited, -8000, 8000 }, { settingsFor(BatteryMode::Standby), 0, 0 },
+		{ charging(2500), 2500, 2500 }, { charging(-3000), -3000, -3000 }, { settingsFor(BatteryMode::BatterySaver), 0, 20000 },
+		{ saverOnly(), 0, 20000 } };
+	for(const auto& item : cases)
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.mirrorDelay = 5 * Minute;
+		Bench bench(inverter);
+		bench.control.apply(item.settings);
+		CHECK(bench.writes() == 0);
+		bench.run(2 * Hour);
+		CHECK(bench.writes() == 1 && bench.last().is(item.lowest, item.highest) && bench.condition() == Condition::Active);
+		const ControlReport report = bench.control.report();
+		CHECK(report.hasWindow && report.window == (BatteryWindow{ item.lowest, item.highest }) && report.hasConfirmed);
+		CHECK(report.lastWrite == WriteState::Confirmed && report.writesSinceStart == 1 && report.writesLastHour == 0);
+
+		// The same command again and again, as a retained MQTT message does
+		for(int i = 0; i < 50; i++)
+		{
+			bench.control.apply(item.settings);
+			bench.run(3 * Second);
+		}
+		CHECK(bench.writes() == 1);
+
+		// A restarted logger finds it in the inverter
+		Bench again(inverter);
+		again.control.apply(item.settings);
+		again.run(Hour);
+		CHECK(again.writes() == 1 && again.condition() == Condition::Active && !again.control.report().hasConfirmed);
+	}
+}
+
+static void turningOffWritesNothing()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Minute);
+	CHECK(bench.writes() == 1);
+	for(const bool enabled : { false, true })
+	{
+		ControlSettings settings = settingsFor(BatteryMode::Monitor);
+		settings.enabled = enabled;
+		bench.control.apply(settings);
+		bench.run(Hour);
+		const ControlReport report = bench.control.report();
+		CHECK(bench.writes() == 1 && !report.hasWindow && report.hasConfirmed && report.confirmed == (BatteryWindow{ 0, 0 }));
+		CHECK(strstr(describe(report.condition), "stays in force"));
+	}
+	bench.control.apply(settingsFor(BatteryMode::Standby));	// still there
+	bench.run(Minute);
+	CHECK(bench.writes() == 1 && bench.condition() == Condition::Active);
+	// Something else took over while this was off
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	bench.run(Minute);
+	inverter.setWindow(-5000, 5000);
+	bench.run(Minute);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Minute);
+	CHECK(bench.writes() == 2 && bench.last().is(0, 0));
+}
+
+static void turningOffTakesBackAnUnsentWrite()
+{
+	SimulatedInverter inverter = sofar();
+	Monitor monitor(inverter, detectableProfiles());
+	Millis now = 0;
+	monitor.start(now);
+	for(; now < 60000; now += 25)
+		monitor.tick(now);
+	CHECK(monitor.link() == Link::Online && !monitor.cancelWrite());
+	ControlWrite write;
+	CHECK(ControlWrite::passiveWindow(0, 0, write) && monitor.requestWrite(write));
+	CHECK(monitor.cancelWrite() && monitor.writeState() == WriteState::Idle);
+	const uint32_t before = monitor.writes();
+	for(const Millis end = now + 5000; now < end; now += 25)
+		monitor.tick(now);
+	CHECK(monitor.writes() == before);
+}
+
+static void wrongSettingsAreRefused()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(charging(20001));
+	CHECK(!bench.control.settings().enabled);
+	bench.control.apply(charging(1000));
+	bench.run(Minute);
+	bench.control.apply(charging(-99999));
+	CHECK(bench.control.settings().chargePower == 1000);
+	bench.run(10 * Minute);
+	CHECK(bench.writes() == 1 && bench.last().is(1000, 1000));
+	ControlSettings off = charging(99999);	// "off" counts, whatever the numbers next to it
+	off.enabled = false;
+	bench.control.apply(off);
+	CHECK(!bench.control.settings().enabled && bench.control.settings().chargePower == 1000);
+	bench.run(Minute);
+	CHECK(bench.condition() == Condition::Off && bench.writes() == 1);
+}
+
+static void onlyInPassiveMode()
+{
+	for(const uint16_t mode : std::vector<uint16_t>{ 0, 1, 2, 4, 5, 6, 7, 9 })
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.set(0x1110, { mode });
+		Bench bench(inverter);
+		for(const BatteryMode wanted : { BatteryMode::Auto, BatteryMode::Standby, BatteryMode::BatterySaver })
+		{
+			bench.control.apply(settingsFor(wanted));
+			bench.run(5 * Minute);
+			CHECK(bench.writes() == 0 && bench.condition() == Condition::NotPassive && !bench.control.report().hasWindow);
+		}
+	}
+	SimulatedInverter inverter = sofar();
+	inverter.refusedReads = { 0x1110 };
+	Bench unknown(inverter);
+	unknown.control.apply(settingsFor(BatteryMode::Standby));
+	unknown.run(10 * Minute);
+	CHECK(unknown.writes() == 0 && unknown.condition() == Condition::WaitingForInverter);
+
+	inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Minute);
+	CHECK(bench.writes() == 1);
+	inverter.set(0x1110, { 0 });	// the owner changed it in the inverter's menu
+	bench.run(Minute);
+	bench.control.apply(charging(500));
+	bench.run(10 * Minute);
+	CHECK(bench.writes() == 1 && bench.condition() == Condition::NotPassive);
+	inverter.set(0x1110, { 3 });
+	bench.run(Minute);
+	CHECK(bench.writes() == 2 && bench.last().is(500, 500) && bench.condition() == Condition::Active);
+}
+
+static void onlyForRecognisedSofars()
+{
+	SimulatedInverter other = deye(), silent = sofar(), strange = sofar();
+	silent.on = false;
+	strange.set(0x0404, { 77 });
+	const struct { SimulatedInverter* inverter; Condition condition; } cases[] = {
+		{ &other, Condition::NotSupported }, { &silent, Condition::WaitingForInverter }, { &strange, Condition::WaitingForInverter } };
+	for(const auto& item : cases)
+		for(const BatteryMode mode : { BatteryMode::Auto, BatteryMode::Standby, BatteryMode::BatterySaver, BatteryMode::Charge })
+		{
+			Bench bench(*item.inverter);
+			bench.control.apply(settingsFor(mode));
+			bench.run(5 * Minute);
+			CHECK(bench.writes() == 0 && bench.monitor.writes() == 0 && bench.condition() == item.condition);
+		}
+	Bench bench(other);
+	bench.run(Minute);
+	CHECK(bench.monitor.link() == Link::Online && !strcmp(bench.monitor.profile()->id(), "deye-3p-lv"));
+}
+
+// The owner fixed the model. Reading goes by that, but writing needs an inverter that looks like it.
+static void modelFixedByHand()
+{
+	const Profile* const g3 = findProfile(allProfiles(), "sofar-g3");
+	{
+		SimulatedInverter inverter = sofar();
+		Bench bench(inverter);
+		bench.monitor.choose(g3, bench.now);
+		bench.control.apply(settingsFor(BatteryMode::Standby));
+		bench.run(Minute);
+		CHECK(bench.monitor.isRecognised() && bench.writes() == 1 && bench.condition() == Condition::Active);
+		// Another inverter on the same plug
+		inverter.on = false;
+		bench.run(Minute);
+		CHECK(!bench.monitor.isRecognised() && bench.monitor.choice() == g3);
+		inverter.registers = deye().registers;
+		inverter.on = true;
+		bench.control.apply(charging(500));
+		bench.run(Hour);
+		CHECK(bench.monitor.link() == Link::Online && bench.writes() == 1 && bench.condition() == Condition::NotRecognised);
+	}
+	SimulatedInverter other = deye(), noSerial = sofar(), noState = sofar(), strange = sofar();
+	noSerial.set(0x0445, std::vector<uint16_t>(8, 0));
+	noState.refusedReads = { 0x0404 };	// only half of the fingerprint
+	strange.set(0x0404, { 77 });
+	for(SimulatedInverter* inverter : { &other, &noSerial, &noState, &strange })
+	{
+		Bench bench(*inverter);
+		bench.monitor.choose(g3, bench.now);
+		ControlWrite order;
+		for(const BatteryMode mode : { BatteryMode::Auto, BatteryMode::Charge, BatteryMode::Standby, BatteryMode::BatterySaver })
+		{
+			bench.control.apply(settingsFor(mode));
+			bench.run(10 * Minute);
+			CHECK(bench.monitor.link() == Link::Online && !bench.monitor.isRecognised() && bench.condition() == Condition::NotRecognised);
+			CHECK(!bench.storage.request(StorageMode::SelfUse));
+			CHECK(ControlWrite::passiveWindow(0, 0, order) && !bench.monitor.requestWrite(order));	// not even directly
+		}
+		CHECK(bench.writes() == 0 && bench.monitor.writes() == 0);
+	}
+}
+
+static void fixedModelStaysFixed()
+{
+	const Profile* const g3 = findProfile(allProfiles(), "sofar-g3");
+	SimulatedInverter inverter = deye();
+	inverter.on = false;
+	Bench bench(inverter);
+	bench.monitor.choose(g3, bench.now);
+	bench.run(3 * Hour);
+	CHECK(bench.monitor.link() == Link::Silent && bench.monitor.choice() == g3 && !bench.monitor.profile());
+	inverter = sofar();
+	bench.run(2 * Minute);
+	CHECK(bench.monitor.link() == Link::Online && bench.monitor.profile() == g3);
+}
+
+static std::string storedChoice(const Profile* choice)
+{
+	char buffer[LongestLine];
+	Text text(buffer, sizeof(buffer));
+	writeChoice(choice, text);
+	CHECK(text.fits());
+	return buffer;
+}
+
+static void storedModelIsStrict()
+{
+	const Profile* const g3 = findProfile(allProfiles(), "sofar-g3");
+	const Profile* choice = g3;
+	CHECK(parseChoice(storedChoice(nullptr).c_str(), allProfiles(), choice) && !choice);
+	for(const Profile* profile : allProfiles())
+		CHECK(parseChoice(storedChoice(profile).c_str(), allProfiles(), choice) && choice == profile);
+	const std::string line = storedChoice(g3);
+	CHECK(line.find("1 sofar-g3 ") == 0 && line.back() == '\n');
+	const auto isRefused = [&](const std::string& text)
+	{
+		choice = g3;
+		return !parseChoice(text.c_str(), allProfiles(), choice) && !choice;
+	};
+	for(size_t length = 0; length < line.size(); length++)
+		CHECK(isRefused(line.substr(0, length)));
+	for(size_t i = 0; i < line.size(); i++)
+		for(int value = 1; value < 256; value++)
+		{
+			std::string damaged = line;
+			damaged[i] = static_cast<char>(value);
+			CHECK(damaged == line || isRefused(damaged));
+		}
+	CHECK(isRefused(line + line) && isRefused(std::string(5000, '1')) && isRefused("sofar-g3") && isRefused("1 sofar-g3\n"));
+	CHECK(!parseChoice(line.c_str(), ProfileList(), choice) && !choice);	// a model this firmware does not know
+}
+
+static void waitsForTheWindow()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.refusedReads = { 0x1187 };
+	Bench bench(inverter);
+	bench.run(20 * Second);
+	CHECK(bench.monitor.link() == Link::Online);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(58 * Second);
+	CHECK(bench.writes() == 0 && bench.condition() == Condition::WaitingForInverter);
+	bench.run(5 * Second);
+	CHECK(bench.writes() == 1 && bench.condition() == Condition::Active);
+}
+
+static void changingModesWritesOnceEach()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.mirrorDelay = 5 * Minute;
+	Bench bench(inverter);
+	const auto change = [&](const ControlSettings& settings, int32_t lowest, int32_t highest)
+	{
+		const size_t before = bench.writes();
+		bench.control.apply(settings);
+		bench.run(2 * Minute);
+		CHECK(bench.writes() == before + 1 && bench.last().is(lowest, highest) && bench.condition() == Condition::Active);
+	};
+	change(saverOnly(), 0, 20000);
+	change(charging(2500), 2500, 2500);		// not 0 W in between
+	change(settingsFor(BatteryMode::BatterySaver), 0, 20000);
+	change(settingsFor(BatteryMode::Auto), -16384, 16384);
+	ControlSettings smaller = saverOnly();
+	smaller.saverMaxPower = 6000;
+	change(smaller, 0, 6000);
+	smaller.saverMaxPower = 5000;
+	change(smaller, 0, 5000);
+	bench.run(Hour);
+	CHECK(bench.writes() == 6);
+}
+
+static void linkRecovery()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Auto));
+	bench.run(Minute);
+	CHECK(bench.writes() == 1);
+	const auto night = [&]()
+	{
+		inverter.on = false;
+		bench.run(20 * Minute);
+		CHECK(bench.condition() == Condition::WaitingForInverter);
+		inverter.on = true;
+		bench.run(3 * Minute);
+		CHECK(bench.condition() == Condition::Active);
+	};
+	night();
+	CHECK(bench.writes() == 1);		// it kept the window
+	inverter.on = false;
+	inverter.setWindow(0, 0);		// it forgot the window
+	night();
+	CHECK(bench.writes() == 2 && bench.last().is(-16384, 16384));
+	bench.run(Hour);
+	CHECK(bench.writes() == 2);
+	// Still showing the window from before, minutes after a change
+	inverter.mirrorDelay = 5 * Minute;
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(10 * Second);
+	CHECK(bench.writes() == 3);
+	inverter.on = false;
+	bench.run(20 * Second);
+	bench.control.apply(settingsFor(BatteryMode::Auto));
+	inverter.on = true;
+	bench.run(Minute);
+	CHECK(bench.writes() == 4 && bench.last().is(-16384, 16384));
+}
+
+static void unknownChargeDecidesNothing()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.set(0x0604, { 0, 0, 0, 0, 0 });	// no battery answers, and its charge reads 0
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::BatterySaver));
+	bench.run(Hour);
+	CHECK(bench.writes() == 0 && bench.condition() == Condition::WaitingForInverter);
+	inverter.set(0x0604, { 5120, 0, 0, 25, 70 });
+	bench.run(Minute);
+	CHECK(bench.writes() == 1 && bench.last().is(0, 20000));
+	inverter.set(0x0604, { 0, 0, 0, 0, 0 });
+	bench.run(Hour);
+	CHECK(bench.writes() == 1 && bench.strategy() == SaverStrategy::Window);
+	inverter.set(0x0604, { 5120, 0, 0, 25, 50 });
+	bench.run(Minute);
+	CHECK(bench.writes() == 2 && bench.last().is(2000, 20000) && bench.strategy() == SaverStrategy::TopUp);
+	inverter.set(0x0604, { 0, 0, 0, 0, 0 });	// and does not end one either
+	bench.run(Hour);
+	CHECK(bench.writes() == 2 && bench.strategy() == SaverStrategy::TopUp);
+	inverter.set(0x0604, { 5120, 0, 0, 25, 101 });	// nonsense
+	bench.run(Hour);
+	CHECK(bench.writes() == 2);
+}
+
+static void topUpFromFloorToTarget()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::BatterySaver));
+	const auto at = [&](int charge, size_t writes, int32_t lowest, SaverStrategy strategy)
+	{
+		inverter.setCharge(charge);
+		bench.run(Minute);
+		CHECK(bench.writes() == writes && bench.last().is(lowest, 20000) && bench.strategy() == strategy);
+	};
+	at(75, 1, 0, SaverStrategy::Window);
+	at(61, 1, 0, SaverStrategy::Window);
+	at(60, 2, 2000, SaverStrategy::TopUp);
+	at(70, 2, 2000, SaverStrategy::TopUp);
+	at(84, 2, 2000, SaverStrategy::TopUp);
+	at(85, 3, 0, SaverStrategy::Window);
+	at(80, 3, 0, SaverStrategy::Window);
+	// New limits count at once
+	ControlSettings settings = settingsFor(BatteryMode::BatterySaver);
+	settings.chargeFloor = 80;
+	settings.chargeTarget = 90;
+	settings.topUpPower = 3000;
+	bench.control.apply(settings);
+	at(80, 4, 3000, SaverStrategy::TopUp);
+	settings.topUpPower = 0;	// from the sun only
+	bench.control.apply(settings);
+	at(80, 5, 0, SaverStrategy::Window);
+	// Two batteries count with their average
+	inverter.set(0x060B, { 5120, 0, 0, 25, 99 });
+	bench.run(Minute);
+	settings.topUpPower = 1000;
+	settings.chargeTarget = 89;
+	bench.control.apply(settings);
+	at(81, 5, 0, SaverStrategy::Window);
+	at(60, 6, 1000, SaverStrategy::TopUp);
+}
+
+static void topUpWithFixedPower()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.refuseWindows = true;
+	inverter.setCharge(58);
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::BatterySaver));
+	bench.run(2 * Minute);
+	CHECK(bench.writes() == 4 && bench.last().is(2000, 2000) && bench.condition() == Condition::Active);
+	CHECK(bench.strategy() == SaverStrategy::TopUp && bench.control.report().reason == Reason::None);
+}
+
+static void refusedWindowStartsTheLoop()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.refuseWindows = true;
+	inverter.setPower(600, 0);
+	Bench bench(inverter);
+	bench.control.apply(saverOnly());
+	bench.run(40 * Second);
+	CHECK(bench.writes() == 4 && bench.last().is(600, 600) && bench.strategy() == SaverStrategy::Loop);
+	for(size_t i = 0; i < 3 && i < bench.writes(); i++)
+		CHECK(inverter.writes[i].is(0, 20000));
+	bench.control.apply(charging(2500));
+	bench.run(Minute);
+	CHECK(bench.writes() == 5 && bench.last().is(2500, 2500));
+}
+
+static void ignoredWindowStartsTheLoop()
+{
+	for(const bool discharging : { false, true })
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.setPower(discharging ? 0 : 600, discharging ? -500 : 0);
+		Bench bench(inverter);
+		bench.control.apply(saverOnly());
+		bench.run(40 * Second);
+		CHECK(bench.writes() == 1 && bench.last().is(0, 20000) && bench.strategy() == SaverStrategy::Window);
+		bench.run(40 * Second);
+		CHECK(bench.writes() == 2 && bench.strategy() == SaverStrategy::Loop);
+		CHECK(discharging ? bench.last().is(0, 0) : bench.last().is(600, 600));
+	}
+	SimulatedInverter full = sofar();
+	full.setCharge(97);
+	full.setPower(600, 0);
+	Bench bench(full);
+	bench.control.apply(saverOnly());
+	bench.run(Hour);
+	CHECK(bench.writes() == 1 && bench.strategy() == SaverStrategy::Window);
+}
+
+static void refusedThreeTimesStops()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.refuseAll = true;
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Hour);
+	CHECK(bench.writes() == 3 && bench.condition() == Condition::Stopped && bench.control.report().reason == Reason::Refused);
+	CHECK(bench.control.report().lastWrite == WriteState::Refused && strstr(describe(Reason::Refused), "refused"));
+	inverter.refuseAll = false;
+	bench.run(Hour);
+	CHECK(bench.writes() == 3);
+	bench.control.apply(settingsFor(BatteryMode::Standby));		// the same settings again are enough
+	bench.run(Minute);
+	CHECK(bench.writes() == 4 && bench.condition() == Condition::Active);
+
+	inverter.setPower(600, 0);
+	bench.run(Minute);
+	inverter.refuseAll = true;	// the saver tries its window, then a fixed power
+	bench.control.apply(saverOnly());
+	bench.run(Hour);
+	CHECK(bench.writes() == 10 && bench.condition() == Condition::Stopped);
+}
+
+static void lostRepliesHaveLimits()
+{
+	for(const bool carriedOut : { true, false })
+	{
+		SimulatedInverter inverter = sofar();
+		(carriedOut ? inverter.loseReplies : inverter.loseRequests) = 1000;
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Standby));
+		bench.run(2 * Hour);
+		CHECK(bench.monitor.link() == Link::Online);
+		CHECK(bench.writes() == 5 && bench.condition() == Condition::Stopped && bench.control.report().reason == Reason::NoAnswer);
+		CHECK(bench.control.report().lastWrite == WriteState::Unconfirmed && !bench.control.report().hasConfirmed);
+		const uint64_t gaps[] = { 5000, 10000, 20000, 40000 };
+		for(size_t i = 0; i < 4 && i + 1 < bench.writes(); i++)
+		{
+			const uint64_t gap = inverter.writes[i + 1].at - inverter.writes[i].at;
+			CHECK(gap >= gaps[i] && gap <= gaps[i] + 3500);
+		}
+		inverter.loseReplies = inverter.loseRequests = 0;
+		inverter.on = false;
+		bench.run(5 * Minute);
+		inverter.on = true;
+		bench.run(5 * Minute);
+		CHECK(bench.writes() == (carriedOut ? 5u : 6u) && bench.condition() == Condition::Active);	// it finds the window there, or not
+	}
+	for(const int lost : { 1, 4 })
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.loseRequests = lost;
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Standby));
+		bench.run(10 * Minute);
+		CHECK(bench.writes() == static_cast<size_t>(lost) + 1 && bench.condition() == Condition::Active);
+		bench.control.apply(charging(100));
+		bench.run(10 * Minute);
+		CHECK(bench.writes() == static_cast<size_t>(lost) + 2);
+	}
+}
+
+// Neither the same command over and over nor new measurements start the tries again
+static void retriesAreNotRestarted()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.loseReplies = 1000;
+	Bench bench(inverter);
+	for(int i = 0; i < 30; i++)
+	{
+		bench.control.apply(settingsFor(BatteryMode::Standby));
+		bench.run(2 * Second);
+	}
+	CHECK(bench.writes() == 4);	// the fifth comes after 80 seconds
+
+	SimulatedInverter loop = sofar();
+	loop.refuseWindows = true;
+	loop.setPower(600, 0);
+	Bench second(loop);
+	second.control.apply(saverOnly());
+	second.run(Minute);
+	CHECK(second.writes() == 4 && second.last().is(600, 600));
+	loop.loseReplies = 1000;
+	for(int i = 0; i < 100; i++)
+	{
+		loop.setPower(i ? 1000 : -2000, 600);
+		second.run(7 * Second);
+	}
+	CHECK(second.writes() == 9 && second.control.report().reason == Reason::NoAnswer);
+	for(size_t i = 4; i < second.writes(); i++)
+		CHECK(loop.writes[i].values == loop.writes[4].values);
+}
+
+// Clouds every other minute must not use up the writes and stop everything
+static void nervousLoopSlowsDown()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.living = true;
+	inverter.refuseWindows = true;
+	inverter.capacity = 1000000;
+	inverter.sun = [](double hour) { return static_cast<int>(hour * 60) % 4 < 2 ? 6000.0 : 300.0; };
+	inverter.use = [](double) { return 500.0; };
+	Bench bench(inverter);
+	bench.control.apply(saverOnly());
+	for(int hour = 0; hour < 30; hour++)
+	{
+		bench.run(Hour);
+		CHECK(bench.condition() == Condition::Active && bench.control.report().writesLastHour <= 12);
+	}
+	printf("software loop with clouds every other minute: %zu writes in 30 hours\n", bench.writes());
+	CHECK(bench.writes() > 100 && bench.writes() <= 200);
+}
+
+// Back to the window before, while nobody knows whether the change arrived
+static void lostReplyThenBack()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Minute);
+	inverter.loseReplies = 1;
+	bench.control.apply(charging(3000));
+	bench.run(3 * Second);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Minute);
+	CHECK(bench.writes() == 3 && bench.last().is(0, 0) && inverter.highest == 0);
+}
+
+static void lateReplies()
+{
+	for(const Millis lateness : { Millis(700), Millis(1500), Millis(4000) })
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.answerLate = 1;
+		inverter.lateness = lateness;
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Standby));
+		bench.run(10 * Minute);
+		CHECK(bench.writes() == (lateness < ModbusClient::Timeout ? 1u : 2u) && bench.condition() == Condition::Active);
+		CHECK(bench.monitor.link() == Link::Online);
+	}
+}
+
+static void inverterDisappearsDuringAWrite()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.run(Minute);
+	inverter.loseReplies = 1;
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	while(!bench.writes())
+		bench.run(Second);
+	inverter.on = false;
+	bench.run(Hour);
+	CHECK(bench.writes() == 1 && bench.condition() == Condition::WaitingForInverter);
+	inverter.on = true;
+	bench.run(5 * Minute);
+	CHECK(bench.writes() == 1 && bench.condition() == Condition::Active);
+	// Turned off with a write handed over but not sent: it is taken back
+	bench.control.apply(charging(100));
+	bench.run(Second);
+	bench.control.apply(ControlSettings());
+	bench.run(Hour);
+	CHECK(bench.writes() == 1 && bench.condition() == Condition::Off);
+}
+
+// Something keeps changing the settings, such as a bad automation
+static void tooManyWritesStop()
+{
+	const struct { Millis every; Millis until; Millis window; size_t most; } cases[] = {
+		{ 20 * Second, 3 * Hour, Hour, 20 }, { 5 * Minute, 30 * Hour, 24 * Hour, 200 } };
+	for(const auto& item : cases)
+	{
+		SimulatedInverter inverter = sofar();
+		Bench bench(inverter);
+		bench.run(Minute);
+		bool stopped = false;
+		for(Millis time = 0; time < item.until; time += item.every)
+		{
+			bench.control.apply(charging(bench.control.settings().chargePower == 500 ? 1000 : 500));
+			bench.run(item.every);
+			const ControlReport report = bench.control.report();
+			CHECK(report.writesLastHour <= 20);
+			stopped = stopped || (report.condition == Condition::Stopped && report.reason == Reason::TooManyWrites);
+		}
+		CHECK(stopped);
+		size_t most = 0;
+		for(size_t first = 0, end = 0; end < bench.writes(); end++)
+		{
+			while(inverter.writes[end].at - inverter.writes[first].at + 2 * Second >= item.window)	// some wait longer for their turn
+				first++;
+			most = end - first + 1 > most ? end - first + 1 : most;
+		}
+		CHECK(most == item.most);
+	}
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.run(Minute);
+	for(int i = 0; i < 21; i++)
+	{
+		bench.control.apply(charging(100 + i));
+		bench.run(10 * Second);
+	}
+	CHECK(bench.writes() == 20 && bench.condition() == Condition::Stopped);
+	bench.run(5 * Hour);
+	CHECK(bench.writes() == 20 && bench.condition() == Condition::Stopped);	// also when there would be room again
+	bench.control.apply(charging(120));
+	bench.run(Minute);
+	CHECK(bench.writes() == 21 && bench.condition() == Condition::Active);
+}
+
+// The Sofar profile, which also reads the passive timeout
+class SofarWithTimeout final : public Profile
+{
+public:
+	const char* id() const override { return "sofar-g3"; }
+	const char* name() const override { return sofar.name(); }
+	Span<RegisterRange> fingerprint() const override { return sofar.fingerprint(); }
+	bool recognise(const RegisterStore& registers, Identity& identity) const override { return sofar.recognise(registers, identity); }
+	Span<Block> blocks() const override
+	{
+		static const Block Blocks[] = {
+			{ { FunctionCode::ReadHolding, 0x0484, 44 }, Period::Fast, 0 },
+			{ { FunctionCode::ReadHolding, 0x0604, 14 }, Period::Fast, 0 },
+			{ { FunctionCode::ReadHolding, 0x1110, 1 }, Period::Slow, 0 },
+			{ { FunctionCode::ReadHolding, 0x1184, 2 }, Period::Slow, 0 },
+			{ { FunctionCode::ReadHolding, 0x1187, 6 }, Period::Slow, 0 },
+		};
+		return Blocks;
+	}
+	Span<Sensor> sensors() const override { return sofar.sensors(); }
+	void readStatus(const RegisterStore& registers, Status& status) const override { sofar.readStatus(registers, status); }
+	bool takesControl() const override { return true; }
+
+private:
+	SofarG3 sofar;
+};
+
+static const SofarWithTimeout withTimeout;
+static const Profile* const OnlyWithTimeout[] = { &withTimeout };
+
+static void repeatsWithinThePassiveTimeout()
+{
+	const struct { uint16_t seconds; size_t writes; } cases[] = { { 0, 1 }, { 3600, 9 }, { 21600, 2 } };
+	for(const auto& item : cases)
+		for(const Millis start : { Millis(0), Millis(0) - 2 * Hour })
+		{
+			SimulatedInverter inverter = sofar();
+			inverter.set(0x1184, { item.seconds });
+			Bench bench(inverter, start, OnlyWithTimeout);
+			bench.control.apply(settingsFor(BatteryMode::Standby));
+			bench.run(4 * Hour + 20 * Minute);
+			CHECK(bench.writes() == item.writes && bench.condition() == Condition::Active);
+			for(size_t i = 1; i < bench.writes(); i++)
+				CHECK(inverter.writes[i].at - inverter.writes[i - 1].at < item.seconds * 600ull);
+		}
+	// The shortest timeout needs 24 writes an hour, which is more than the limit allows
+	SimulatedInverter inverter = sofar();
+	inverter.set(0x1184, { 300 });
+	Bench bench(inverter, 0, OnlyWithTimeout);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(2 * Hour);
+	CHECK(bench.writes() == 20 && bench.control.report().reason == Reason::TooManyWrites);
+	// In the loop, 0 W is repeated for ten minutes only
+	SimulatedInverter night = sofar();
+	night.set(0x1184, { 600 });
+	night.refuseWindows = true;
+	night.setPower(-400, 0);
+	Bench loop(night, 0, OnlyWithTimeout);
+	loop.control.apply(saverOnly());
+	loop.run(3 * Hour);
+	CHECK(loop.strategy() == SaverStrategy::Loop && loop.writes() >= 4 && loop.writes() <= 6 && loop.last().is(0, 0));
+}
+
+// A sunny day with passing clouds, and a kettle now and then
+static double sunnyDay(double hour)
+{
+	const double day = hour - 24 * static_cast<int>(hour / 24);
+	if(day < 6 || day > 20)
+		return 0;
+	const double half = (day - 13) / 7, clear = 9000 * (1 - half * half);
+	const int minute = static_cast<int>(day * 60);
+	return minute % 47 < 6 ? clear * 0.25 : clear;
+}
+
+static double busyHouse(double hour)
+{
+	const int minute = static_cast<int>(hour * 60);
+	return 450 + (minute % 40 < 15 ? 150 : 0) + (minute % 173 < 4 ? 2100 : 0) + (minute % 7) * 20;
+}
+
+struct Day { size_t writes; double charge; ControlReport report; };
+
+static Day liveADay(SimulatedInverter::Obeys obeys, bool refuseWindows, const ControlSettings& settings, double charge, Millis start)
+{
+	SimulatedInverter inverter = sofar();
+	inverter.living = true;
+	inverter.obeys = obeys;
+	inverter.refuseWindows = refuseWindows;
+	inverter.mirrorDelay = 3 * Minute;
+	inverter.sun = sunnyDay;
+	inverter.use = busyHouse;
+	inverter.setCharge(static_cast<int>(charge));
+	Bench bench(inverter, start);
+	bench.control.apply(settings);
+	size_t withoutConfirmation = 0;
+	for(int minute = 0; minute < 24 * 60; minute++)
+	{
+		bench.run(Minute);
+		withoutConfirmation += bench.condition() != Condition::Active;
+		CHECK(bench.condition() != Condition::Stopped);
+		CHECK(inverter.battery > -1);
+	}
+	CHECK(withoutConfirmation < 30);
+	if(getenv("SHOW_WRITES"))
+		for(const RecordedWrite& write : inverter.writes)
+			printf("  %6.3f h: %d to %d W\n", static_cast<double>(write.at) / Hour, write.lowest(), write.highest());
+	return { bench.writes(), inverter.charge, bench.control.report() };
+}
+
+static void wholeDays()
+{
+	using Obeys = SimulatedInverter::Obeys;
+	const ControlSettings saver = settingsFor(BatteryMode::BatterySaver);
+	Day day = liveADay(Obeys::All, false, saver, 70, 0);
+	printf("battery saver, a day: %zu writes, charge 70%% -> %.0f%%\n", day.writes, day.charge);
+	CHECK(day.writes == 1 && day.charge > 95 && day.report.strategy == SaverStrategy::Window);
+	day = liveADay(Obeys::All, false, saver, 70, Millis(0) - 12 * Hour);
+	printf("battery saver, a day with the clock wrapping at noon: %zu writes\n", day.writes);
+	CHECK(day.writes == 1);
+	day = liveADay(Obeys::All, false, saver, 55, 0);
+	printf("battery saver, a day that starts with a top-up: %zu writes, charge 55%% -> %.0f%%\n", day.writes, day.charge);
+	CHECK(day.writes == 2 && day.charge > 95);	// the top-up and the end of it
+	day = liveADay(Obeys::Nothing, false, saver, 65, 0);
+	printf("inverter that confirms and does nothing, a day: %zu writes\n", day.writes);
+	CHECK(day.writes <= 20);
+	for(const bool refuse : { false, true })
+		for(const Millis start : { Millis(0), Millis(0) - 12 * Hour })
+		{
+			day = liveADay(Obeys::OnlyFixedPower, refuse, saver, 20 + 45, start);
+			printf("software loop, inverter %s the window, a day%s: %zu writes, charge 65%% -> %.0f%%\n", refuse ? "refuses" : "ignores",
+				start ? " with the clock wrapping" : "", day.writes, day.charge);
+			CHECK(day.report.strategy == SaverStrategy::Loop && day.writes <= 150 && day.charge > 85);
+		}
+}
+
+static void clockWrapsInEveryMode()
+{
+	for(const BatteryMode mode : { BatteryMode::Auto, BatteryMode::Standby, BatteryMode::BatterySaver })
+		for(const Millis before : { 5 * Second, 30 * Second, 90 * Second, 15 * Minute })
+		{
+			SimulatedInverter inverter = sofar();
+			inverter.loseReplies = 2;
+			Bench bench(inverter, Millis(0) - before);
+			bench.control.apply(settingsFor(mode));
+			bench.run(2 * Hour);
+			CHECK(bench.writes() == 3 && bench.condition() == Condition::Active && bench.monitor.link() == Link::Online);
+		}
+}
+
+static void everythingHasText()
+{
+	for(int i = 0; i <= static_cast<int>(Condition::Stopped); i++)
+		CHECK(strlen(describe(static_cast<Condition>(i))) > 5);
+	for(int i = 1; i <= static_cast<int>(Reason::TooManyWrites); i++)
+		CHECK(strlen(describe(static_cast<Reason>(i))) > 5);
+	CHECK(!strcmp(strategyName(SaverStrategy::None), "none") && !strcmp(strategyName(SaverStrategy::TopUp), "topup"));
+	CHECK(!strcmp(strategyName(SaverStrategy::Window), "window") && !strcmp(strategyName(SaverStrategy::Loop), "loop"));
+}
+
+// ---- Commands, storing, reports
+
+static void commandsAreExact()
+{
+	ControlSettings settings;
+	const auto good = [&](const char* key, const char* value) { return applyCommand(key, value, settings); };
+	CHECK(good("control", "on") && settings.enabled && good("control", "off") && !settings.enabled);
+	for(const char* name : { "auto", "battery_saver", "charge", "standby", "monitor" })
+		CHECK(good("battery_mode", name) && !strcmp(modeName(settings.mode), name));
+	CHECK(good("charge_power", "2500") && settings.chargePower == 2500 && good("charge_power", "-20000") && settings.chargePower == -20000);
+	CHECK(good("auto_limit", "100") && settings.autoLimit == 100 && good("saver_max_power", "6000") && settings.saverMaxPower == 6000);
+	CHECK(good("top_up_power", "0") && settings.topUpPower == 0 && good("top_up_power", "6000") && settings.topUpPower == 6000);
+	CHECK(good("charge_floor", "80") && settings.chargeFloor == 80 && good("charge_target", "100") && settings.chargeTarget == 100);
+	const ControlSettings before = settings;
+	const struct { const char* key; const char* value; } wrong[] = { { "control", "ON" }, { "control", "1" }, { "control", "" },
+		{ "control", "on " }, { "battery_mode", "chargeX" }, { "battery_mode", "" }, { "charge_power", "20001" }, { "charge_power", "-20001" },
+		{ "charge_power", "" }, { "charge_power", "-" }, { "charge_power", "12abc" }, { "charge_power", "+5" }, { "charge_power", " 5" },
+		{ "charge_power", "5 " }, { "charge_power", "1.5" }, { "charge_power", "1e3" }, { "charge_power", "0x10" }, { "charge_power", "--5" },
+		{ "charge_power", "4294967296" }, { "charge_power", "99999999999999999999" }, { "auto_limit", "99" }, { "saver_max_power", "5999" },
+		{ "top_up_power", "6001" }, { "charge_floor", "96" }, { "charge_floor", "-1" }, { "charge_floor", "256" }, { "charge_floor", "336" },
+		{ "charge_target", "84" }, { "charge_target", "101" }, { "charge_target", "356" }, { "Charge_power", "5" }, { "mode", "auto" },
+		{ "", "5" }, { "storage_mode", "passive" }, { nullptr, "5" }, { "charge_power", nullptr } };
+	for(const auto& item : wrong)
+		CHECK(!good(item.key, item.value) && settings == before);
+	settings = ControlSettings();	// 60 and 85
+	CHECK(good("charge_floor", "80") && !good("charge_floor", "81") && settings.chargeFloor == 80 && settings.chargeTarget == 85);
+
+	StorageMode mode = StorageMode::Timing;
+	for(const StorageModeName& known : storageModeNames())
+		CHECK(parseStorageMode(known.name, mode) && mode == known.mode);
+	CHECK(storageModeNames().size() == 6);
+	mode = StorageMode::Timing;
+	for(const char* name : { "off_grid", "generator", "5", "", "Passive", "passive " })
+		CHECK(!parseStorageMode(name, mode));
+	CHECK(!parseStorageMode(nullptr, mode) && mode == StorageMode::Timing);
+}
+
+static std::string stored(const ControlSettings& settings)
+{
+	char buffer[128];
+	Text text(buffer, sizeof(buffer));
+	writeSettings(settings, text);
+	CHECK(text.fits());
+	return buffer;
+}
+
+static void storedSettingsAreStrict()
+{
+	ControlSettings longest = charging(-20000);
+	longest.mode = BatteryMode::BatterySaver;
+	longest.chargeTarget = 100;
+	longest.topUpPower = 20000;
+	for(const ControlSettings& settings : { ControlSettings(), longest, charging(-1), settingsFor(BatteryMode::Auto), saverOnly() })
+	{
+		ControlSettings back = charging(77);
+		CHECK(parseSettings(stored(settings).c_str(), back) && back == settings);
+	}
+	CHECK(stored(longest).find("1 1 battery_saver -20000 16384 20000 60 100 20000 ") == 0 && stored(longest).back() == '\n');
+	const std::string line = stored(longest);
+	const auto isRefused = [](const std::string& text)
+	{
+		ControlSettings back = charging(77);
+		return !parseSettings(text.c_str(), back) && back == ControlSettings();
+	};
+	for(size_t length = 0; length < line.size(); length++)
+		CHECK(isRefused(line.substr(0, length)));
+	for(size_t i = 0; i < line.size(); i++)
+		for(int value = 1; value < 256; value++)
+		{
+			std::string damaged = line;
+			damaged[i] = static_cast<char>(value);
+			CHECK(damaged == line || isRefused(damaged));
+		}
+	for(const std::string& text : { std::string("\n"), line + " ", line + line, " " + line, std::string("1 1 charge\n"), std::string(5000, 'x'), std::string(5000, ' ') })
+		CHECK(isRefused(text));
+	ControlSettings back = charging(77);
+	CHECK(!parseSettings(nullptr, back) && !back.enabled);
+	// Right checksum, but out of range
+	std::string text = "1 1 charge 99999 16384 20000 60 85 2000";
+	char check[8];
+	snprintf(check, sizeof(check), " %04x\n", modbusCrc(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+	CHECK(isRefused(text + check));
+}
+
+static std::string reportOf(const Bench& bench)
+{
+	char buffer[1024];
+	Text text(buffer, sizeof(buffer));
+	writeControl(bench.control, bench.storage, bench.monitor, text);
+	CHECK(text.fits());
+	if(getenv("SHOW_JSON"))
+		printf("JSON %s\n", buffer);
+	return buffer;
+}
+
+static void reportsAreJson()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	CHECK(reportOf(bench) == "{\"enabled\":false,\"mode\":\"monitor\",\"charge_power\":0,\"auto_limit\":16384,\"saver_max_power\":20000,"
+		"\"charge_floor\":60,\"charge_target\":85,\"top_up_power\":2000,\"condition\":\"off\",\"text\":\"Off. A battery window written before "
+		"stays in force\",\"writes_hour\":0,\"writes\":0}");
+	bench.control.apply(settingsFor(BatteryMode::BatterySaver));
+	bench.run(Minute);
+	std::string report = reportOf(bench);
+	for(const char* part : { "\"enabled\":true", "\"mode\":\"battery_saver\"", "\"condition\":\"active\"", "\"text\":\"Active\"",
+		"\"strategy\":\"window\"", "\"lowest\":0,\"highest\":20000", "\"writes_hour\":1,\"writes\":1", "\"storage_mode\":\"passive\"" })
+		CHECK(report.find(part) != std::string::npos);
+	CHECK(report.find("reason") == std::string::npos && report.find("storage_request") == std::string::npos);
+	inverter.refuseAll = true;
+	bench.control.apply(charging(1000));
+	bench.run(Minute);
+	report = reportOf(bench);
+	CHECK(report.find("\"condition\":\"stopped\"") != std::string::npos && report.find("\"reason\":\"refused\"") != std::string::npos);
+	CHECK(report.find("stays in force. The inverter refused") != std::string::npos && report.find("lowest") == std::string::npos);
+	inverter.set(0x1110, { 5 });	// a mode without a name here
+	bench.run(Minute);
+	CHECK(reportOf(bench).find("storage_mode") == std::string::npos);
+
+	std::set<std::string> keys;
+	for(size_t i = 0; i < controlEntityCount(); i++)
+	{
+		char buffer[1792];
+		Text text(buffer, sizeof(buffer));
+		writeControlDiscovery(bench.monitor, i, { "dev1", "My \"solar\"", "base/topic", "1.2.3", "http://192.168.1.2" }, text);
+		const std::string json = buffer, key = controlEntityKey(i), component = controlEntityComponent(i);
+		CHECK(text.fits() && text.length() < 1400 && keys.insert(key).second);
+		CHECK(json.find("\"uniq_id\":\"dev1_control_" + key + "\"") != std::string::npos && json.find("\"stat_t\":\"~/inverter/control\"") != std::string::npos);
+		CHECK((json.find("\"cmd_t\":\"~/inverter/set/" + key + "\"") != std::string::npos) == (component != "sensor"));
+		if(getenv("SHOW_JSON"))
+			printf("JSON %s\n", buffer);
+	}
+	CHECK(keys.size() == 9 && keys.count("battery_mode") && keys.count("storage_mode") && keys.count("control") && keys.count("top_up_power"));
+}
+
+static void onlyOwnRequestsCount()
+{
+	CHECK(isOwnRequest("solar", "http://192.168.1.2", "192.168.1.2") && isOwnRequest("solar", "http://logger.lan:8080", "logger.lan:8080"));
+	CHECK(isOwnRequest("solar", nullptr, "192.168.1.2"));	// curl
+	CHECK(!isOwnRequest(nullptr, "http://192.168.1.2", "192.168.1.2") && !isOwnRequest("XMLHttpRequest", nullptr, "192.168.1.2"));
+	for(const char* origin : { "http://evil.example", "null", "", "http://192.168.1.2.evil.example", "http://192.168.1.2:81", "http://", "192.168.1.2" })
+		CHECK(!isOwnRequest("solar", origin, "192.168.1.2"));
+	CHECK(!isOwnRequest("solar", "http://192.168.1.2", nullptr) && !isOwnRequest("solar", "http://", ""));
+	CHECK(isOwnForm(nullptr, "http://192.168.1.2", "192.168.1.2") && !isOwnForm("solar", "http://evil.example", "192.168.1.2"));
+	CHECK(!isOwnForm(nullptr, "null", "192.168.1.2") && !isOwnForm(nullptr, nullptr, "192.168.1.2"));	// an old browser, or anything
+	CHECK(isOwnForm("solar", nullptr, "192.168.1.2"));
+}
+
+// The logger restarts, with what it saved, on an inverter that kept its window
+static void restartWithSavedMode()
+{
+	for(const ControlSettings& settings : { settingsFor(BatteryMode::Auto), settingsFor(BatteryMode::Standby), charging(-1500),
+		settingsFor(BatteryMode::BatterySaver) })
+	{
+		SimulatedInverter inverter = sofar();
+		std::string file;
+		{
+			Bench bench(inverter);
+			bench.control.apply(settings);
+			bench.run(Hour);
+			CHECK(bench.writes() == 1);
+			file = stored(bench.control.settings());
+		}
+		for(int restart = 0; restart < 5; restart++)
+		{
+			Bench bench(inverter);
+			ControlSettings loaded;
+			CHECK(parseSettings(file.c_str(), loaded));
+			bench.control.apply(loaded);
+			bench.run(10 * Minute);
+			CHECK(bench.writes() == 1 && bench.monitor.writes() == 0 && bench.condition() == Condition::Active);
+		}
+	}
+}
+
+// ---- The storage mode
+
+static bool isModeWrite(const RecordedWrite& write, StorageMode mode)
+{
+	return write.start == 0x1110 && write.values.size() == 1 && write.values[0] == static_cast<uint16_t>(mode);
+}
+
+static void storageModeOnRequest()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Minute);
+	CHECK(bench.writes() == 1);
+	CHECK(bench.storage.request(StorageMode::Passive) && bench.storage.result() == StorageResult::Done);	// it is
+	bench.run(Minute);
+	CHECK(bench.writes() == 1);
+	CHECK(bench.storage.request(StorageMode::SelfUse) && bench.storage.result() == StorageResult::Waiting);
+	CHECK(bench.storage.request(StorageMode::SelfUse) && !bench.storage.request(StorageMode::Timing));	// one at a time
+	bench.control.apply(charging(700));		// not for a mode that is on its way out
+	bench.run(3 * Second);
+	CHECK(bench.storage.result() == StorageResult::Done && inverter.registers[0x1110] == 0);
+	bench.run(Hour);
+	CHECK(bench.writes() == 2 && isModeWrite(bench.last(), StorageMode::SelfUse) && bench.condition() == Condition::NotPassive);
+	CHECK(bench.control.report().writesSinceStart == 2);
+	CHECK(bench.storage.request(StorageMode::Passive));
+	bench.run(Minute);
+	CHECK(bench.writes() == 4 && isModeWrite(inverter.writes[2], StorageMode::Passive) && bench.last().is(700, 700));
+	// Changing one's mind before the registers show the first change
+	CHECK(bench.storage.request(StorageMode::PeakShaving));
+	bench.run(2 * Second);
+	CHECK(bench.storage.request(StorageMode::Passive));
+	bench.run(2 * Minute);
+	CHECK(bench.writes() == 6 && inverter.registers[0x1110] == 3 && bench.condition() == Condition::Active);
+	inverter.refuseAll = true;
+	CHECK(bench.storage.request(StorageMode::Timing));
+	bench.run(Hour);
+	CHECK(bench.writes() == 7 && bench.storage.result() == StorageResult::Refused);
+}
+
+static void storageModeWhenNotPossible()
+{
+	SimulatedInverter inverter = sofar(), other = deye();
+	Bench bench(inverter);
+	bench.run(Minute);
+	CHECK(!bench.storage.request(StorageMode::SelfUse));	// control is off
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	CHECK(!bench.storage.request(static_cast<StorageMode>(5)) && !bench.storage.request(static_cast<StorageMode>(6)));
+	inverter.on = false;
+	bench.run(5 * Minute);
+	CHECK(!bench.storage.request(StorageMode::SelfUse));
+	inverter.on = true;
+	inverter.refusedReads = { 0x1110 };
+	bench.run(5 * Minute);
+	CHECK(bench.monitor.link() == Link::Online && !bench.storage.request(StorageMode::SelfUse));	// nobody knows its mode
+	CHECK(bench.writes() == 0 && bench.storage.result() == StorageResult::None);
+	Bench second(other);
+	second.control.apply(settingsFor(BatteryMode::Auto));
+	second.run(Minute);
+	CHECK(second.monitor.link() == Link::Online && !second.storage.request(StorageMode::SelfUse) && second.writes() == 0);
+
+	// Control is turned off right after the request
+	inverter = sofar();
+	Bench third(inverter);
+	third.control.apply(settingsFor(BatteryMode::Monitor));
+	third.run(Minute);
+	CHECK(third.storage.request(StorageMode::SelfUse));
+	third.control.apply(ControlSettings());
+	third.storage.cancel();
+	third.run(Hour);
+	CHECK(third.writes() == 0 && third.storage.result() == StorageResult::Cancelled);
+}
+
+static void storageModeWithLostMessages()
+{
+	const auto changed = [](SimulatedInverter& inverter, Bench& bench)
+	{
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		CHECK(bench.storage.request(StorageMode::SelfUse));
+		bench.run(20 * Minute);
+		return inverter.writes.size();
+	};
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.loseReplies = 1;	// it did change
+		Bench bench(inverter);
+		CHECK(changed(inverter, bench) == 1 && bench.storage.result() == StorageResult::Done);
+	}
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.loseRequests = 1;	// it did not
+		Bench bench(inverter);
+		CHECK(changed(inverter, bench) == 2 && bench.storage.result() == StorageResult::Done && inverter.registers[0x1110] == 0);
+		CHECK(inverter.writes[1].at - inverter.writes[0].at >= StorageModeControl::ReadAgain);
+	}
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.loseRequests = 100;
+		Bench bench(inverter);
+		CHECK(changed(inverter, bench) == 2 && bench.storage.result() == StorageResult::NoAnswer);
+	}
+	for(const bool carriedOut : { false, true })	// the inverter goes away with the question
+	{
+		SimulatedInverter inverter = sofar();
+		(carriedOut ? inverter.loseReplies : inverter.loseRequests) = 1;
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		CHECK(bench.storage.request(StorageMode::SelfUse));
+		while(!bench.writes())
+			bench.run(25);
+		inverter.on = false;
+		bench.run(30 * Second);
+		CHECK(bench.monitor.link() == Link::Silent);
+		inverter.on = true;
+		bench.run(5 * Minute);
+		CHECK(bench.writes() == (carriedOut ? 1u : 2u) && bench.storage.result() == StorageResult::Done && inverter.registers[0x1110] == 0);
+	}
+	{
+		SimulatedInverter inverter = sofar();	// turned off while waiting for the registers: no second try
+		inverter.loseRequests = 1;
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		CHECK(bench.storage.request(StorageMode::SelfUse));
+		bench.run(10 * Second);
+		bench.control.apply(ControlSettings());
+		bench.run(Hour);
+		CHECK(bench.writes() == 1 && bench.storage.result() == StorageResult::Cancelled);
+	}
+	{
+		SimulatedInverter inverter = sofar();	// somebody else changed it in the meantime: leave it
+		inverter.loseRequests = 1;
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		CHECK(bench.storage.request(StorageMode::SelfUse));
+		bench.run(5 * Second);
+		inverter.set(0x1110, { 2 });
+		bench.run(Hour);
+		CHECK(bench.writes() == 1 && bench.storage.result() == StorageResult::NoAnswer);
+	}
+}
+
+static void storageModeAndWindowTakeTurns()
+{
+	for(const Millis head : { Millis(0), 25 * Millis(1), Millis(200), Second })	// how long the window is ahead
+	{
+		SimulatedInverter inverter = sofar();
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Standby));
+		bench.run(Minute);
+		inverter.answerLate = 2;
+		inverter.lateness = 800;
+		bench.control.apply(charging(900));
+		if(head)
+		{
+			bench.control.tick(bench.now);
+			bench.run(head);
+		}
+		CHECK(bench.storage.request(StorageMode::ExportFirst));
+		bench.run(10 * Minute);
+		CHECK(bench.writes() == (head ? 3u : 2u) && isModeWrite(bench.last(), StorageMode::ExportFirst));
+		CHECK(bench.storage.result() == StorageResult::Done && bench.condition() == Condition::NotPassive);
+		CHECK(bench.control.report().lastWrite == WriteState::Confirmed);
+	}
+	// Each gets its own result: the mode is refused, the window is not
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Minute);
+	inverter.refuseAll = true;
+	CHECK(bench.storage.request(StorageMode::Timing));
+	bench.control.apply(charging(900));
+	while(bench.writes() < 2)
+		bench.run(25);
+	inverter.refuseAll = false;
+	bench.run(Minute);
+	CHECK(bench.storage.result() == StorageResult::Refused && bench.writes() == 3 && bench.last().is(900, 900));
+	CHECK(bench.condition() == Condition::Active && bench.control.report().lastWrite == WriteState::Confirmed);
+}
+
+static void storageModeSharesTheBudget()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	bench.run(Minute);
+	for(int i = 0; i < 40; i++)
+	{
+		bench.storage.request(i % 2 ? StorageMode::Passive : StorageMode::SelfUse);
+		bench.run(Minute);
+	}
+	CHECK(bench.storage.request(StorageMode::SelfUse));
+	bench.run(Minute);
+	CHECK(bench.writes() == 20 && bench.storage.result() == StorageResult::TooManyWrites && bench.control.report().writesLastHour == 20);
+	inverter.set(0x1110, { 3 });
+	bench.run(Minute);
+	bench.control.apply(charging(100));
+	bench.run(Minute);
+	CHECK(bench.writes() == 20 && bench.control.report().reason == Reason::TooManyWrites);
+	bench.run(Hour);
+	CHECK(bench.storage.request(StorageMode::SelfUse));
+	bench.run(Minute);
+	CHECK(bench.writes() == 21);
+}
+
+int main()
+{
+	framesAreExact();
+	writesHaveLimits();
+	simulatorIsStrict();
+	modesAndSettings();
+	settingsHaveLimits();
+	saverRules();
+	saverNeedsTenViolations();
+	loopSparesWrites();
+	writesOnlyOnChange();
+	refusalsCountPerWindow();
+	readableCopyMayLag();
+	budgetCounts();
+	neverWritesByDefault();
+	eachModeWritesOnce();
+	turningOffWritesNothing();
+	turningOffTakesBackAnUnsentWrite();
+	wrongSettingsAreRefused();
+	onlyInPassiveMode();
+	onlyForRecognisedSofars();
+	modelFixedByHand();
+	fixedModelStaysFixed();
+	storedModelIsStrict();
+	waitsForTheWindow();
+	changingModesWritesOnceEach();
+	linkRecovery();
+	unknownChargeDecidesNothing();
+	topUpFromFloorToTarget();
+	topUpWithFixedPower();
+	refusedWindowStartsTheLoop();
+	ignoredWindowStartsTheLoop();
+	refusedThreeTimesStops();
+	lostRepliesHaveLimits();
+	retriesAreNotRestarted();
+	nervousLoopSlowsDown();
+	lostReplyThenBack();
+	lateReplies();
+	inverterDisappearsDuringAWrite();
+	tooManyWritesStop();
+	repeatsWithinThePassiveTimeout();
+	clockWrapsInEveryMode();
+	everythingHasText();
+	commandsAreExact();
+	storedSettingsAreStrict();
+	reportsAreJson();
+	onlyOwnRequestsCount();
+	restartWithSavedMode();
+	CHECK(allModeWrites == 0);
+	modeWritesAllowed = true;
+	storageModeOnRequest();
+	storageModeWhenNotPossible();
+	storageModeWithLostMessages();
+	storageModeAndWindowTakeTurns();
+	storageModeSharesTheBudget();
+	modeWritesAllowed = false;
+	CHECK(allModeWrites > 10);
+	wholeDays();
+	// Over everything any simulated inverter was ever asked: function 0x10 only for 0x1187 with six registers, and for
+	// 0x1110 with one while an owner asked for it
+	printf("%llu requests, %llu of them writes\n", static_cast<unsigned long long>(allRequests), static_cast<unsigned long long>(allWrites));
+	CHECK(allWrites > 100 && forbiddenRequests == 0);
+	printf(failures ? "%d checks FAILED\n" : "all checks passed\n", failures);
+	return failures != 0;
+}

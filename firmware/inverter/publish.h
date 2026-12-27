@@ -22,12 +22,23 @@ struct Device
 	const char* id;		// used in unique ids
 	const char* name;
 	const char* baseTopic;
+	const char* version;
+	const char* url;
 };
 
-// Home Assistant entities of the current inverter: its sensors, then state, mode and faults, then the details
+// The common values as JSON members, "key":value,...
+void writeValues(const Monitor& monitor, Text& out);
+// The first detail whose name contains `part`, such as "Software Version". False while unknown.
+bool writeDetailNamed(const Monitor& monitor, const char* part, Text& out);
+
+// Home Assistant entities of the current inverter: its values, calculated values, texts and yes/no states, then the details
 size_t entityCount(const Monitor& monitor);
+// "sensor" or "binary_sensor"
+const char* entityComponent(const Monitor& monitor, size_t index);
 void writeEntityKey(const Monitor& monitor, size_t index, Text& out);
 bool entityHasValue(const Monitor& monitor, size_t index);
 void writeDiscovery(const Monitor& monitor, size_t index, const Device& device, Text& out);
+// The part of it about the device, with a comma first. Needs a known inverter.
+void writeDevice(const Monitor& monitor, const Device& device, Text& out);
 
 }

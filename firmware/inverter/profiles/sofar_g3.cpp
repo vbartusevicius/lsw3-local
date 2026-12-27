@@ -13,6 +13,18 @@ constexpr uint16_t SerialNumber = 0x0445;
 constexpr uint16_t BatteryVoltage = 0x0604;
 constexpr uint16_t Battery2Voltage = 0x060B;
 constexpr uint16_t StorageMode = 0x1110;
+constexpr uint16_t BatteryAmpereHours = 0x066B;		// what the battery reports; newer inverter software only
+constexpr uint16_t BatteryProtocol = 0x1046;
+constexpr uint16_t DepthOfDischarge = 0x104D, BackupDepthOfDischarge = 0x104E;
+constexpr uint16_t PassiveTimeout = 0x1184;	// and what follows it; for control/battery_control.cpp
+constexpr uint16_t SofarBts = 11;	// raises its voltage to about 400 V, but counts ampere hours at 51.2 V
+constexpr double SofarBtsVolts = 51.2;
+constexpr uint16_t MostAmpereHours = 10000;
+// Pylontech Force-H2, datasheet EN-SD-250121: modules of 37 Ah, "Cycle life > 8,000"
+constexpr uint16_t Pylontech = 1;
+constexpr uint16_t ForceH2AmpereHours = 37;
+constexpr uint16_t ForceH2LeastVoltage = 1500, ForceH2MostVoltage = 5600;	// 0.1 V
+constexpr uint16_t ForceH2Cycles = 8000;
 
 const char* const States[] = { "Waiting", "Checking", "On grid", "Emergency power", "Recoverable fault", "Permanent fault",
 	"Updating", "Self-charging", "SVG", "PID" };
@@ -35,6 +47,10 @@ constexpr Block Blocks[] = {
 	{ { FunctionCode::ReadHolding, State, 40 }, Period::Slow, 23 },
 	{ { FunctionCode::ReadHolding, 0x0684, 24 }, Period::Slow, 0 },
 	{ { FunctionCode::ReadHolding, StorageMode, 1 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, BatteryAmpereHours, 1 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, BatteryProtocol, 1 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, DepthOfDischarge, 2 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, PassiveTimeout, 2 }, Period::Slow, 0 },
 };
 
 // A model without this battery answers with zeros. Those are not measurements.
@@ -156,6 +172,32 @@ void SofarG3::readStatus(const RegisterStore& registers, Status& status) const
 	}
 	if(registers.get(holding(StorageMode), value))
 		status.mode = value < ModeCount ? Modes[value] : "Unknown";
+}
+
+namespace {
+
+uint16_t ratedCycles(const RegisterStore& registers, uint16_t protocol, uint16_t ampereHours)
+{
+	uint16_t voltage;
+	const bool isForceH2 = protocol == Pylontech && ampereHours % ForceH2AmpereHours == 0
+		&& registers.get(holding(BatteryVoltage), voltage) && voltage >= ForceH2LeastVoltage && voltage <= ForceH2MostVoltage;
+	return isForceH2 ? ForceH2Cycles : 0;
+}
+
+}
+
+// 0x104F has a capacity too, but it is a setting that few owners fill in
+bool SofarG3::readBattery(const RegisterStore& registers, BatteryFacts& battery) const
+{
+	uint16_t ampereHours, protocol, depth, backupDepth;
+	if(!registers.get(holding(BatteryAmpereHours), ampereHours) || !registers.get(holding(BatteryProtocol), protocol)
+		|| !registers.get(holding(DepthOfDischarge), depth) || !registers.get(holding(BackupDepthOfDischarge), backupDepth))
+		return false;
+	if(!ampereHours || ampereHours >= MostAmpereHours || depth > 100 || backupDepth > 100)
+		return false;
+	battery = { static_cast<double>(ampereHours), protocol == SofarBts ? SofarBtsVolts : 0, 100.0 - depth, 100.0 - backupDepth,
+		ratedCycles(registers, protocol, ampereHours) };
+	return true;
 }
 
 }
