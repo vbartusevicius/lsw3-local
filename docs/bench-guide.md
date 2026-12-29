@@ -113,7 +113,7 @@ curl "http://LOGGER/inverter_test"                                              
 curl "http://LOGGER/inverter_test?resume=1"
 ```
 Use it with battery control off. `time` starts a test, up to 600000 ms. Speeds go from 1200 to 921600. Values out of range are ignored without a message.
-Try other speeds first: 115200 and 9600 are tried automatically, others are not.
+Try other speeds first: 115200, 9600, 19200, 38400, 57600 and 4800 are tried automatically, others are not.
 
 ## Update the inverter tables
 Change the version in `tools/update_definitions.sh` and run it. It must report "0 differences", and then that ha-solarman's own

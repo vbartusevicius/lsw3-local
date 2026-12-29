@@ -32,7 +32,8 @@
 | `http://LOGGER/inverter` | the common values as JSON; more for programs in [Interfaces](interfaces.md) |
 
 - Battery power is positive while charging. Grid power is positive while **exporting**.
-- The inverter is recognised about 20 seconds after start. If it is not, choose the model on `/inverter_all`, or on the overview
+- The inverter is recognised about 20 seconds after start, or up to 2 minutes if it uses an unusual serial speed: the logger tries six by itself.
+  If it is not, choose the model on `/inverter_all`, or on the overview
   page under **Logger**, **Inverter model**, **Change**. The choice is kept after a restart, also when nothing answers. **Recognise it automatically** goes back.
 - Someone who put `inverterProfile NAME` in the startup command can remove it. While it is there, it goes before the choice
   on the page at every start.

@@ -197,3 +197,6 @@
   the fix the slow router restarts the logger, as seen; with it, only the hang does. The radio and the SDK itself are not in it.
 - The owner's second logger, sealed, shows `LSW3_15_MQTT_270A_1.10`. Compared the published 1.10 and 1.22 files with 1.53: see
   [stock firmware](stock-firmware.md#versions). Nothing was installed.
+- Compared five published `LSW3_15_FFFF` files with 1.53, because owners of a Sofar ME3000SP report them: no difference that would stop our
+  firmware. See [stock firmware](stock-firmware.md#versions). Nothing was installed.
+- Four more serial speeds are tried when an inverter does not answer: 19200, 38400, 57600 and 4800. Tested with a simulated inverter only.

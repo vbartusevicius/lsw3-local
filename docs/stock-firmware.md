@@ -75,6 +75,12 @@ over TCP, but then the cloud got nothing
 - **The MQTT line** (`LSW3_15_MQTT_270A`, 1.10 and 1.22) starts at the same address as 1.53 and stores updates at the same place. In
   1.10, the functions that hand an update to the bootloader match those of 1.53, apart from logging (**code**, from the published files; never
   tried on such a logger, and its bootloader was not seen).
+- **The general line** (`LSW3_15_FFFF`): 1.0.57, 1.0.65, 1.0.78, 1.0.96 and 1.0.99 were compared with 1.53 (**code**; never tried on such a logger). All are
+  valid update files, 742 to 776 KB unpacked, for the same start and update address. The pin table is the same, byte for byte, and so are the GPIO24
+  flip, the functions that read and set pins, and the set of pins that are driven. The hand-over to the bootloader is the same or differs only in
+  error codes and logging. None has the `AT+YUMV` check. The bootloader of our 1.53 logger installs 1.0.65 in the emulator; whether it starts is not tested.
+  A bootloader and a board of such a logger were not seen. An owner on [Elektroda](https://www.elektroda.pl/rtvforum/topic3913618.html) says that 1.0.96 is
+  for a logger with a COM (DB9) plug, so the name does not tell which plug it has.
 - **`AT+YUMV`** exists only in the MQTT line. If it is on, the web page of 1.10 wants the MD5 of everything after the header at byte `0x68` of the
   header, and a version at `0x64` that is not older than its own. If they are wrong, it restarts without installing. Default settings turn it
   off (**code**). Our files have no MD5, and neither has the published 1.22 file.

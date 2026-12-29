@@ -222,12 +222,12 @@ static void unknownInverterIsNotGuessed()
 	strangeState.set(0x0404, { 77 });
 	SimulatedInverter refusesAll;
 	SimulatedInverter otherSpeed = sofar();
-	otherSpeed.baud = 19200;
+	otherSpeed.baud = 14400;
 	otherSpeed.noisyAtWrongSpeed = true;
 	for(SimulatedInverter* inverter : { &otherDeye, &noSerial, &strangeState, &refusesAll, &otherSpeed })
 	{
 		Bench bench(*inverter);
-		bench.run(60000);
+		bench.run(120000);
 		CHECK(bench.monitor.link() == Link::Unknown);
 		CHECK(bench.state() == "{\"online\":false}");
 	}
@@ -764,22 +764,49 @@ static void lineTestKeepsEveryByte()
 
 static void findsTheSpeed()
 {
-	for(const uint32_t baud : { 9600u, 115200u })
+	for(const uint32_t baud : { 115200u, 9600u, 19200u, 38400u, 57600u, 4800u })
 		for(const bool noisy : { false, true })
 		{
 			SimulatedInverter inverter = sofar();
 			inverter.baud = baud;
 			inverter.noisyAtWrongSpeed = noisy;
 			Bench bench(inverter);
-			bench.run(40000);
+			bench.run(110000);
 			CHECK(bench.monitor.link() == Link::Online && bench.monitor.speed().value == baud);
 			CHECK(bench.has("\"pv_power\":1300"));
 			inverter.on = false;
 			bench.run(30000);
 			inverter.on = true;
-			bench.run(45000);
-			CHECK(bench.monitor.link() == Link::Online);
+			bench.run(120000);
+			CHECK(bench.monitor.link() == Link::Online && bench.monitor.speed().value == baud);
 		}
+}
+
+static void searchBeginsWithTheSpeedThatWorked()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.baud = 9600;
+	Bench bench(inverter);
+	bench.run(40000);
+	CHECK(bench.monitor.link() == Link::Online);
+	inverter.on = false;
+	bench.run(30000);
+	for(int search = 0; search < 3; search++)
+	{
+		size_t asked;
+		do
+		{
+			asked = inverter.requests.size();
+			bench.run(Monitor::SearchPause / 2);
+		}
+		while(asked != inverter.requests.size());
+		CHECK(bench.monitor.speed().value == inverter.baud);
+		bench.run(Monitor::SearchPause);
+	}
+	inverter.baud = 57600;	// another inverter
+	inverter.on = true;
+	bench.run(300000);
+	CHECK(bench.monitor.link() == Link::Online && bench.monitor.speed().value == inverter.baud);
 }
 
 static void startCanWait()
@@ -1076,6 +1103,7 @@ int main()
 	historyKeepsADay();
 	lineTestKeepsEveryByte();
 	findsTheSpeed();
+	searchBeginsWithTheSpeedThatWorked();
 	startCanWait();
 	numbersAndText();
 	guestTurnsWithBusyPoller();

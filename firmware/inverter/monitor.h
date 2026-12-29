@@ -131,7 +131,8 @@ public:
 	static constexpr Millis LateAnswerPause = 1000;
 
 private:
-	static constexpr size_t SpeedCount = 2;
+	static constexpr size_t SpeedCount = 6;
+	static constexpr size_t SpeedsOnceKnown = 2;	// in one search: the one that worked, and another in turn
 	static const BaudRate Speeds[SpeedCount];
 
 	void search(Millis now, Millis pause);
@@ -161,6 +162,9 @@ private:
 	Millis waitFrom = 0;
 	Millis waitFor = 0;
 	size_t speedIndex = 0;
+	size_t workingSpeed = 0;	// index of the last one with valid answers
+	size_t otherSpeed = 0;	// how far after it the last other one was
+	bool speedKnown = false;
 	size_t speedsTried = 0;
 	bool heard = false;
 	Link state = Link::Silent;

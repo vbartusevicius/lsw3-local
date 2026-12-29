@@ -4,8 +4,8 @@
 
 namespace inverter {
 
-// Seen on a real Sofar HYD over USB, and the usual speed of RS485 and RS232 loggers
-const BaudRate Monitor::Speeds[SpeedCount] = { { 115200 }, { 9600 } };
+// Seen on a real Sofar HYD over USB, then the usual speed of RS485 and RS232 loggers, then what other inverters may use
+const BaudRate Monitor::Speeds[SpeedCount] = { { 115200 }, { 9600 }, { 19200 }, { 38400 }, { 57600 }, { 4800 } };
 
 namespace {
 
@@ -121,6 +121,7 @@ void Monitor::search(Millis now, Millis pause)
 	poller.end();
 	extra.begin(nullptr);
 	speedsTried = 0;
+	speedIndex = workingSpeed;
 	heard = false;
 	for(Verdict& verdict : searchVerdicts)
 		verdict = Verdict::NotTried;
@@ -282,7 +283,7 @@ void Monitor::openAt(BaudRate baud)
 }
 
 // One speed is done. If the answers made sense, the speed is right and there is no need to try another. A new search
-// starts with the speed that worked last.
+// starts with the speed that worked last. Trying all of them every time would find an inverter too late in the morning.
 void Monitor::searchFinished(Millis now)
 {
 	for(size_t i = 0; i < Detector::MaxProfiles; i++)
@@ -291,9 +292,15 @@ void Monitor::searchFinished(Millis now)
 	heard = heard || detector.heardSomething();
 	active = detector.found();
 	recognised = detector.recognised();
-	if(!active && !detector.understoodSomething() && ++speedsTried < SpeedCount)
+	if(detector.understoodSomething())
 	{
-		speedIndex = (speedIndex + 1) % SpeedCount;
+		workingSpeed = speedIndex;
+		speedKnown = true;
+	}
+	else if(++speedsTried < (speedKnown ? SpeedsOnceKnown : SpeedCount))
+	{
+		otherSpeed = otherSpeed % (SpeedCount - 1) + 1;
+		speedIndex = (workingSpeed + otherSpeed) % SpeedCount;
 		searchAtSpeed();
 		return;
 	}

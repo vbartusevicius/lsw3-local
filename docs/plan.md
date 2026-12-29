@@ -34,6 +34,8 @@ was done, and when, in the [lab log](lab-log.md).
 
 8. **First install on an `LSW3_15_MQTT_270A` logger.** The owner has a sealed one with 1.10. It should fit by
    [its code](stock-firmware.md#versions), but its bootloader was not seen and no way back was tried. Only after 6.
+9. **First install on an `LSW3_15_FFFF` logger with a USB plug**, a spare one whose owner is ready to open it. Ask for the exact version and a photo of the plug
+   first. One with a COM plug needs photos of its board before anything else.
 
 ## Optional, best first
 1. **Try network writes on a real inverter.** The setting is built and tested with a simulated one. Each step needs the owner's go-ahead: write a

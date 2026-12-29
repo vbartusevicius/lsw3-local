@@ -55,6 +55,7 @@ All of these must be true:
   |---|---|
   | **`LSW3_15_270A`** | Yes. It runs on a logger that came with 1.53. |
   | **`LSW3_15_MQTT_270A`** | It should, **but nobody has tried it yet**. Its code for updates matches 1.53's; its bootloader was not seen. |
+  | **`LSW3_15_FFFF`** | The software matches, **but nobody has tried it yet**. Only with a USB plug: the board with a COM (DB9) plug was never seen. |
   | anything else | Not checked. Do not install. |
 
 - For the full page and Home Assistant values: a **Sofar G3 / HYD**. Deye three-phase 48 V hybrids should get them too. For
@@ -67,7 +68,7 @@ Takes about 5 minutes. Nothing has to be opened.
    - the new firmware, `OpenRDA5981_LSW3_….bin`, from [Releases](https://github.com/vbartusevicius/lsw3-local/releases)
      (if there is none yet, [build it](docs/bench-guide.md#build-and-test-the-firmware))
    - the original, [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin), for the way back. If yours is an
-     `LSW3_15_MQTT_270A`, read [which file to take](#which-original-for-lsw3_15_mqtt_270a) first
+     `LSW3_15_MQTT_270A` or `LSW3_15_FFFF`, read [which file to take](#which-original-for-other-versions) first
 2. Join the logger's own Wi-Fi, `AP_` and a number. The password, if there is one, is on the sticker.
 3. Open `http://10.10.100.254/iweb.html`. The usual login is `admin` / `admin`.
 4. Under **Upgrade application**, choose the new firmware and press **Upload**. *Not* under "Upgrade customized webpage".
@@ -103,14 +104,19 @@ seconds.
 
 The serial number and factory data stay. **Not checked:** whether it reconnects to the Solarman cloud.
 
-### Which original for `LSW3_15_MQTT_270A`?
-**No way back was tried on these loggers yet.** Two files can be uploaded:
+### Which original for other versions?
+**No way back was tried on these loggers yet.** Get the file before you install, and keep it.
+
+For **`LSW3_15_MQTT_270A`**, two files can be uploaded:
 
 - `LSW3_15_MQTT_270A_1.22.bin` from [solarman-firmwares](https://github.com/cvandesande/solarman-firmwares) is from the same
   line as yours. It can [stop local access on port 8899](https://github.com/davidrapan/ha-solarman/issues/1262) until a setting is changed.
 - `LSW3_15_270A_1.53.bin` is older and from the other line. It is the one that was tried, on a logger that came with it.
 
 The `LSW3_15_MQTT_270A_1.10.bin` published there **is not an update file**, and `/ota` cannot install it as it is.
+
+For **`LSW3_15_FFFF`**, take the file with your own version number. Solarman's update server had them in December 2026; the addresses are in
+[this list](https://github.com/dasrecht/deye-firmware/issues/35). The five we looked at are valid update files.
 
 <details>
 <summary><strong>The web page does not open any more</strong></summary>

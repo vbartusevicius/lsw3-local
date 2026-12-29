@@ -117,8 +117,9 @@ On the logger's second flash chip, 8 MB, which the bootloader does not know. A d
 1. A profile can have a fingerprint: a few registers to read, and a check whether the answer can only be its family.
 2. All of those are tried. **Exactly one must match.** With none or several, nothing is published: a wrong guess would
    look like real numbers. OpenBeken's page, `/index`, shows how each profile judged the inverter.
-3. All this starts 20 seconds after power-on, at 115200 baud, then at 9600. The speed belongs to the connection, not to
-   the inverter family.
+3. All this starts 20 seconds after power-on. It tries 115200 baud, then 9600, 19200, 38400, 57600 and 4800, up to about 15 seconds each.
+   The speed belongs to the connection, not to the inverter family. Once an inverter has answered, a search tries the speed that worked
+   and one other in turn. After a restart it begins with 115200 again.
 4. When the inverter stops answering, detection starts again, so moving the logger to another inverter works.
 5. Most families have no fingerprint we trust. Their owner chooses on the overview page or `/inverter_all`, or with the command
    `inverterProfile NAME`. `inverterProfile auto` goes back. The choice is kept in `/inverter.cfg`, and it stays when nothing
@@ -134,6 +135,11 @@ On the logger's second flash chip, 8 MB, which the bootloader does not know. A d
 
 Inverter firmware differs inside a family too. If the inverter refuses a read for details, it is split into smaller ones, and
 only the values of a refused part disappear. A block of common values gets one shorter try, and is dropped after 3 refusals.
+
+**Sofar ME3000SP** has to be chosen by hand: `sofar-hybrid`, shown as "sofar hybrid, variant 1", the table ha-solarman
+[lists for it](https://github.com/davidrapan/ha-solarman/wiki/Supported-Devices). Variant 2 would show its battery voltage ten times too high. It gives details only, no
+battery control: it is controlled with Modbus function `42`, which neither we nor our network server send. Not tried on a real one. Owners report loggers with
+`LSW3_15_FFFF`; which plug they have is not known.
 
 A serial number alone is not enough. Sofar used the same first letters for older inverters with other registers, so the
 place where the number is found matters more.
