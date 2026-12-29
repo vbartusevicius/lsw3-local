@@ -48,7 +48,8 @@ For a logger that went **dark after an update**: no lights, no Wi-Fi network. Yo
 | Mac, Linux | `python3 tools/rescue_usb.py FILE.bin` |
 | Windows | `py tools\rescue_usb.py FILE.bin` |
 
-**4. Plug the logger into the computer** when the program asks for it. It finds the port by itself. Sending takes about a minute.
+**4. Plug the logger into the computer** when the program asks for it. It finds the port by itself. Sending takes about a minute, and
+you see the progress in %. If it stands still for up to 3 minutes, the program is still working: keep waiting.
 
 **5. Wait for "Done"**, and 2 minutes more. Then the logger is back in your Wi-Fi, with its old settings.
 
@@ -65,7 +66,7 @@ For a logger that went **dark after an update**: no lights, no Wi-Fi network. Yo
 | "cannot be opened" on Linux | Put `sudo` in front of the command |
 | "The connection to the logger is lost" | Unplug the logger at once, and start again from step 3 |
 
-**Tried so far:** once, from a Mac, on one opened logger. Linux and Windows were only tested without a logger.
+**Tried so far:** twice, from a Mac, on one opened logger, once after unplugging it halfway. Linux and Windows were only tested without a logger.
 
 **To avoid all this:** after an update, leave the logger powered until its web page has been there for 2 minutes. Losing power 7 times before that looks like a firmware that does not start.
 

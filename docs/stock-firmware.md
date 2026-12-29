@@ -114,7 +114,7 @@ this unit's bootloader (**code**):
 - Firmware can also ask the bootloader to wait for an app over USB by setting byte `0x1A` of the boot settings to
   `0xA5`. At the next start it then asks for one by XMODEM at 230400 baud, without the button and without a time limit. With this logger's own
   bootloader this works in the emulator (`tools/check.sh rescue`): a whole app of up to 800 KB, damaged packets, and a second try after an interruption. On the logger (**measured**), it
-  waits and asks every 1.325 s, and one wrong byte starts the old app. A whole app of 789 KB took 43.5 s. An interrupted transfer was not tried there.
+  waits and asks every 1.325 s, and one wrong byte starts the old app. A whole app of 789 KB took 43.5 s. Unplugged at 55 %, it waited again, and a second transfer worked.
   **If the PC falls silent for about 2.6 s while the logger keeps its power, the bootloader clears the marker and starts the unfinished app** (emulator).
   A sealed logger would then be lost. Losing the power is harmless: it waits again. It answers a packet only after writing it to the flash.
 - Our firmware sets that byte when a new version [fails to start](architecture.md#rescue), and `tools/rescue_usb.py` sends the app.

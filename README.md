@@ -30,7 +30,7 @@
 > [!WARNING]
 > **Early days: do not install this on a logger you need.** It runs on one opened test logger and has read one real
 > inverter, a Sofar HYD three-phase. It has never been tried on a sealed logger. If a build does not start, a
-> [rescue over USB](docs/user-guide.md#rescue-over-usb) may help. It worked once. Otherwise the box has to be opened.
+> [rescue over USB](docs/user-guide.md#rescue-over-usb) may help. It worked twice. Otherwise the box has to be opened.
 
 ## Why
 Newer Solarman firmware can close the local port that Home Assistant integrations rely on. The stick itself is fine: inside
@@ -127,7 +127,7 @@ For **`LSW3_15_FFFF`**, take the file with your own version number. Solarman's u
 3. Look at the [lights](docs/leds.md). Fast blinking READY means a problem that the firmware itself has noticed.
 4. If there is no Wi-Fi network and no light flashes within 10 seconds, the firmware does not start. The box has to be opened, and the flash written
    over the [serial header](docs/bench-guide.md#serial-header-needs-the-board-exposed). That needs a backup of the same
-   logger, made before. First try the [rescue over USB](docs/user-guide.md#rescue-over-usb): it worked once on our test logger. The firmware that fails has to be a version that includes it.
+   logger, made before. First try the [rescue over USB](docs/user-guide.md#rescue-over-usb): it worked twice on our test logger. The firmware that fails has to be a version that includes it.
 
 A power cut while installing should not do harm: the bootloader starts again. This was tested for every step, but in an
 emulator only.
@@ -181,7 +181,7 @@ and why the original can come back.
 |---|---|
 | Install, update and go back over the web | works, on one opened logger |
 | The same on a **sealed** logger | **not tried** |
-| Rescue a logger that does not start [over USB](docs/user-guide.md#rescue-over-usb) | worked once, on the opened logger. On a sealed one **not tried** |
+| Rescue a logger that does not start [over USB](docs/user-guide.md#rescue-over-usb) | worked twice, on the opened logger. On a sealed one **not tried** |
 | Read a real Sofar HYD three-phase | works; the owner compared the values |
 | Home Assistant finds the device | works |
 | Longest run without a restart | more than 16 hours, on a real Sofar. Days were **not tried** |

@@ -244,3 +244,5 @@
   again, and `rescue_usb.py` sent the app of `1834`: 809080 bytes in 43.5 s, no trouble reported. It ran afterwards with its settings kept, and the app read back from its flash was equal to
   the file. The failed starts were restarts asked for over Wi-Fi, not a broken build. An interrupted transfer was not tried.
 - Made `rescue_usb.py` work on Linux and Windows too. Only tested without a logger; on the Mac, the new version found the logger.
+- **An interrupted rescue works on the logger.** With the published `2026.12.29.1909` waiting, the new `rescue_usb.py` sent `1834` from the Mac. Unplugged at 55 %, the logger waited again when it was plugged in, and
+  took the whole app in 43.8 s. It ran afterwards with its settings kept.

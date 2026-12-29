@@ -24,18 +24,17 @@ was done, and when, in the [lab log](lab-log.md).
    - one rule of timing, changed by a minute and back, in passive mode; then the same with time of use
    - a day of `battery_saver` with sun, counting the writes. A night took none
 5. **Try the settings reset** with a press of 10 s, on a logger whose settings may go. The signals of the button are measured.
-6. **The rest of the rescue over USB.** It [worked once](lab-log.md) on the opened logger, with a whole app in 43.5 s. Still open, with the serial wires ready:
-   - unplug it halfway, and send it once more
+6. **The rest of the rescue over USB.** It [worked](lab-log.md) on the opened logger from a Mac, also after it was unplugged halfway. Still open, with the serial wires ready:
    - does a build that crashes at its start end up waiting? How long do the 7 starts take, if it hangs instead?
    - the original firmware sent this way
-   - from Linux and from Windows. The program was also changed after it worked: it now finds the port by the chip's USB ID and prints from its own thread
+   - from Linux and from Windows.
    - Does the Nuvoton's restart, about every 4 minutes, leave a waiting logger waiting? It should: that start is a clean one, like plugging in
 7. **Going back leaves nothing behind.** Does the stock firmware mind that the second flash chip is not empty any more? Until this is
    known, `inverterStorage clear` before going back. What is the stock data at `0xF4000`-`0xFDFFF` for, which OpenBeken overwrites?
    After going back, stock started and accepted an update; its cloud connection was not tried.
 
 8. **First install on an `LSW3_15_MQTT_270A` logger.** The owner has a sealed one with 1.10. It should fit by
-   [its code](stock-firmware.md#versions), but its bootloader was not seen and no way back was tried. Only after the interrupted transfer in 6 was tried.
+   [its code](stock-firmware.md#versions), but its bootloader was not seen and no way back was tried. The rescue in 6 only helps once our firmware runs on it, and its bootloader may differ.
 9. **First install on an `LSW3_15_FFFF` logger with a USB plug**, a spare one whose owner is ready to open it. Ask for the exact version and a photo of the plug
    first. One with a COM plug needs photos of its board before anything else.
 
