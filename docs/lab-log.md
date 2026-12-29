@@ -246,3 +246,5 @@
 - Made `rescue_usb.py` work on Linux and Windows too. Only tested without a logger; on the Mac, the new version found the logger.
 - **An interrupted rescue works on the logger.** With the published `2026.12.29.1909` waiting, the new `rescue_usb.py` sent `1834` from the Mac. Unplugged at 55 %, the logger waited again when it was plugged in, and
   took the whole app in 43.8 s. It ran afterwards with its settings kept.
+- **Back on the real inverter** with `1834`. Recognised within a minute, values add up, no fault. After 6 minutes: no restart, 461 answers and 7 failures, all 7 in the first minute; free memory steady,
+  another program reading through the network, battery saver on with 0 writes. This starts the long run in the [plan](plan.md).
