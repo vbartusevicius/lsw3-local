@@ -195,3 +195,5 @@
   command; settings kept, 0 writes. The router was not switched off yet, and the settings reset was not tried.
 - `tests/test_wifi_reconnect.py` runs the board code against a simulated router: slow, without addresses, gone for a day, or hanging the SDK. Without
   the fix the slow router restarts the logger, as seen; with it, only the hang does. The radio and the SDK itself are not in it.
+- The owner's second logger, sealed, shows `LSW3_15_MQTT_270A_1.10`. Compared the published 1.10 and 1.22 files with 1.53: see
+  [stock firmware](stock-firmware.md#versions). Nothing was installed.

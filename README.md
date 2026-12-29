@@ -49,7 +49,14 @@ is an ordinary Wi-Fi module that can run other software.
 All of these must be true:
 
 - It is an **LSW-3 with a USB plug**. The LSW-5 is different hardware.
-- Its status page shows a firmware version that starts with **`LSW3_15_270A`**.
+- Its status page shows one of these firmware versions:
+
+  | Version starts with | Does it fit? |
+  |---|---|
+  | **`LSW3_15_270A`** | Yes. It runs on a logger that came with 1.53. |
+  | **`LSW3_15_MQTT_270A`** | It should, **but nobody has tried it yet**. Its code for updates matches 1.53's; its bootloader was not seen. |
+  | anything else | Not checked. Do not install. |
+
 - For the full page and Home Assistant values: a **Sofar G3 / HYD**. Deye three-phase 48 V hybrids should get them too. For
   others, [35 tables](docs/architecture.md) give a plain list of values. Only the Sofar was tried on real hardware.
 
@@ -59,7 +66,8 @@ Takes about 5 minutes. Nothing has to be opened.
 1. **Download both files first.** You will be offline in step 2.
    - the new firmware, `OpenRDA5981_LSW3_….bin`, from [Releases](https://github.com/vbartusevicius/lsw3-local/releases)
      (if there is none yet, [build it](docs/bench-guide.md#build-and-test-the-firmware))
-   - the original, [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin), for the way back
+   - the original, [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin), for the way back. If yours is an
+     `LSW3_15_MQTT_270A`, read [which file to take](#which-original-for-lsw3_15_mqtt_270a) first
 2. Join the logger's own Wi-Fi, `AP_` and a number. The password, if there is one, is on the sticker.
 3. Open `http://10.10.100.254/iweb.html`. The usual login is `admin` / `admin`.
 4. Under **Upgrade application**, choose the new firmware and press **Upload**. *Not* under "Upgrade customized webpage".
@@ -94,6 +102,15 @@ seconds.
 5. If it does not come back into your network, join its `AP_` Wi-Fi and set it up at `http://10.10.100.254`, as when it was new.
 
 The serial number and factory data stay. **Not checked:** whether it reconnects to the Solarman cloud.
+
+### Which original for `LSW3_15_MQTT_270A`?
+**No way back was tried on these loggers yet.** Two files can be uploaded:
+
+- `LSW3_15_MQTT_270A_1.22.bin` from [solarman-firmwares](https://github.com/cvandesande/solarman-firmwares) is from the same
+  line as yours. It can [stop local access on port 8899](https://github.com/davidrapan/ha-solarman/issues/1262) until a setting is changed.
+- `LSW3_15_270A_1.53.bin` is older and from the other line. It is the one that was tried, on a logger that came with it.
+
+The `LSW3_15_MQTT_270A_1.10.bin` published there **is not an update file**, and `/ota` cannot install it as it is.
 
 <details>
 <summary><strong>The web page does not open any more</strong></summary>

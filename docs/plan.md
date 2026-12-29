@@ -32,6 +32,9 @@ was done, and when, in the [lab log](lab-log.md).
    known, `inverterStorage clear` before going back. What is the stock data at `0xF4000`-`0xFDFFF` for, which OpenBeken overwrites?
    After going back, stock started and accepted an update; its cloud connection was not tried.
 
+8. **First install on an `LSW3_15_MQTT_270A` logger.** The owner has a sealed one with 1.10. It should fit by
+   [its code](stock-firmware.md#versions), but its bootloader was not seen and no way back was tried. Only after 6.
+
 ## Optional, best first
 1. **Try network writes on a real inverter.** The setting is built and tested with a simulated one. Each step needs the owner's go-ahead: write a
    value the inverter already has, then make one real change from Home Assistant, then see that the battery mode goes to "Watch only".

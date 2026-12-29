@@ -20,7 +20,7 @@ body:
     attributes:
       label: Original firmware of the logger
       description: The version on the stick's own status page, before you installed this.
-      placeholder: LSW3_15_270A_1.53
+      placeholder: LSW3_15_270A_1.53 or LSW3_15_MQTT_270A_1.10
     validations:
       required: true
   - type: input

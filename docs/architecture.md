@@ -172,7 +172,7 @@ Deye, Sofar, Solis, KSTAR, Afore, INVT, Chint, ZCS Azzurro and others. The 35 ta
 some with variants. **Only Sofar G3 has read a real inverter**, a HYD three-phase with software V120005.
 
 - Solarman gives each inverter maker its own logger firmware. The number in the name says which: `270A` for this Sofar
-  version, `1214` on a KSTAR logger, `FFFF` on many Sofar and Deye ones.
+  version, also in the newer `MQTT_270A` line, `1214` on a KSTAR logger, `FFFF` on many Sofar and Deye ones.
 - Solarman lists 9600 baud as the default, and USB, RS485, RS232 and TTL versions of its stick loggers. This port was
   only tried on the **USB** version with an `HF-LPT230` module.
 - The common local interface is Modbus wrapped in Solarman's own protocol on TCP port 8899. This firmware offers it too.
