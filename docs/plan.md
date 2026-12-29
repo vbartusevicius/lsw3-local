@@ -1,63 +1,62 @@
 # Plan
 
-Only what is still open. What was done, and when, is in the [lab log](lab-log.md).
+Only what is still open. What works, and how well it was tried, is in the [README](../README.md#what-was-tried-and-what-was-not); what
+was done, and when, in the [lab log](lab-log.md).
 
-## Installed, but not tried
-Tested in software only: writing the rules of timing and time of use, the export limit, the choice of the inverter's mode, and the
-button.
+**Must** is what has to be true before anybody installs this on a sealed logger they need. Everything else is optional.
 
-## Restarts
-The cause is known: OpenBeken sent MQTT messages without lwIP's lock, see the lab log of 2026-12-28. `lsw3_mqtt_lock.h` gives it the
-lock. Open:
+## Must
+**Each write to a real inverter, and each step on a logger, needs the owner's go-ahead.**
 
-- Does the real logger now run for days? `2026.12.28.1445` has the fix and ran 15 hours without a restart, through one night. Before, it
-  lasted about an hour at most.
-- Offer it upstream: every RDA5981 board of OpenBeken has this fault. There it is one line, including `lwip/tcpip.h`.
-- Smaller gaps of the same kind, found by reading, never seen to fail: the SDK's Wi-Fi thread changes addresses and DHCP without the
-  lock when Wi-Fi is lost or comes back (`rda59xx_daemon.c`), and OpenBeken starts its ping watchdog without it. A crash right after a
-  loss of Wi-Fi would point there. Wraps that take the lock would close them, but they run while connecting: spare first.
-
-**The button, on the spare first:** does 1 s restart it? Do all LEDs light after 12 s, or does the Nuvoton restart the module
-before that? Does GPIO25 stay at 3.3 V when nobody touches it?
-
-## Before a sealed logger
-1. Does it run for days, through nights and lost Wi-Fi?
-2. Can a logger that does not start be recovered over USB? The bootloader's menu did not open in 15 minutes of trying (the
+1. **Run for days.** `2026.12.28.1445` ran 15 hours without a restart, through one night. Before the fix it lasted about an hour at
+   most. Wanted: a week.
+2. **Survive lost Wi-Fi.** Switch the router off and on, several times. Known gaps, never seen to fail: the SDK's Wi-Fi thread changes
+   addresses and DHCP without lwIP's lock (`rda59xx_daemon.c`), the SDK unlinks timers outside it (`lwip_timeouts.c`), and OpenBeken
+   starts its ping watchdog without it. A crash right after a loss of Wi-Fi would point there. Wraps that take the lock would close
+   them, but they run while connecting: spare first.
+3. **Lose nothing when MQTT is away**, with a real broker: an hour off, then on. Does everything arrive with its time? Is the chart
+   back after a restart? How long do an erase and a snapshot hold up the main loop?
+4. **Try every setting we offer on a real inverter, or hide it.**
+   - export limit, for example 5000 W. Does the inverter's screen show 5000 W, or percent? Then off again
+   - another mode, for example `self_use`, and back to `passive`
+   - one rule of timing, changed by a minute and back, in passive mode; then the same with time of use
+   - a day of `battery_saver` with sun, counting the writes. A night took none
+5. **The button, on the spare first.** Does 1 s restart it? Do all LEDs light after 12 s, or does the Nuvoton restart the module
+   before that? Does GPIO25 stay at 3.3 V when nobody touches it?
+6. **A way to rescue a sealed logger that does not start.** The bootloader's menu did not open over USB in 15 minutes of trying (the
    script for that, `tools/usb_menu_test.py`, is in commit `f4ed69d`). First check: does Nuvoton pin 20 drop to 0 V while the
-   button is held, and stay there through the restart?
-3. What is the stock data at `0xF4000`-`0xFDFFF` for, which OpenBeken overwrites? After going back over the web, stock
-   started, opened its own Wi-Fi and web page, and accepted an update. Its cloud connection was not tried.
+   button is held, and stay there through the restart? If there is no way, the README has to keep saying so.
+7. **Going back leaves nothing behind.** Does the stock firmware mind that the second flash chip is not empty any more? Until this is
+   known, `inverterStorage clear` before going back. What is the stock data at `0xF4000`-`0xFDFFF` for, which OpenBeken overwrites?
+   After going back, stock started and accepted an update; its cloud connection was not tried.
 
-## Writes on a real inverter
-**Each step needs the owner's go-ahead.** Charging with 2 kW worked, so the USB port accepts writes. Still open:
+## Optional, best first
+1. **Try network writes on a real inverter.** The setting is built and tested with a simulated one. Each step needs the owner's go-ahead: write a
+   value the inverter already has, then make one real change from Home Assistant, then see that the battery mode goes to "Watch only".
+2. **A passive timeout and an output limit.** Without a timeout, the inverter keeps the last battery limits for good when the logger
+   dies. With one, the logger has to repeat them, which costs writes.
+3. Week, month and year charts, and a CSV download. The data for them is saved already.
+4. Offer the fixes to OpenBeken: MQTT's missing lock, one line for every RDA5981 board, and the seven patches. OpenBeken has no
+   licence ([issue 191](https://github.com/openshwprojects/OpenBK7231T_App/issues/191), open since 2022). The owner decided on
+   2026-12-27 to publish builds anyway.
+5. Common values, and later settings, for more inverters. Each needs an owner who can compare.
+6. Home Assistant entities for limits and schedules.
+7. The other settings [below](#more-settings).
 
-1. A day of `battery_saver`, counting the writes.
-2. An export limit, for example 5000 W. Does the inverter's screen show 5000 W, or percent? Then turn it off again.
-3. Another inverter mode, for example `self_use`, and back to `passive`.
-4. One rule of timing, changed by a minute and back, while the inverter is in passive mode. Then the same with time of use.
+## Also seen in others
+Not needed to replace the stock logger, so after everything above:
 
-## Upstream
-- OpenBeken has no licence ([issue 191](https://github.com/openshwprojects/OpenBK7231T_App/issues/191), open since 2022). The
-  owner decided on 2026-12-27 to publish builds anyway.
-- Offer them the seven patches.
+- **Modbus RTU over TCP**, for tools set up for the stock logger's "transparency" mode. Only if somebody needs it.
+- **Being found by tools**, as the stock logger is, on UDP port 48899. Setting the address by hand works today.
+- **Numbers for Prometheus**, as OpenDTU has. `/solar.json` and MQTT have the same values.
 
-## History
-The logger says that saving works on its real chip. Still to check there:
-
-1. How long do an erase and a snapshot hold up the main loop?
-2. Does the chart come back after a restart, and does a broker get everything after an hour away?
-3. Does the stock firmware mind that the chip is not empty any more? It was empty when it left. Until this is known, `inverterStorage clear`
-   before going back.
-
-Then: week, month and year charts, and a CSV download. The data for them is saved already.
-
-## More control
+## More settings
 From sofar-modbus 0.35, solax-modbus, evcc and sofarsolar-mqtt. "Now" was read from the real inverter.
 
 | Registers | Setting | Now | Rule | Plan |
 |---|---|---|---|---|
-| `1184`-`1185` | passive timeout, and what follows it | 0 = never | both together | next |
-| `1105`-`1106` | output limit in 0.1 % | off, 100 % | both together; not stored, so safe to repeat | next |
+| `1184`-`1185` | passive timeout, and what follows it | 0 = never | both together | optional 2 |
+| `1105`-`1106` | output limit in 0.1 % | off, 100 % | both together; not stored, so safe to repeat | optional 2 |
 | `1044`-`105B` | battery cut-offs: 80 % on grid, 90 % off grid, 5 % buffer | | read, change, write back with a commit word; stored | later |
 | `1110` = 6, `1144`-`1146` | generator mode, and the generator's power | | for a generator wired to the grid port. What it does on a normal grid is not documented | only for an owner with a generator |
 | `1004`-`1009` | clock | | harmless | later |
@@ -68,7 +67,6 @@ solax-modbus warns that most settings go to memory that wears out after about 10
 
 ## Small questions
 - How does stock firmware find the speed, 115200 baud on a real inverter and 9600 with a computer?
-- Can the stock firmware be made to write, for example by a cloud command? None seen offline.
 - Are NET and COM the right way round? NET should flash together with READY: see [LEDs](leds.md).
 - Where does module pin 9 go? How slow can the GPIO24 signal be?
 - Swapping one inverter for another without any silence in between is not noticed at once.

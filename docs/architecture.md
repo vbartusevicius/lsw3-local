@@ -45,13 +45,18 @@ small library of its own, and one inverter family is one class in it.
 | `control_commands`, `control_settings`, `control_entities` | the settings by name, their JSON, and what Home Assistant is told |
 | `LineTest` | asks one question at any speed and shows every byte that comes back, for finding faults |
 | `SerialPort` | the interface the firmware or a test fills in |
+| `modbus_pdu` | which requests of other programs may be passed on, what they write, and what their answer looks like |
+| `GuestAccess` | the owner's setting for other programs: off, read only, or read and write, from everybody or one address |
 | `gateway` | parses Modbus TCP and Solarman V5 requests and writes the answers; no sockets, no OpenBeken |
-| `inverter_server` | the server loop: one thread, two listening sockets (502 and 8899), up to 3 clients; seats network reads as guests on the Monitor; compiled from the same source on device and host |
+| `inverter_server` | the server loop: one thread, two listening sockets (502 and 8899), up to 3 clients; seats network requests as guests on the `Monitor`, which asks `GuestAccess`; compiled from the same source on device and host |
 | `drv_inverter*` | the OpenBeken driver: serial port and MQTT, and `_web`, `_control`, `_net`, `_file`, `_storage` for the page, control, the server's port layer, stored settings and the recorder |
 
 Rules that keep it that way:
-- **Only a `ControlWrite` can be written**, and it cannot be made for any register or value outside its list. Only
+- **The logger itself can only write a `ControlWrite`**, and it cannot be made for any register or value outside its list. Only
   battery control and the three classes for the inverter's own settings make them, and only after the owner turned control on.
+- **What other programs write goes another way**: `inverter_server` to `Monitor::seatGuest`, as bytes. It is refused there unless the owner
+  allowed it, sent once, never repeated, and never counted as ours. When it changes who decides over the battery
+  (`Profile::steersBattery`), battery control stops writing.
 - The library includes nothing from OpenBeken. The tests run exactly the code that runs on the logger.
 - No memory is allocated. Nothing waits, except a few milliseconds for the second flash chip.
 - Signs are the same everywhere: battery power is positive while charging, grid power is positive while exporting. A

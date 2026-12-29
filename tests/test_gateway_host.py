@@ -1,4 +1,4 @@
-"""Other programs reading through the logger: the real network server, a simulated inverter, real client libraries."""
+"""Other programs using the inverter through the logger: the real network server, a simulated inverter, real client libraries."""
 import random
 import shutil
 import socket
@@ -57,12 +57,17 @@ class NetworkServerTest(unittest.TestCase):
 
     def setUp(self):
         self.host = gateway_host.Host(self.program)
+        self.allowed = set()
         self.addCleanup(self.stop_and_check)
 
+    def allow(self, access, *functions):
+        self.host.tell("access " + access)
+        self.allowed.update(functions)
+
     def stop_and_check(self):
-        """After every test: only reads reached the inverter, for unit 1, and no sanitizer complained."""
+        """After every test: only what it allowed reached the inverter, for unit 1, and no sanitizer complained."""
         codes, other_units = self.host.stop()
-        self.assertLessEqual(codes, {3, 4})
+        self.assertLessEqual(codes, {3, 4} | self.allowed)
         self.assertEqual(other_units, [])
 
     def connect(self, port=None):
@@ -110,6 +115,59 @@ class NetworkServerTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "(?i)function"):
             client.write_holding_register(0x1000, 1)
         self.assertEqual(client.read_holding_registers(0x1000, 1), [0x1000])
+
+    def test_pymodbus_writes_when_allowed(self):
+        self.allow("write", 1, 5, 6, 15, 16, 22, 23)
+        client = ModbusTcpClient("127.0.0.1", port=self.host.modbus, timeout=6)
+        self.addCleanup(client.close)
+        self.assertTrue(client.connect())
+        def good(answer):
+            self.assertFalse(answer.isError(), answer)
+            return answer
+        most = [i * 517 % 65536 for i in range(123)]
+        good(client.write_registers(0x3000, most, device_id=1))
+        self.assertEqual(good(client.read_holding_registers(0x3000, count=123, device_id=1)).registers, most)
+        good(client.write_register(0x3000, 0x12F0, device_id=1))
+        good(client.mask_write_register(address=0x3000, and_mask=0xFF00, or_mask=0x0034, device_id=1))
+        self.assertEqual(good(client.read_holding_registers(0x3000, count=1, device_id=1)).registers, [0x1234])
+        self.assertEqual(good(client.readwrite_registers(read_address=0x3000, read_count=2, write_address=0x3001, values=[9], device_id=1)).registers, [0x1234, 9])
+        good(client.write_coil(7, True, device_id=1))
+        good(client.write_coils(8, [True, False, True], device_id=1))
+        self.assertEqual(good(client.read_coils(7, count=4, device_id=1)).bits[:4], [True, True, False, True])
+
+    def test_pysolarmanv5_writes_when_allowed(self):
+        self.allow("write 127.0.0.1", 6, 16)
+        client = solarman_client(self.host.solarman)
+        self.addCleanup(client.disconnect)
+        self.assertEqual(client.write_holding_register(0x3000, 77), 77)
+        client.write_multiple_holding_registers(0x3001, [1, 2, 3])
+        self.assertEqual(client.read_holding_registers(0x3000, 4), [77, 1, 2, 3])
+
+    def test_writes_from_another_address_are_refused(self):
+        self.allow("write 192.0.2.1")
+        s = self.connect()
+        s.sendall(modbus(function=6))
+        self.assertEqual(self.receive(s, 9)[7:], b"\x86\x01")
+        self.assert_serving()
+
+    def test_a_write_without_an_answer_is_not_repeated(self):
+        self.allow("write", 6)
+        self.host.tell("lose-reply")
+        s = self.connect()
+        s.sendall(modbus(function=6, start=0x3000))
+        self.assertEqual(self.receive(s, 9)[7:], b"\x86\x0B")
+        self.assert_serving()
+        self.assertEqual(self.host.finish()["fn 6"], 1)
+
+    def test_turning_writes_off_again(self):
+        self.allow("write", 6)
+        s = self.connect()
+        s.sendall(modbus(function=6, start=0x3000, count=5))
+        self.assertEqual(self.receive(s, 12), modbus(function=6, start=0x3000, count=5))
+        self.allow("read")
+        s.sendall(modbus(function=6))
+        self.assertEqual(self.receive(s, 9)[7:], b"\x86\x01")
+        self.assertEqual(self.host.finish()["fn 6"], 1)
 
     def test_solarman_answer_bytes(self):
         s = self.connect(self.host.solarman)
@@ -170,6 +228,7 @@ class NetworkServerTest(unittest.TestCase):
         # Unit 7, which nobody else asks for: stop_and_check() fails when the inverter saw it
         read, write = modbus(unit=7), struct.pack(">HHHBBHHB", 1, 0, 19, 7, 16, 0x1187, 6, 12) + bytes(12)
         rtu = solarman(bytes([7, 3, 0x10, 0, 0, 1]))
+        self.allow("write")     # also then
         head = "{} / HTTP/1.1\r\nHost: 192.168.1.2:502\r\nOrigin: http://evil.example\r\nContent-Length: {}\r\n\r\n"
         for port in (self.host.modbus, self.host.solarman):
             for method in ("POST", "GET", "PUT", "OPTIONS"):
@@ -187,6 +246,7 @@ class NetworkServerTest(unittest.TestCase):
                         self.assert_closed(s)
                         s.close()
         self.assert_serving()
+        self.assertEqual(self.host.stop()[1], [])
         other = gateway_host.Host(self.program)     # without the HTTP lines the same bytes do arrive
         with socket.create_connection(("127.0.0.1", other.modbus), timeout=6) as s:
             s.sendall(read)
@@ -249,13 +309,13 @@ class NetworkServerTest(unittest.TestCase):
         self.assert_serving()
 
     def test_network_and_switch(self):
-        for what in ("network", "server"):
+        for off, on in (("network-off", "network-on"), ("access off", "access read")):
             s = self.connect()
-            self.host.tell(what + "-off")
+            self.host.tell(off)
             self.assert_closed(s)
             with self.assertRaises(OSError):
                 socket.create_connection(("127.0.0.1", self.host.modbus), timeout=2)
-            self.host.tell(what + "-on")
+            self.host.tell(on)
             time.sleep(0.8)
             self.assert_serving()
 

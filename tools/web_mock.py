@@ -31,9 +31,21 @@ SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "control-off", "control-active-saver", "control-charge",
           "control-not-passive", "control-stopped", "control-refuse",
           "control-topup", "control-loop", "control-limited", "control-other-mode",
-          "control-timing", "control-time-of-use", "control-peak-shaving", "all-sources"]
+          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources"]
 
-STATE = {"scene": "day", "start": time.time(), "chosen": None}
+STATE = {"scene": "day", "start": time.time(), "chosen": None, "access": "read", "taken_over": False}
+
+# What other programs may do (firmware/inverter/guest_access.h), and what they last wrote
+OUTSIDE = {"writes": 214, "writes_hour": 20, "age_s": 300, "function": 16, "start": 0x1187, "count": 6, "from": "192.168.111.222",
+           "result": "confirmed"}
+
+
+def is_access(words):
+    mode, _, address = words.partition(" ")
+    if words in ("off", "read", "write", "0", "1"):
+        return True
+    parts = address.split(".")
+    return mode == "write" and len(parts) == 4 and address != "0.0.0.0" and all(p.isdigit() and str(int(p)) == p and int(p) < 256 for p in parts)
 
 # --- Battery control state and validation (ports firmware/inverter/control) ---
 # Ranges from control_commands.cpp / control_settings.h
@@ -82,6 +94,7 @@ CONTROL_SCENES = {
                             "inverter": {"storage_mode": "time_of_use", "time_of_use": "2 on 22:30-05:15 80 3500 11-01 03-31 12345"}},
     "control-peak-shaving": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
                              "inverter": {"storage_mode": "peak_shaving", "peak_shaving": "5000 3000"}},
+    "control-taken-over": {"state": {"enabled": True, "mode": "monitor"}},
     "control-refuse": {"state": {"enabled": True, "mode": "monitor"}, "refuse_all": True},
 }
 
@@ -129,7 +142,8 @@ def control_is_valid(s):
 
 def open_scene(scene):
     """Starts it from the beginning: what was changed in another one must not be left over."""
-    STATE.update(scene=scene, chosen=None)
+    STATE.update(scene=scene, chosen=None, access="write 192.168.111.222" if scene == "control-taken-over" else "read",
+                 taken_over=scene == "control-taken-over")
     CONTROL_STATE.clear()
     INVERTER_STATE.clear()
     HIDDEN_RULES.clear()
@@ -205,6 +219,7 @@ def apply_control_command(key, value):
     if not control_is_valid(changed):
         return False
     CONTROL_STATE.update(changed)
+    STATE["taken_over"] = False
     CONTROL_STATE["writes"] = CONTROL_STATE.get("writes", 0) + 1
     return True
 
@@ -223,6 +238,7 @@ def control_json(scene):
     if state["enabled"]:
         out["passive_timeout_s"] = 0
         out.update(sc)
+        out.update({"taken_over": True} if STATE["taken_over"] else {})
     return out
 
 
@@ -642,6 +658,8 @@ def solar_json(scene):
         "failed": 7,
         "baud": 115200,
         "free_memory": 122000,
+        "access": STATE["access"],
+        **({"outside": OUTSIDE} if scene == "control-taken-over" else {}),
     }
     inv = {k: v for k, v in inv.items() if v != ""}  # the firmware leaves out what it does not know
     return {"inverter": inv, "values": {} if scene == "silent" else values or {}, "logger": logger}
@@ -764,6 +782,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({"ok": True, "use": use_id}).encode())
+        elif path == "/solar/network":
+            access = parse_qs(parsed.query).get("access", [""])[0]
+            ok = is_access(access) and self.headers.get("X-Requested-With") == "solar"
+            if ok:
+                STATE["access"] = {"0": "off", "1": "read"}.get(access, access)
+            self.send_response(200 if ok else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"ok": ok}).encode())
         elif path == "/solar/control":
             if self.headers.get("X-Requested-With") != "solar":
                 self.send_response(400)

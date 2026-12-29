@@ -16,6 +16,9 @@ public:
 	bool lost() const { return missesInARow >= MaxMisses; }
 	const RegisterStore& registers() const { return store; }
 
+	// Somebody changes these: they are unknown until they have been read again, which is soon
+	void readAgain(uint16_t start, uint16_t count);
+
 	bool next(Millis now, Request& request) override;
 	void done(const Request& request, Outcome outcome, const uint16_t* values) override;
 

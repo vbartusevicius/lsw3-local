@@ -24,6 +24,7 @@ struct ControlReport
 	Condition condition;
 	Reason reason;
 	SaverStrategy strategy;
+	bool takenOver;				// another program did the last change, so this one only watches until the owner chooses again
 	bool hasWindow;				// whether `window` says what is wanted now
 	BatteryWindow window;
 	bool hasConfirmed;			// whether `confirmed` is a window that this logger wrote since it started
@@ -59,7 +60,9 @@ private:
 	using Condition = ControlReport::Condition;
 	using Reason = ControlReport::Reason;
 
+	void change(const ControlSettings& settings);
 	void adopt(const ControlSettings& settings);
+	void noticeOthers();
 	void takeResult(Millis now);
 	void refused(Millis now);
 	void stop(Reason why) { reason = why; }
@@ -86,6 +89,9 @@ private:
 	BatteryWindow confirmed = {};
 	WriteState lastWrite = WriteState::Idle;
 	Stopwatch comparing;
+	uint32_t seenTakeovers = 0;
+	bool overwritten = false;	// the policy does not know yet
+	bool takenOver = false;
 };
 
 }

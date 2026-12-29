@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/control_write.h"
+#include "modbus_pdu.h"
 #include "serial_port.h"
 
 namespace inverter {
@@ -31,11 +32,17 @@ public:
 	bool readyToAsk(Millis now) const { return !waiting && now - quietSince >= QuietTime; }
 	void ask(const Request& request, Millis now);
 	// Answered means that the inverter confirmed it. Without an answer it may still have been carried out.
-	void ask(const ControlWrite& write, BaudRate baud, UnitAddress unit, Millis now);
+	void ask(const ControlWrite& write, UnitAddress unit, Millis now);
+	// Something that judgePdu() found good, unchanged
+	void ask(UnitAddress unit, const uint8_t* pdu, size_t length, Millis now);
 	// True once the request is finished
 	bool finished(Millis now, Outcome& outcome);
 	void cancel() { waiting = false; }
+	// Of an answered read of registers
 	const uint16_t* values() const { return registers; }
+	// Of any answered request: the function and what follows it
+	const uint8_t* answer() const { return answerPdu; }
+	size_t answerLength() const { return expected.length; }
 	// The exception code of the last Refused answer (0 when not refused)
 	uint8_t refusal() const { return refusalCode; }
 
@@ -44,20 +51,20 @@ public:
 
 private:
 	enum class Frame : uint8_t { Incomplete, Data, Exception };
-	static constexpr size_t MaxFrame = 5 + 2 * RegisterRange::MaxCount;
+	static constexpr size_t MaxFrame = 1 + LongestPdu + 2;
 
 	Frame findAnswer(const uint8_t* data, size_t length);
-	void begin(const uint8_t* frame, size_t length, uint8_t function, Millis now);
+	void keep(const uint8_t* pdu);
 
 	SerialPort& port;
-	Request current = {};
-	uint8_t function = 0;
-	uint8_t expected[4] = {};	// of the confirmation of a write: where and how many
+	UnitAddress asked = {};
+	ExpectedAnswer expected = {};
 	Millis askedAt = 0;
 	Millis quietSince = 0;
 	bool waiting = false;
 	uint8_t refusalCode = 0;
 	uint16_t registers[RegisterRange::MaxCount] = {};
+	uint8_t answerPdu[LongestPdu] = {};
 };
 
 uint16_t modbusCrc(const uint8_t* data, size_t length);

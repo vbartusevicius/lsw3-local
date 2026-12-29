@@ -8,7 +8,6 @@ namespace {
 
 constexpr uint8_t ExceptionFlag = 0x80;
 constexpr uint8_t WriteMultiple = 0x10;
-constexpr size_t ConfirmationLength = 8;
 constexpr size_t ExceptionLength = 5;
 constexpr size_t StrayBytes = 16;
 
@@ -50,39 +49,39 @@ void buildReadRequest(const Request& request, uint8_t (&frame)[ReadRequestLength
 
 void ModbusClient::ask(const Request& request, Millis now)
 {
-	uint8_t frame[ReadRequestLength];
-	buildReadRequest(request, frame);
-	current = request;
-	begin(frame, sizeof(frame), static_cast<uint8_t>(request.range.function), now);
+	const uint8_t pdu[] = { static_cast<uint8_t>(request.range.function), high(request.range.start), low(request.range.start), 0,
+		request.range.count };
+	ask(request.unit, pdu, sizeof(pdu), now);
 }
 
-void ModbusClient::ask(const ControlWrite& write, BaudRate baud, UnitAddress unit, Millis now)
+void ModbusClient::ask(const ControlWrite& write, UnitAddress unit, Millis now)
 {
-	uint8_t frame[9 + 2 * ControlWrite::MaxRegisters] = { unit.value, WriteMultiple, high(write.start()), low(write.start()), 0,
-		write.size(), static_cast<uint8_t>(2 * write.size()) };
-	size_t length = 7;
+	uint8_t pdu[6 + 2 * ControlWrite::MaxRegisters] = { WriteMultiple, high(write.start()), low(write.start()), 0, write.size(),
+		static_cast<uint8_t>(2 * write.size()) };
+	size_t length = 6;
 	for(size_t i = 0; i < write.size(); i++)
 	{
-		frame[length++] = high(write.value(i));
-		frame[length++] = low(write.value(i));
+		pdu[length++] = high(write.value(i));
+		pdu[length++] = low(write.value(i));
 	}
-	const uint16_t crc = modbusCrc(frame, length);
-	frame[length++] = low(crc);
-	frame[length++] = high(crc);
-	current = { baud, unit, {} };
-	for(size_t i = 0; i < sizeof(expected); i++)
-		expected[i] = frame[2 + i];
-	begin(frame, length, WriteMultiple, now);
+	ask(unit, pdu, length, now);
 }
 
-void ModbusClient::begin(const uint8_t* frame, size_t length, uint8_t newFunction, Millis now)
+void ModbusClient::ask(UnitAddress unit, const uint8_t* pdu, size_t length, Millis now)
 {
-	function = newFunction;
+	uint8_t frame[MaxFrame];
+	frame[0] = unit.value;
+	memcpy(frame + 1, pdu, length);
+	const uint16_t crc = modbusCrc(frame, 1 + length);
+	frame[1 + length] = low(crc);
+	frame[2 + length] = high(crc);
+	asked = unit;
+	expected = expectedAnswer(pdu);
 	askedAt = now;
 	waiting = true;
 	refusalCode = 0;
 	port.discardInput();
-	port.transmit(frame, length);
+	port.transmit(frame, length + 3);
 }
 
 bool ModbusClient::finished(Millis now, Outcome& outcome)
@@ -111,34 +110,33 @@ bool ModbusClient::finished(Millis now, Outcome& outcome)
 	return true;
 }
 
-// An answer to an earlier question can arrive late with a valid checksum, so its length must match this question too
+// An answer to an earlier question can arrive late with a valid checksum, so its beginning must match this question too
 ModbusClient::Frame ModbusClient::findAnswer(const uint8_t* data, size_t length)
 {
-	const size_t payload = 2u * current.range.count, full = 5 + payload;
+	const size_t full = 1u + expected.length + 2;
 	for(size_t start = 0; start + ExceptionLength <= length; start++)
 	{
 		const uint8_t* frame = data + start;
-		if(frame[0] != current.unit.value)
+		if(frame[0] != asked.value)
 			continue;
-		if(frame[1] == (function | ExceptionFlag) && crcMatches(frame, ExceptionLength))
+		if(frame[1] == (expected.start[0] | ExceptionFlag) && crcMatches(frame, ExceptionLength))
 		{
 			refusalCode = frame[2];
 			return Frame::Exception;
 		}
-		if(function == WriteMultiple)
-		{
-			if(frame[1] == function && start + ConfirmationLength <= length && !memcmp(frame + 2, expected, sizeof(expected))
-				&& crcMatches(frame, ConfirmationLength))
-				return Frame::Data;
+		if(start + full > length || memcmp(frame + 1, expected.start, expected.compared) || !crcMatches(frame, full))
 			continue;
-		}
-		if(frame[1] != function || frame[2] != payload || start + full > length || !crcMatches(frame, full))
-			continue;
-		for(size_t i = 0; i < current.range.count; i++)
-			registers[i] = static_cast<uint16_t>(frame[3 + 2 * i] << 8 | frame[4 + 2 * i]);
+		keep(frame + 1);
 		return Frame::Data;
 	}
 	return Frame::Incomplete;
+}
+
+void ModbusClient::keep(const uint8_t* pdu)
+{
+	memcpy(answerPdu, pdu, expected.length);
+	for(size_t i = 0; i < RegisterRange::MaxCount && 2 * i + 4 <= expected.length; i++)
+		registers[i] = static_cast<uint16_t>(pdu[2 + 2 * i] << 8 | pdu[3 + 2 * i]);
 }
 
 }

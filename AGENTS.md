@@ -10,8 +10,10 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 - The Hi-Flying bootloader stays in place. We replace only the app.
 - OpenBeken does the general work (Wi-Fi, MQTT, web page, Home Assistant). We add only what this board needs, written so
   it can be offered upstream.
-- Read-only towards the inverter, unless its owner turns battery control on. It follows `docs/battery-control.md`: off by
-  default, one place that writes, and only on change.
+- Read-only towards the inverter, unless its owner allows more. There are two permissions, both off by default:
+  - **our own control** follows `docs/battery-control.md`: one place that writes, only a `ControlWrite`, and only on change;
+  - **other programs** in the network, `docs/interfaces.md`: what they write is passed on unchanged and once, as the stock firmware does.
+    Only `Monitor::seatGuest` takes it, and it asks `GuestAccess` first. Our own code never writes this way.
 
 ## OpenBeken must stay updatable
 - `firmware/openbeken/upstream.env` pins one release. Nothing from upstream is copied into this repository.
@@ -71,7 +73,7 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
    minutes.
 4. Never write below `0x1800C000`, except the update request in the boot settings at `0x18004000`.
 5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 512 KB. On
-   2026-12-28: 784 KB and 410 KB.
+   2026-12-29: 789 KB and 414 KB, so only 11 KB are left for the app.
 6. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
 
 ## Commands

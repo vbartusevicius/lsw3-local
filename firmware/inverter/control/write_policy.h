@@ -25,6 +25,8 @@ public:
 	// What is in force has to be found out again: after the start, a lost link, or while something else may have written
 	void restart();
 	void forgetFailures();
+	// Another program wrote something else, which the registers may show only later
+	void overwritten(Millis now);
 
 	bool isCompared() const { return compared; }
 	// `found` is what the inverter says it holds; nullptr when it did not say

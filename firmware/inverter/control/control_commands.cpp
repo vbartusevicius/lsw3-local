@@ -259,6 +259,8 @@ void writeControl(const BatteryControl& battery, const StorageModeControl& stora
 	const bool hasReason = report.reason != ControlReport::Reason::None;
 	out.addFormat(",\"text\":\"%s%s%s\"", describe(report.condition), hasReason ? ". " : "", describe(report.reason));
 	addName("reason", reasonName(report.reason));
+	if(report.takenOver)
+		out.add(",\"taken_over\":true");
 	addName("strategy", report.strategy == SaverStrategy::None ? nullptr : strategyName(report.strategy));
 	if(report.hasWindow)
 		out.addFormat(",\"lowest\":%ld,\"highest\":%ld", static_cast<long>(report.window.lowest), static_cast<long>(report.window.highest));

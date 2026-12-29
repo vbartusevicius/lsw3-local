@@ -79,6 +79,20 @@ void Poller::done(const Request& request, Outcome outcome, const uint16_t* value
 	}
 }
 
+void Poller::readAgain(uint16_t start, uint16_t count)
+{
+	for(size_t i = 0; i < plan.size(); i++)
+	{
+		const RegisterRange range = rangeOf(i);
+		if(range.function == FunctionCode::ReadHolding && range.start < start + count && start < range.start + range.count)
+		{
+			store.forget(range);
+			progress[i].asked = false;
+			progress[i].refusals = 0;
+		}
+	}
+}
+
 // Inverter firmwares differ. A block this one does not have is dropped, and everything else keeps working.
 void Poller::refused(size_t index)
 {

@@ -329,8 +329,14 @@ class InverterLibraryTest(unittest.TestCase):
         documents = [json.loads(line[5:]) for line in out.splitlines() if line.startswith("JSON ")]
         self.assertEqual(sum("cmd_t" in d for d in documents), 10)
 
+    def test_guests(self):
+        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
+                   LIBRARY / "tests" / "test_guests.cpp"]
+        self.run_program(sources, "-std=gnu++14", *STRICT)
+
     def test_gateway(self):
-        sources = [LIBRARY / "gateway" / "gateway.cpp", LIBRARY / "modbus_client.cpp", LIBRARY / "tests" / "test_gateway.cpp"]
+        sources = [LIBRARY / "gateway" / "gateway.cpp", LIBRARY / "modbus_client.cpp", LIBRARY / "modbus_pdu.cpp",
+                   LIBRARY / "tests" / "test_gateway.cpp"]
         self.run_program(sources, "-std=gnu++14", *STRICT)
 
     def test_leds(self):

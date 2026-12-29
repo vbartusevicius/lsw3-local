@@ -2,7 +2,7 @@
 
 **Off by default. On a real inverter, one order was seen to work:** charging with 2 kW, on a Sofar HYD three-phase, over the
 logger's USB port. Everything else here was tested only against a simulated Sofar G3. The
-[plan](plan.md#writes-on-a-real-inverter) has the next steps.
+[plan](plan.md#must) has the next steps.
 
 The model is [sofarsolar-mqtt](https://github.com/vbartusevicius/sofarsolar-mqtt), which does this from an ESP8266 on the
 inverter's RS485 port. Settings, topics and commands: [Interfaces](interfaces.md#control-keys).
@@ -94,12 +94,17 @@ without the logger. Not tried on a real inverter:
    charging can always be ended.
 6. Failed writes are tried again after 5 seconds, then twice as long each time.
 7. Nothing is decided from a charge that has not been read since the start.
-8. **One place writes.** Web, MQTT and console all go through it, and Modbus TCP cannot write at all.
+8. **One place writes** for the logger. Web, MQTT and console all go through it.
+9. **The latest order wins.** Other programs can write through ports 502 and 8899 only if the owner
+   [allows it](user-guide.md#read-from-another-tool-modbus-tcp-and-solarman-v5). When one writes the inverter's mode (`0x1110`) or the battery
+   window (`0x1187`-`0x118C`), the battery mode goes to `monitor`, and the page says why. The logger does not write a battery window again until
+   the owner chooses a mode. An order for the inverter's mode, limits or schedules that is still waiting is cancelled when another program
+   writes the same registers. Tested with a simulated inverter only.
 
 After a write, the inverter's reply is trusted. `0x1187` is not read back at once: the readable copy can lag by minutes.
 
-**Use one controller only.** If an ESP8266 or a Home Assistant automation also sends commands, they override each other and
-cause extra writes.
+**Use one controller only.** The logger notices only what goes through its own ports. Another device on the inverter, such as an
+ESP8266, or an automation that sends commands over MQTT, overrides it and causes extra writes.
 
 **Not adapted to the inverter:** the limit is 20 kW for every model.
 

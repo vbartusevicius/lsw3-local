@@ -1,5 +1,5 @@
 // Connects the inverter library to OpenBeken: serial port, web page, MQTT and Home Assistant. Read only, except for
-// drv_inverter_control.cpp.
+// drv_inverter_control.cpp, and for what drv_inverter_net.cpp passes on when the owner allows it.
 // Everything about inverters themselves is in the inverter folder.
 
 extern "C" {
@@ -545,6 +545,7 @@ void Inverter_OnEverySecond(void)
 	char line[LongestLine];
 	modelFile.everySecond(lineOfChoice(line), false);
 	InverterControl_OnEverySecond();
+	InverterNetwork_OnEverySecond();
 	InverterStorage_OnEverySecond();
 	publisher.everySecond(monitor);
 }
@@ -563,9 +564,13 @@ void Inverter_AppendInformationToHTTPIndexPage(http_request_t* request, int bPre
 		printValues(request);
 	else
 		printSearch(request);
-	hprintf255(request, "<h5>%s, %u baud. %u answers, %u failed reads. Modbus TCP: %u clients, %u reads. <a href='/solar'>Overview</a>, <a href='/inverter_all'>all values and models</a>, <a href='/inverter'>JSON</a></h5>",
-		InverterControl_IsOn() ? "Changes allowed" : "Read only", static_cast<unsigned>(monitor.speed().value), static_cast<unsigned>(monitor.answers()), static_cast<unsigned>(monitor.failures()),
-		InverterNetwork_ClientCount(), InverterNetwork_ReadCount());
+	hprintf255(request, "<h5>%s, %u baud. %u answers, %u failed reads. <a href='/solar'>Overview</a>, <a href='/inverter_all'>all values and models</a>, <a href='/inverter'>JSON</a></h5>",
+		InverterControl_IsOn() ? "Changes allowed" : "Read only", static_cast<unsigned>(monitor.speed().value), static_cast<unsigned>(monitor.answers()), static_cast<unsigned>(monitor.failures()));
+	char buffer[24];
+	Text access(buffer, sizeof(buffer));
+	writeAccess(monitor.guestAccess(), access);
+	hprintf255(request, "<h5>Modbus TCP: %s. %u clients, %u reads, %u writes</h5>", buffer, InverterNetwork_ClientCount(),
+		InverterNetwork_ReadCount(), static_cast<unsigned>(monitor.guestWrites().total()));
 }
 
 }

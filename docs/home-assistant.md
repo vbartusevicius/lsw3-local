@@ -212,7 +212,9 @@ Each source makes its own device, so the same value appears twice. Use only one 
 | [ha-solarman](https://github.com/davidrapan/ha-solarman) | logger's address, port 8899, transport `tcp`; serial number empty or 0 if it asks | works |
 | [Sofar](https://www.home-assistant.io/integrations/sofar/), part of Home Assistant | Modbus TCP, logger's address, port 502, unit 1 | **not tested** |
 
-These ports have no password. Both integrations also offer switches or settings. The logger refuses every write, so those give an error and change nothing.
+These ports have no password. Both integrations also offer switches or settings. These give an error and change nothing,
+unless you [let other apps change settings](user-guide.md#read-from-another-tool-modbus-tcp-and-solarman-v5). ha-solarman's own code wrote to a
+simulated inverter this way; a real one was not tried.
 
 ## If something is wrong
 
@@ -227,8 +229,8 @@ These ports have no password. Both integrations also offer switches or settings.
 To rename safely, do it in Home Assistant, not in the logger.
 
 ## Control
-For Sofar G3 only. **Only charging with a fixed power was tried on a real inverter:** read [Battery control](battery-control.md) first. Allow changes on the
-logger's own page. These entities then appear, and disappear when changes are stopped:
+For Sofar G3 only. **Only charging with a fixed power was tried on a real inverter:** read [Battery control](battery-control.md) first. Turn on **Inverter control** under
+**Logger** on the logger's own page. These entities then appear, and disappear when it is turned off:
 
 | Entity | Values |
 |---|---|

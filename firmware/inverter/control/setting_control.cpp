@@ -46,10 +46,12 @@ bool SettingControl::latest(const ControlWrite& like, uint16_t (&values)[Control
 {
 	if(!current(like, values))
 		return false;
-	for(size_t i = 0; i < like.size() && phase == Phase::Settling; i++)
+	for(size_t i = 0; i < like.size() && phase == Phase::Settling && !isOvertaken(); i++)
 		values[i] = wanted.value(i);
 	return true;
 }
+
+bool SettingControl::isOvertaken() const { return monitor.changedByGuest(seenChanges, wanted.start(), wanted.size()); }
 
 bool SettingControl::isThere() const
 {
@@ -83,7 +85,8 @@ bool SettingControl::request(const ControlWrite& order)
 	if(phase != Phase::Idle && phase != Phase::Settling)
 		return order == wanted;
 	// A rule that is there, but could not be saved, is not done
-	bool same = !unsure && (!order.hasResult() || now[order.kept()] == 0);
+	// After another program's write the registers may show for a while what was there before, so they are not trusted
+	bool same = !unsure && !monitor.changedByGuest(seenChanges, order.start(), order.size()) && (!order.hasResult() || now[order.kept()] == 0);
 	for(size_t i = 0; i < order.size(); i++)
 	{
 		same = same && (i >= order.kept() || now[i] == order.value(i));
@@ -95,6 +98,7 @@ bool SettingControl::request(const ControlWrite& order)
 		return true;
 	}
 	wanted = order;
+	seenChanges = monitor.guestChanges();
 	retried = false;
 	last = ChangeResult::Waiting;
 	phase = Phase::Queued;
@@ -125,6 +129,11 @@ void SettingControl::tick(Millis now)
 	turn.tick(now);
 	if(!battery.settings().enabled)
 		cancel();
+	// The later order wins. One that is sent already is looked at when it is finished.
+	if((phase == Phase::Queued || phase == Phase::Checking) && isOvertaken())
+		finish(ChangeResult::Cancelled);
+	if(phase == Phase::Settling && isOvertaken())
+		finish(us == WriteTurn::Writer::Schedule ? ChangeResult::NotShown : ChangeResult::Done);
 	switch(phase)
 	{
 		case Phase::Idle: unsure = unsure && !since.passed(now, ReadAgain); break;

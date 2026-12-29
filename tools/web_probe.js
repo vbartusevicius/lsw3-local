@@ -170,6 +170,45 @@ const behaviours = {
     }
   }],
 
+  network: ['day', async (page, posts) => {	// what other apps may do
+    const name = () => page.textContent('#net-name'), sent = () => posts.map(p => new URL(p.url).searchParams.get('access')).join('|');
+    await page.click('#logger-sec > summary');
+    expect(await name() === 'Can only read' && !await page.locator('#net-panel').isVisible() && !await page.locator('#net-last').isVisible(), 'at first', await name());
+    await page.click('#net-change-btn');
+    expect(!await page.locator('#net-from').isVisible(), 'asks for an address without need');
+    await page.selectOption('#net-select', 'write');
+    expect((await page.textContent('#net-note')).includes('every setting of the inverter'), 'no warning', await page.textContent('#net-note'));
+    await page.fill('#net-from', '192.168.1');
+    await page.waitForTimeout(6000);	// a poll must not take away what is typed
+    expect(!posts.length && await page.inputValue('#net-from') === '192.168.1' && await name() === 'Can only read', 'sent too early', sent());
+    await page.click('#net-use-btn');
+    await page.waitForTimeout(500);
+    expect((await page.textContent('#net-err')).includes('192.168.1.5') && await name() === 'Can only read', 'wrong address', await page.textContent('#net-err'));
+    await page.fill('#net-from', ' 192.168.1.7 ');
+    await page.click('#net-use-btn');
+    await page.waitForTimeout(1000);
+    expect(await name() === 'Can read and change settings, only 192.168.1.7' && !await page.locator('#net-panel').isVisible(), 'with an address', await name());
+    for (const [id, shown] of [['write', 'Can read and change settings'], ['off', 'Blocked'], ['read', 'Can only read']]) {
+      await page.click('#net-change-btn');
+      await page.selectOption('#net-select', id);
+      if (id === 'write') await page.fill('#net-from', '');
+      await page.click('#net-use-btn');
+      await page.waitForTimeout(1000);
+      expect(await name() === shown, 'changed', await name());
+    }
+    expect(sent() === 'write 192.168.1|write 192.168.1.7|write|off|read' && posts.every(p => p.marked), 'sent', sent());
+  }],
+
+  'taken-over': ['control-taken-over', async (page, posts) => {	// another app did the last change, until the owner chooses again
+    const last = await page.textContent('#net-last');
+    expect(await states(page) === 'Watch only, taken over|Passive|No limit' && (await page.textContent('#ctrl-top')).includes('Another app'), 'not shown', await states(page));
+    expect(last.includes('0x1187 and 5 more') && last.includes('192.168.111.222') && last.includes('wear out'), 'last write', last);
+    await button(page, 'Battery saver').click();
+    await page.click(apply);
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'battery_mode=battery_saver' && !(await states(page)).includes('taken over'), 'chosen again', [values(posts), await states(page)]);
+  }],
+
   allow: ['control-off', async (page, posts) => {	// from a setting: asks there, sends nothing by itself
     expect(await states(page) === 'Off|Passive|No limit' && !await page.locator('#bat-link').isVisible(), 'at first', await states(page));
     expect(await page.locator('.setting select, .setting input').count() === 0, 'offers changes while they are not allowed');
@@ -407,7 +446,7 @@ async function open(browser, scene, width, use) {
   let running = 0;
   const polls = r => r.resourceType() === 'fetch' && r.method() === 'GET';
   page.setDefaultTimeout(15000);
-  page.on('console', m => { if (m.type() === 'error' && !(scene === 'control-refuse' && m.text().includes('400'))) fail('console', m.text().slice(0, 100)); });
+  page.on('console', m => { if (m.type() === 'error' && !((scene === 'control-refuse' || where === 'network') && m.text().includes('400'))) fail('console', m.text().slice(0, 100)); });
   page.on('pageerror', e => fail('page error', e.message));
   page.on('request', r => {
     requests.push(r.url());

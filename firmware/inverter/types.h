@@ -7,7 +7,8 @@ namespace inverter {
 
 using Millis = uint32_t;
 
-// Reading only, on purpose. What may be written is in control/control_write.h, and nothing else can be.
+// What this firmware asks for itself: reading only, on purpose. What it may write is in control/control_write.h, and nothing
+// else can be. What other programs in the network send is in modbus_pdu.h.
 enum class FunctionCode : uint8_t
 {
 	ReadHolding = 3,

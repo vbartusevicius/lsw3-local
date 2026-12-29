@@ -136,14 +136,13 @@ details.drawer>summary .state{margin-left:auto;padding:0 12px;font-weight:400;co
 details.drawer>summary .state.warn{color:var(--warn)}
 .setting .drawer-body{padding-top:10px}
 .setting .model-pick{margin:4px 0 6px}
-#logger-ctrl:not(:empty){margin-bottom:12px}
 .sec-top{display:flex;align-items:flex-start;justify-content:space-between}
 .bat-link{font:inherit;font-size:12px;line-height:18px;border:0;background:none;color:var(--ink2);cursor:pointer;margin:8px 12px -8px 0;padding:3px 6px;border-radius:6px;
   display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .bat-link:hover{color:var(--ink);background:var(--surf2)}
 .bat-link.warn{color:var(--warn)}
 .bat-link svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}
-.ctrl-row{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;min-height:36px}
+.ctrl-row{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;min-height:36px}
 .ctrl-status{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2)}
 .ctrl-status.warn{color:var(--warn)}
 #ctrl-facts .kv-grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:10px}
@@ -256,15 +255,21 @@ details.drawer[open] .chv-box{transform:rotate(180deg);border-color:var(--line2)
 .kv .v{font-size:13px;font-weight:600;margin-top:2px}
 .kv .v.ok{color:var(--ok)}.kv .v.warn{color:var(--warn)}
 
-.model-row{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px}
-.model-row .lbl{font-size:13px;color:var(--ink2)}
-.model-row b{font-size:14px;font-weight:650}
-.model-row .tag{font-size:11px;color:var(--ink2);background:var(--surf2);padding:2px 9px;border-radius:10px}
-#model-change-btn,#logger-ctrl .switch{margin-left:auto}
-.model-panel{padding:14px;background:var(--surf2);border-radius:8px;margin-bottom:12px}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px;margin-bottom:12px}
+.opt{border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.opt h3{font-size:14px;font-weight:650;margin:0}
+.opt p{font-size:12px;color:var(--ink2);margin-top:4px}
+.opt-now{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:10px}
+.opt-now b{font-size:14px;font-weight:650}
+.opt-now .tag{font-size:11px;color:var(--ink2);background:var(--surf2);padding:2px 9px;border-radius:10px}
+.model-panel{padding:14px;background:var(--surf2);border-radius:8px;margin-top:12px}
 .model-pick{display:flex;gap:8px;flex-wrap:wrap}
 .model-pick select{flex:1 1 220px;min-width:0;font:inherit;font-size:13px;padding:7px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--surf);color:var(--ink)}
+.model-pick input{flex:1 1 220px;min-width:0;font:inherit;font-size:13px;padding:7px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--surf);color:var(--ink)}
 .model-panel .note{font-size:12px;color:var(--ink2);margin-top:8px}
+.opt #net-last{margin-top:10px}
+#net-err:empty{display:none}
+.opt #net-last.warn,.opt #net-note.warn,.opt #net-err{color:var(--warn)}
 
 .links{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
 .links a{font-size:12px;color:var(--ink2);text-decoration:none}
@@ -283,7 +288,6 @@ details.drawer[open] .chv-box{transform:rotate(180deg);border-color:var(--line2)
   .cond-strip{gap:6px 14px;font-size:12px}
   .cond-strip>span{gap:4px}
   .flow-power{font-size:16px}
-  .model-row .lbl{flex-basis:100%}
 }
 </style></head><body>
 
@@ -1092,16 +1096,28 @@ function filterValues(){
   });
 }
 
+// One setting of the logger: what it is for, then what it is now with its button beside it
+function option(title,use,now){return[h("h3",{},title),h("p",{},use),h("div",{class:"opt-now"},now)]}
 /* --- Logger. Built once; the choice of a model must not be reset by the next reading --- */
 function renderLogger(d){
   var body=document.getElementById("logger-body"),lg=d.logger||{},inv=d.inverter||{};
   if(!body.firstChild){
-    body.appendChild(h("div",{class:"model-row"},[h("span",{class:"lbl"},"Inverter model"),h("b",{id:"model-name"}),h("span",{class:"tag",id:"model-tag"}),
-      h("button",{type:"button",class:"btn",id:"model-change-btn",onclick:function(){var p=document.getElementById("model-panel");show("model-panel",p.style.display==="none")}},"Change")]));
-    body.appendChild(h("div",{class:"model-panel",id:"model-panel",style:"display:none"},[
-      h("div",{class:"model-pick"},[h("select",{id:"model-select","aria-label":"Inverter model"}),h("button",{type:"button",class:"btn",id:"model-use-btn",onclick:useModel},"Use this model")]),
-      h("p",{class:"note",id:"model-err"},"Fixing a wrong model shows wrong values.")]));
-    body.appendChild(h("div",{id:"logger-ctrl"}));
+    body.appendChild(h("div",{class:"opts"},[
+      h("div",{class:"opt"},option("Inverter model","Decides which values are read, and how.",[h("b",{id:"model-name"}),h("span",{class:"tag",id:"model-tag"}),
+        h("button",{type:"button",class:"btn",id:"model-change-btn",onclick:function(){var p=document.getElementById("model-panel");show("model-panel",p.style.display==="none")}},"Change")]).concat(
+        h("div",{class:"model-panel",id:"model-panel",style:"display:none"},[
+          h("div",{class:"model-pick"},[h("select",{id:"model-select","aria-label":"Inverter model"}),h("button",{type:"button",class:"btn",id:"model-use-btn",onclick:useModel},"Use this model")]),
+          h("p",{class:"note",id:"model-err"},"Fixing a wrong model shows wrong values.")]))),
+      h("div",{class:"opt",id:"logger-ctrl"}),
+      h("div",{class:"opt"},option("Other apps (Modbus)","For apps that connect straight to the logger, such as ha-solarman. Ports 502 and 8899.",[h("b",{id:"net-name"}),
+        h("button",{type:"button",class:"btn",id:"net-change-btn",onclick:openAccess},"Change")]).concat(
+        h("div",{class:"model-panel",id:"net-panel",style:"display:none"},[
+          h("div",{class:"model-pick"},[
+            h("select",{id:"net-select","aria-label":"What other apps may do",onchange:updateAccess},ACCESS.map(function(a){return h("option",{value:a.id},a.name+(a.id==="read"?" (recommended)":""))})),
+            h("input",{id:"net-from",type:"text",inputmode:"decimal",maxlength:"15",placeholder:"Only from this IP address","aria-label":"Only from this IP address"}),
+            h("button",{type:"button",class:"btn",id:"net-use-btn",onclick:useAccess},"Apply")]),
+          h("p",{class:"note",id:"net-note"}),h("p",{class:"note",id:"net-err",role:"status"})]),
+        h("p",{id:"net-last"})))]));
     body.appendChild(h("div",{class:"ctrl-msg",role:"status"}));
     body.appendChild(h("div",{class:"kv-grid",id:"logger-kv"}));
     body.appendChild(h("div",{class:"links"},[h("a",{href:"/index"},"OpenBeken"),h("a",{href:"/cfg"},"Settings"),h("a",{href:"/ota"},"Update"),h("a",{href:"/solar/restarts"},"Restarts")]));
@@ -1109,19 +1125,59 @@ function renderLogger(d){
   setText("model-name",inv.model||"Not recognised");
   setText("model-tag",!S.models?"":S.models.chosen?"Fixed by you":"Automatic");
   show("model-tag",!!S.models);
+  renderAccess(lg);
   var rssi=lg.rssi,grid=document.getElementById("logger-kv");
   clear(grid);
   [["Wi-Fi",rssi==null?null:(rssi>-50?"Excellent":rssi>-60?"Good":rssi>-70?"Fair":"Poor")+" ("+rssi+" dBm)"],
    ["MQTT",lg.mqtt,lg.mqtt==="connected"?"ok":lg.mqtt==="disconnected"?"warn":""],["History",{working:lg.behind?"Saved, not all sent to MQTT yet":"Saved on the logger",clearing:"Being erased",failed:"Memory chip is broken",no_chip:"Not saved: no memory chip"}[lg.storage],lg.storage==="failed"?"warn":""],
-   ["Clock",lg.storage&&!lg.time?"Not set: no time server":null,"warn"],["Network clients",lg.clients],["Network reads",lg.client_reads],
+   ["Clock",lg.storage&&!lg.time?"Not set: no time server":null,"warn"],["Other apps connected",lg.clients],["Reads by other apps",lg.client_reads],["Changes by other apps",lg.outside?lg.outside.writes:null],
    ["Failed reads",lg.failed==null?null:lg.failed+" ("+(100*lg.failed/Math.max(1,lg.answers+lg.failed)).toFixed(1)+"%)"],
-   ["Writes to the inverter",S.control&&S.control.enabled?S.control.writes+(S.control.writes_hour?" ("+S.control.writes_hour+" this hour)":""):null],
+   ["Changes by this logger",S.control&&S.control.enabled?S.control.writes+(S.control.writes_hour?" ("+S.control.writes_hour+" this hour)":""):null],
    ["Uptime",lg.uptime_s==null?null:fmtMin(lg.uptime_s/60)],["Last restart",{power:"Power was off, or new firmware",asked:"Asked for",button:"Button",crash:"Crashed",halted:"Crashed",stuck:"Got stuck",unexplained:"Unknown"}[lg.restart],/crash|halt|stuck|unex/.test(lg.restart)?"warn":""],
    ["Free memory",lg.free_memory==null?null:Math.round(lg.free_memory/1024)+" KB"],
    ["Speed",lg.baud==null?null:lg.baud+" baud"],["Version",lg.version],["Name",lg.name]].forEach(function(x){
     if(x[1]==null)return;
     grid.appendChild(h("div",{class:"kv"},[h("div",{class:"k"},x[0]),h("div",{class:"v "+(x[2]||"")},String(x[1]))]));
   });
+}
+// What other apps may do through the logger. The logger takes the same words: "off", "read", "write", "write 192.168.1.5".
+var ACCESS=[
+  {id:"off",name:"Blocked",exp:"No other app can reach the inverter through the logger."},
+  {id:"read",name:"Can only read",exp:"Other apps see the values, but cannot change anything."},
+  {id:"write",name:"Can read and change settings",exp:"Other apps can then change every setting of the inverter, also its grid protection, as with the original firmware. The logger checks nothing. Enter an address to allow only one device. That prevents mistakes, not attacks: an address can be faked."}
+];
+function accessOf(words){var p=(words||"read").split(" ");return{mode:ACCESS.filter(function(a){return a.id===p[0]})[0]||ACCESS[1],from:p[1]||""}}
+function renderAccess(lg){
+  var now=accessOf(lg.access),last=lg.outside,e=document.getElementById("net-last"),many=!!last&&last.writes_hour>=20;
+  S.access=now;
+  setText("net-name",now.mode.name+(now.from?", only "+now.from:""));
+  show("net-last",!!last);
+  e.classList.toggle("warn",many);
+  if(last)e.textContent="Last change by another app: "+(last.age_s<60?"just now":fmtMin(last.age_s/60)+" ago")+", from "+last.from+", "+(last.function===5||last.function===15?"coil":"register")
+    +" 0x"+("000"+last.start.toString(16).toUpperCase()).slice(-4)+(last.count>1?" and "+(last.count-1)+" more":"")+", "+({waiting:"no answer yet",confirmed:"confirmed",refused:"refused by the inverter",unconfirmed:"not confirmed"}[last.result]||last.result)+"."
+    +(many?" 20 or more in the last hour: this can wear out the inverter\u2019s memory.":last.writes_hour>1?" "+last.writes_hour+" in the last hour.":"");
+}
+function openAccess(){
+  var panel=document.getElementById("net-panel"),closed=panel.style.display==="none";
+  show("net-panel",closed);
+  if(!closed)return;
+  document.getElementById("net-select").value=S.access.mode.id;
+  document.getElementById("net-from").value=S.access.from;
+  updateAccess();
+}
+function updateAccess(){
+  var a=accessOf(document.getElementById("net-select").value).mode;
+  show("net-from",a.id==="write");
+  setText("net-note",a.exp);
+  document.getElementById("net-note").classList.toggle("warn",a.id==="write");
+  setText("net-err","");
+}
+function useAccess(){
+  var id=document.getElementById("net-select").value,from=document.getElementById("net-from").value.trim();
+  fetch("/solar/network?access="+encodeURIComponent(id==="write"&&from?id+" "+from:id),{method:"POST",headers:{"X-Requested-With":"solar"},body:""}).then(function(r){
+    if(!r.ok)throw 0;
+    show("net-panel",false);soon();
+  }).catch(function(){setText("net-err",id==="write"&&from?"The logger did not accept this. An address looks like 192.168.1.5.":"The logger did not accept this. Try again.")});
 }
 function renderModels(){
   var select=document.getElementById("model-select"),m=S.models;
@@ -1244,14 +1300,14 @@ function renderControl(){
   if(!c||!document.getElementById("logger-ctrl"))return;
   updateDraft(c);
   var draft=S.controlDraft,on=c.enabled,asked=S.controlConfirm,from=S.controlFrom,limits=windowText(c);
-  setState("bat-mode",!on?"Off":modeOf(c.mode).name+(c.condition==="stopped"?", stopped":c.condition==="not_passive"?", paused":""),on&&c.condition==="stopped");
+  setState("bat-mode",!on?"Off":modeOf(c.mode).name+(c.condition==="stopped"?", stopped":c.condition==="not_passive"?", paused":c.taken_over?", taken over":""),on&&(c.condition==="stopped"||c.taken_over));
   setState("inv-mode",c.storage_mode||c.condition==="not_passive"?shortMode(c.storage_mode):"Unknown");
   setState("export",!c.export_limit_on?"No limit":c.export_limit?fmtPow(c.export_limit):"Nothing is sold");
   renderBatteryLink(c);
   ["ctrl-modes","ctrl-fields","ctrl-end","ctrl-facts"].forEach(function(id){show(id,on)});
   redraw("logger-ctrl",[on,asked==="off"||asked==="on"&&from==="logger-sec"?asked:"",c.mode,limits],function(){return controlSwitch(c,asked)});
   var locked=!on&&asked==="on"?from+c.mode:"";
-  redraw("ctrl-top",[on,c.condition,c.text,limits,asked==="passive",locked],function(){return on?controlTop(c,asked):readOnly("bat-mode",c)});
+  redraw("ctrl-top",[on,c.condition,c.taken_over,c.text,limits,asked==="passive",locked],function(){return on?controlTop(c,asked):readOnly("bat-mode",c)});
   redraw("ctrl-inv",[on,c.storage_mode,c.storage_request,asked==="mode"?draft.storage_mode:"",locked],function(){return on?inverterModePart(c,asked):readOnly("inv-mode",c)});
   renderPlan(c,asked);
   redraw("ctrl-export",[on,c.export_request,c.export_limit==null,asked==="export",locked],function(){return on?exportPart(c,asked):readOnly("export",c)});
@@ -1288,26 +1344,26 @@ function openRuler(){
 }
 // Whether the logger may change the inverter at all
 function askOn(from,c){
-  return S.controlConfirm==="on"&&S.controlFrom===from?confirmBox("The logger may then change the inverter. "+(c.mode==="monitor"?"It changes nothing until you choose something."
-    :"It goes on with the battery mode \u201c"+modeOf(c.mode).name+"\u201d at once. Make sure nothing else controls the battery."),"Allow changes",[["control","on"]]):null;
+  return S.controlConfirm==="on"&&S.controlFrom===from?confirmBox("You can then change the inverter here and from Home Assistant. "+(c.mode==="monitor"?"Nothing changes until you choose something."
+    :"It goes on with the battery mode \u201c"+modeOf(c.mode).name+"\u201d at once. Make sure nothing else controls the battery."),"Turn on",[["control","on"]]):null;
 }
 function readOnly(id,c){
-  return[h("div",{class:"ctrl-row"},[h("div",{class:"ctrl-status"},"The logger only reads the inverter."),button("Allow changes",function(){ask("on",id)},"allow")]),askOn(id,c)];
+  return[h("div",{class:"ctrl-row"},[h("div",{class:"ctrl-status"},"Inverter control is off, so this cannot be changed."),button("Turn on",function(){ask("on",id)},"allow")]),askOn(id,c)];
 }
 function controlSwitch(c,asked){
   var on=c.enabled,limits=windowText(c);
-  return[h("div",{class:"model-row"},[h("span",{class:"lbl"},"Changes to the inverter"),h("b",{},on?"Allowed":"Not allowed"),
-      button(on?"Stop":"Allow",function(){ask(on?"off":"on","logger-sec")},"switch")]),
+  return option("Inverter control","Lets you set battery mode, inverter mode and export limit, on this page and in Home Assistant (MQTT).",[h("b",{},on?"On":"Off"),
+      button(on?"Turn off":"Turn on",function(){ask(on?"off":"on","logger-sec")},"switch")]).concat([
     askOn("logger-sec",c),
-    on&&asked==="off"?confirmBox("The logger then only reads. The inverter keeps its mode, its export limit and the last battery limits"+(limits?" ("+limits+")":"")+".","Stop changes",[["control","off"]]):null];
+    on&&asked==="off"?confirmBox("You can then change nothing here or from Home Assistant. The inverter keeps its mode, its export limit and the last battery limits"+(limits?" ("+limits+")":"")+".","Turn off",[["control","off"]]):null]);
 }
 function controlText(c){
   var cond=c.condition,limits=windowText(c);
-  return cond==="active"?"Active"+(limits?" ("+limits+")":""):cond==="waiting"?"Waiting for the inverter":cond==="monitoring"?"Watching only"
+  return cond==="active"?"Active"+(limits?" ("+limits+")":""):cond==="waiting"?"Waiting for the inverter":cond==="monitoring"?(c.taken_over?"Another app changed the battery, so the logger only watches":"Watching only")
     :cond==="not_passive"?"The inverter is not in passive mode":c.text||"";
 }
 function controlTop(c,asked){
-  var cond=c.condition,warn=cond==="not_passive"||cond==="stopped";
+  var cond=c.condition,warn=cond==="not_passive"||cond==="stopped"||c.taken_over;
   return[h("div",{class:"ctrl-row"},[
       h("div",{class:"ctrl-status"+(warn?" warn":"")},[icon(warn?"warn":cond==="active"?"check":"dot",16),h("span",{},controlText(c))]),
       cond==="not_passive"?button("Switch to passive mode",function(){ask("passive","bat-mode")}):null,

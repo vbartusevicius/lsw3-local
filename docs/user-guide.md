@@ -81,7 +81,7 @@ request comes from its own pages, or when it opens a page that changes nothing. 
   Configure WiFi & Web.
 
 ## Read from another tool (Modbus TCP and Solarman V5)
-The logger also serves the inverter's registers over the network, read only. Two ports, both on by default:
+The logger also serves the inverter's registers over the network. Two ports, both on by default:
 
 | Port | Protocol | Tools that use it |
 |---|---|---|
@@ -94,16 +94,30 @@ The logger also serves the inverter's registers over the network, read only. Two
 - For **pymodbus**: connect to port 502 and read holding or input registers, unit 1.
 - Up to 125 registers in one request, and 3 programs at the same time.
 - **These ports have no password**, also when the web page has one.
-- The logger keeps reading by itself in between. Writes are refused and never reach the inverter.
-- `inverterNetwork 0` turns the server off until the next restart. To keep it off, put it into the startup command.
+- The logger keeps reading by itself in between.
+
+What these programs may do is on the overview page, under **Logger**, **Other apps (Modbus)**. It is kept over a restart:
+
+| Choice | Meaning |
+|---|---|
+| Blocked | the ports are closed |
+| **Can only read**, the default | they can read. A write gets an error and never reaches the inverter |
+| Can read and change settings | they can also change **every** setting of **any** inverter, as with the original firmware |
+
+- **Letting them change settings is powerful.** The logger checks nothing: a wrong value can change the grid protection or switch the inverter off. Allow it only for
+  a program you trust, and enter its IP address so that no other one writes by mistake.
+- The page shows the last change by another app. It warns at 20 in an hour, because many writes can wear out the inverter's memory.
+- When such a program changes the battery or the inverter's mode, the logger's own **Battery mode** goes to **Watch only**. Choose a mode to take it back.
+- **Inverter control**, beside it, is about this page and Home Assistant over MQTT. Turning it off does not stop other apps.
+- Writing was tried with a simulated inverter only.
 
 ## Settings of the inverter
 For Sofar G3, below the chart on the overview page: **Battery mode**, **Inverter mode** and **Export limit**. Closed, each
-shows what the inverter has now. **The logger only reads until you allow changes**, in one of them or under **Logger**. On a
+shows what the inverter has now. **The logger only reads until you turn on Inverter control**, in one of them or under **Logger**. On a
 real inverter, only charging with a fixed power was tried: see [Battery control](battery-control.md).
 
-- **Allow changes** goes on with the battery mode you used last, so it can send at once. So does a restart of the logger while
-  changes are allowed.
+- **Turning it on** goes on with the battery mode you used last, so it can send at once. So does a restart of the logger while
+  it is on.
 - **Battery mode** is what the logger makes the battery do. With **Watch only**, nothing is sent. A new mode is sent when you
   press **Apply**.
 - **Inverter mode** lets the inverter follow its own rules, such as time of use. The battery mode pauses until the inverter is
@@ -112,7 +126,7 @@ real inverter, only charging with a fixed power was tried: see [Battery control]
   [details](battery-control.md#limits-and-schedules).
 - **Export limit** is the most that is sold to the grid. The inverter keeps it, also without the logger. Compare the first
   one with the inverter's screen: [why](battery-control.md#export-limit).
-- **Stop**, under **Logger**, takes the permission back for all three. It sends nothing: the inverter keeps its mode and its
+- **Turn off**, under **Logger**, **Inverter control**, locks all three again. It sends nothing: the inverter keeps its mode and its
   last limits.
 
 The battery's own section names the mode that decides over it, and leads to that setting. It turns red when the logger stopped.

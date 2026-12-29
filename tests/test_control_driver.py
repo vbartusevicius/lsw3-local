@@ -32,6 +32,13 @@ extern "C" {
 int Main_HasMQTTConnected();
 int Main_HasWiFiConnected();
 extern int g_secondsElapsed;
+typedef void* beken_thread_t;
+typedef void* beken_thread_arg_t;
+typedef void (*beken_thread_function_t)(beken_thread_arg_t);
+#define BEKEN_APPLICATION_PRIORITY 7
+#define kNoErr 0
+void rtos_delay_milliseconds(unsigned time);
+int rtos_create_thread(beken_thread_t thread, int priority, const char* name, beken_thread_function_t function, int stack, beken_thread_arg_t arg);
 #ifdef __cplusplus
 }
 #endif
@@ -123,7 +130,7 @@ class ControlDriverTest(unittest.TestCase):
         for name, text in HEADERS.items():
             (source / name).parent.mkdir(parents=True, exist_ok=True)
             (source / name).write_text(text)
-        for path in DRIVER.glob("drv_inverter*"):
+        for path in DRIVER.glob("*inverter*"):
             shutil.copy(path, source / "driver")
         shutil.copytree(LIBRARY, source / "driver" / "inverter")
         self.library = source / "driver" / "inverter"
@@ -131,7 +138,7 @@ class ControlDriverTest(unittest.TestCase):
     def build(self, test, *driver):
         self.program = self.folder / "program"
         sources = [*(self.folder / "src" / "driver" / name for name in driver), self.library / "tests" / test,
-                   *(p for folder in (".", "profiles", "definitions", "control", "storage") for p in (self.library / folder).glob("*.cpp"))]
+                   *(p for folder in (".", "profiles", "definitions", "control", "gateway", "storage") for p in (self.library / folder).glob("*.cpp"))]
         subprocess.run([COMPILER, *OPTIONS, "-I", str(self.folder), "-I", str(self.library / "tests"), *map(str, sources), "-o", str(self.program)],
                        check=True)
 
@@ -153,10 +160,15 @@ class ControlDriverTest(unittest.TestCase):
 
     def test_model(self):
         self.build("test_model_driver.cpp", "drv_inverter.cpp", "drv_inverter_control.cpp", "drv_inverter_file.cpp", "drv_inverter_web.cpp",
-                   "drv_inverter_storage.cpp")
+                   "drv_inverter_storage.cpp", "drv_inverter_net.cpp", "inverter_server.cpp")
         self.assertIn("missed values arrived", self.run_program("storage"))
-        name, fixed = self.run_program().split("FILE ")[1].split(" ", 1)
-        fixed = fixed.strip()
+        files = dict(line[5:].split(" ", 1) for line in self.run_program().splitlines() if line.startswith("FILE "))
+        self.assertEqual(sorted(files), ["/inverter.cfg", "/network.cfg"])
+        name, fixed = "/inverter.cfg", files["/inverter.cfg"]
+        # The network setting is found again. A damaged one means that others may only read.
+        allowed = files["/network.cfg"]
+        for line, access in ((allowed, "write"), (allowed[:-1], "read"), (allowed.replace("write", "write 1.2.3.4"), "read"), ("x" * 1000, "read")):
+            self.assertIn(f"access: {access}\n", self.run_program("sofar", "/network.cfg", line))
         self.assertEqual((name, fixed[:11]), ("/inverter.cfg", "1 sofar-g3 "))
 
         def states(*arguments):

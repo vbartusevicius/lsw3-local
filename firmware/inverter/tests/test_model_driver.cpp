@@ -36,6 +36,7 @@ void Inverter_Init(void);
 void Inverter_Stop(void);
 void Inverter_RunQuickTick(void);
 void Inverter_OnEverySecond(void);
+void Inverter_AppendInformationToHTTPIndexPage(http_request_t* request, int bPreState);
 
 }
 
@@ -69,10 +70,14 @@ void InverterFlash_EraseAll(void) { CHECK(locked && !erasing); std::fill(chip.be
 
 }
 
-void InverterNetwork_Init(void) {}
-void InverterNetwork_Stop(void) {}
-unsigned InverterNetwork_ClientCount(void) { return 0; }
-unsigned InverterNetwork_ReadCount(void) { return 0; }
+// ---- The network server's thread, which does not run here
+extern "C" {
+
+void rtos_delay_milliseconds(unsigned) {}
+int rtos_create_thread(beken_thread_t, int, const char*, beken_thread_function_t, int, beken_thread_arg_t) { return kNoErr; }
+void WiFI_GetMacAddress(char* mac) { memset(mac, 1, 6); }
+
+}
 
 static void run(int seconds)
 {
@@ -161,6 +166,59 @@ static void repeatingWritesNothing()
 	CHECK(fileWrites == 3);
 }
 
+static bool network(const char* access, std::vector<std::string> headers)
+{
+	return ask(HTTP_POST, "/solar/network", (std::string("solar/network?access=") + access).c_str(), headers) == 200;
+}
+
+static std::string access()
+{
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	const size_t at = answer.find("\"access\":\"") + 10;
+	return answer.substr(at, answer.find('"', at) - at);
+}
+
+static void networkAccess()
+{
+	fileWrites = 0;
+	CHECK(access() == "read");
+	CHECK(command("inverterNetwork", "1") && command("inverterNetwork", "read") && network("read", { Host, Header }));
+	run(60);
+	CHECK(fileWrites == 0);	// nothing to keep
+	CHECK(!network("write", { Host, Ours }) && !network("write", { Host }) && !network("write", { Host, Header, Foreign }));
+	CHECK(!network("nonsense", { Host, Header, Ours }) && !network("write%201.2.3", { Host, Header, Ours }));
+	CHECK(!network("write%20192.168.111.222x", { Host, Header, Ours }) && !network("write%20192.168.111.222%20%20%20%20x", { Host, Header, Ours }));
+	CHECK(!command("inverterNetwork", "") && !command("inverterNetwork", "2") && access() == "read");
+	CHECK(network("write%20192.168.111.222", { Host, Header, Ours }) && access() == "write 192.168.111.222");
+	run(20);
+	CHECK(fileWrites == 1 && files["/network.cfg"].find("1 write 192.168.111.222 ") == 0);
+	CHECK(command("inverterNetwork", "write") && access() == "write");
+	run(20);
+	CHECK(fileWrites == 2);
+	otaProgress = 1;	// it would be forgotten at the restart
+	CHECK(!command("inverterNetwork", "read") && access() == "write");
+	otaProgress = -1;
+	CHECK(command("inverterNetwork", "write 192.168.111.222"));
+	run(20);
+	CHECK(command("inverterNetwork", "0") && access() == "off");
+	run(1);		// less than before is stored at once
+	CHECK(fileWrites == 4 && files["/network.cfg"].find("1 off ") == 0);
+	run(20);
+	CHECK(command("inverterNetwork", "write"));
+	run(20);
+	CHECK(DRV_Mutex_Take(0));	// not while the driver is stopped
+	Inverter_Stop();
+	DRV_Mutex_Free();
+	CHECK(!command("inverterNetwork", "read"));
+	start();
+	run(30);
+	CHECK(access() == "write");
+	http_request_t request = {};
+	answer.clear();
+	Inverter_AppendInformationToHTTPIndexPage(&request, 0);
+	CHECK(answer.find("Modbus TCP: write. ") != std::string::npos);
+}
+
 static size_t missedMessages(const char* topic)
 {
 	size_t found = 0;
@@ -200,7 +258,7 @@ static void sendsWhatMqttMissed()
 	mqttConnected = true;
 	run(700);
 	ask(HTTP_GET, "/solar.json", "solar.json", {});
-	CHECK(answer.find("\"storage\":\"no_chip\",\"behind\":false,\"restart\":\"power\"}") != std::string::npos && !command("inverterStorage", "clear"));
+	CHECK(answer.find("\"storage\":\"no_chip\",\"behind\":false,\"restart\":\"power\",") != std::string::npos && !command("inverterStorage", "clear"));
 	chip.assign(8 * 1024 * 1024, 0xFF);
 	deviceTime = 1800000000;
 	run(700);
@@ -277,6 +335,7 @@ int main(int count, char** arguments)
 		neverChanged();
 		onlyOwnPagesChoose();
 		repeatingWritesNothing();
+		networkAccess();
 	}
 	else if(mode == "storage")
 		sendsWhatMqttMissed();
@@ -296,6 +355,7 @@ int main(int count, char** arguments)
 			ask(HTTP_GET, "/solar/control.json", "solar/control.json", {});
 			CHECK(answer.find("\"condition\":\"not_recognised\"") != std::string::npos && simulated.writes.empty());
 		}
+		printf("access: %s\n", access().c_str());
 		CHECK(DRV_Mutex_Take(0));	// stopping and starting the driver keeps the choice
 		Inverter_Stop();
 		Inverter_Init();

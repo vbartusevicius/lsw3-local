@@ -51,6 +51,26 @@ Limits: 512 KB for the file, 800 KB for the app, and an LZMA dictionary of at mo
 
 A file with correct outer checksum but a wrong inner one would be tried forever, so check files with the tester.
 
+## What it does with requests from the network
+From the code of 1.53, not tried on the wire. Both of its network connections, with programs at home and with the cloud, lead to the same
+place, `0x18019A80`. **It never looks at the Modbus function, so reads and writes of any register go to the inverter.**
+
+| Comes in as | What it does |
+|---|---|
+| Solarman V5, frame type 2: what pysolarmanv5 and ha-solarman send | checks the frame's length, checksum and the logger's serial number. Then sends the Modbus bytes inside to the inverter unchanged (`0x18019E0E`) |
+| Solarman V5, frame type 3 | the same, once |
+| Solarman V5, frame types 4 and 5 | builds reads, and writes with function `06` or `10`, from a list |
+| `AT+INVDATA=length,hex` | sends these bytes to the inverter (`0x18014C5C`) |
+
+- It waits about 1 second for the answer. **Without one it sends a type 2 request a second time**, also a write.
+- What the inverter answers is passed back unchanged. It has no list of allowed registers, no count of writes and no password here.
+- Type 1 is about updates and was not followed further.
+
+Version 1.22 is a gateway for Modbus TCP instead, once `SHWORKMODE` is 1 or 2: it adds the checksum and passes the request on, says
+[issue 1262](https://github.com/davidrapan/ha-solarman/issues/1262). In "transparency" mode, 1.09 passed on everything as Modbus RTU
+over TCP, but then the cloud got nothing
+([solax-modbus](https://homeassistant-solax-modbus.readthedocs.io/en/latest/sofar-installation/)).
+
 ## Versions
 - **1.53** has no `AT+YUMV` setting, which 1.10 and 1.22 of the MQTT line use for an MD5 and version check.
 - **1.22** can stop local access on port 8899. `SHWORKMODE=2` reportedly brings it back as Modbus TCP

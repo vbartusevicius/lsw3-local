@@ -7,7 +7,8 @@
 
 namespace inverter {
 
-// Modbus TCP and Solarman's protocol for a few network clients. Read only. Everything runs in the caller's thread.
+// Modbus TCP and Solarman's protocol for a few network clients. What they may do is up to the monitor's guest access.
+// Everything runs in the caller's thread.
 class InverterServer
 {
 public:
@@ -37,9 +38,17 @@ private:
 	struct Client
 	{
 		int socket = -1;
+		IpAddress address = 0;
 		Millis lastSeen = 0;
 		size_t used = 0;
 		uint8_t buffer[Gateway::MaxRequest];
+	};
+
+	struct Reply
+	{
+		uint8_t exception;	// 0 = answered
+		size_t length;
+		uint8_t pdu[LongestPdu];
 	};
 
 	bool openListeners();
@@ -47,7 +56,7 @@ private:
 	Client& seatFor(Millis now);
 	void receiveFrom(Client& client);
 	bool answer(Client& client, const NetRequest& request);
-	GuestState ask(const NetRequest& request, uint16_t* values, uint8_t& refusal);
+	Reply ask(const NetRequest& request, IpAddress from);
 	static void drop(Client& client);
 
 	ServerPort& port;

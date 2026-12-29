@@ -1,7 +1,9 @@
 #pragma once
 
+#include "control/write_budget.h"
 #include "details.h"
 #include "detector.h"
+#include "guest_access.h"
 #include "poller.h"
 
 namespace inverter {
@@ -31,10 +33,30 @@ enum class WriteState : uint8_t
 	Unconfirmed,	// no answer: it may have been carried out or not
 };
 
-struct GuestRead
+// What another program asks for. judgePdu() must have found it good.
+struct GuestRequest
 {
-	UnitAddress unit;
-	RegisterRange range;
+	UnitAddress unit;	// 0 and 255 mean the inverter
+	const uint8_t* pdu;
+	size_t length;
+	IpAddress from;
+};
+
+enum class Seat : uint8_t
+{
+	Taken,		// now by this guest
+	Forbidden,	// by the owner's setting
+	Busy,		// no inverter is online, or another guest is there
+};
+
+// A write of another program, once it is on its way to the inverter
+struct GuestWrite
+{
+	Millis at;
+	IpAddress from;
+	uint8_t function;
+	WrittenRange range;
+	WriteState result;
 };
 
 // Finds the inverter, follows it, and starts looking again when it goes away.
@@ -72,14 +94,29 @@ public:
 	uint32_t answers() const { return answered; }
 	uint32_t failures() const { return failed; }
 
-	// One seat for somebody else's read, such as a network client's. False when no inverter is online or the seat is taken.
-	bool seatGuest(const GuestRead& read);
+	// The owner's setting. A write that waits and is no longer allowed is not sent.
+	void allowGuests(const GuestAccess& access);
+	const GuestAccess& guestAccess() const { return access; }
+	// One seat for somebody else's request, such as a network client's. It is sent once, never repeated.
+	Seat seatGuest(const GuestRequest& guest);
 	GuestState guest() const { return guestState; }
-	const uint16_t* guestValues() const { return guestRegisters; }
+	// Of an answered guest, as it came: the function and what follows it
+	const uint8_t* guestAnswer() const { return guestPdu; }
+	size_t guestAnswerLength() const { return guestLength; }
 	uint8_t guestRefusal() const { return guestRefusalCode; }
 	// Frees the seat, at any time
 	void dismissGuest();
 	uint32_t guestReads() const { return guestCount; }
+	// Nothing is held back because of these numbers, they are only shown. The last write is empty before the first one.
+	const WriteBudget& guestWrites() const { return guestBudget; }
+	const GuestWrite& lastGuestWrite() const { return guestWrite; }
+	// These two count from the moment a write is sent, whatever becomes of it: an order the owner gives after that is the later one.
+	// Goes up when another program may have changed who decides what the battery does
+	uint32_t takeovers() const { return takeoverCount; }
+	// Goes up with every change to the registers of this inverter, which are then unknown until they are read again
+	uint32_t guestChanges() const { return changeCount; }
+	// Whether one of these registers was among the changes since then. Also true when that is too long ago to know.
+	bool changedByGuest(uint32_t since, uint16_t start, uint16_t count) const;
 
 	// One write at a time, and before any read. False when it cannot be sent now: no inverter that takes it, or one waiting.
 	bool requestWrite(const ControlWrite& write);
@@ -90,6 +127,8 @@ public:
 	uint32_t writes() const { return writeCount; }	// sent since the start
 
 	static constexpr Millis SearchPause = 10000;
+	// After a guest's write without an answer. A late refusal does not say which write it is for, and could pass for one of ours.
+	static constexpr Millis LateAnswerPause = 1000;
 
 private:
 	static constexpr size_t SpeedCount = 2;
@@ -99,8 +138,11 @@ private:
 	void searchAtSpeed();
 	void searchFinished(Millis now);
 	void ask(Millis now);
-	void openAndAsk(const Request& question, Millis now);
+	void openAt(BaudRate baud);
+	void askForGuest(Millis now);
 	void guestDone(Outcome outcome);
+	void noteGuestWrite(Millis now);
+	void guestWriteDone(WriteState result, Millis now);
 	void failGuest();
 	void failWrite();
 
@@ -131,12 +173,22 @@ private:
 	enum class Asker : uint8_t { Own, Guest, Writer, Nobody };
 
 	Asker asker = Asker::Nobody;	// whose request is on the wire
-	GuestRead guestRequest = {};
+	GuestAccess access;
+	UnitAddress guestUnit = {};
+	IpAddress guestFrom = 0;
 	GuestState guestState = GuestState::Empty;
 	bool guestWentLast = false;
 	uint8_t guestRefusalCode = 0;
-	uint16_t guestRegisters[RegisterRange::MaxCount] = {};
+	uint8_t guestPdu[LongestPdu] = {};	// the request, and then its answer
+	size_t guestLength = 0;
 	uint32_t guestCount = 0;
+	bool guestWriteIsOut = false;	// on the wire, also when its guest has left
+	GuestWrite guestWrite = {};
+	WriteBudget guestBudget;
+	uint32_t takeoverCount = 0;
+	static constexpr size_t KeptChanges = 8;
+	WrittenRange changes[KeptChanges] = {};	// the last ones, by their number
+	uint32_t changeCount = 0;
 	ControlWrite wantedWrite;
 	WriteState writing = WriteState::Idle;
 	uint32_t writeCount = 0;

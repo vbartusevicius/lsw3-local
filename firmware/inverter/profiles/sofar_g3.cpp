@@ -194,6 +194,13 @@ uint16_t ratedCycles(const RegisterStore& registers, uint16_t protocol, uint16_t
 }
 
 // 0x104F has a capacity too, but it is a setting that few owners fill in
+bool SofarG3::steersBattery(uint16_t start, uint16_t count) const
+{
+	constexpr uint16_t StorageMode = 0x1110, PassiveFirst = 0x1187, PassiveLast = 0x118C;
+	const uint32_t end = static_cast<uint32_t>(start) + count;
+	return (start <= StorageMode && StorageMode < end) || (start <= PassiveLast && PassiveFirst < end);
+}
+
 bool SofarG3::readBattery(const RegisterStore& registers, BatteryFacts& battery) const
 {
 	uint16_t ampereHours, protocol, depth, backupDepth;

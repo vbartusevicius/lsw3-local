@@ -570,13 +570,15 @@ static void ratedCycles()
 // The longest overview there can be, with the longest value everywhere at the same time
 static void overviewFitsItsBuffer()
 {
-	constexpr size_t BufferSize = 2688;		// of sendOverview() in drv_inverter_web.cpp
+	constexpr size_t BufferSize = 3072;		// of sendOverview() in drv_inverter_web.cpp
 	constexpr size_t LongestNumber = 12;	// -2147483648 and a decimal point
 	constexpr size_t LongestDetail = 127, LongestSerial = 23, LongestStateText = 32, LongestName = 64;
 	const char* const frame = "{\"inverter\":{\"link\":\"unknown\",\"model\":\"\",\"serial\":\"\",\"software\":\"\",\"battery_rated_cycles\":65535,"
 		"\"state\":\"\",\"mode\":\"\",\"fault\":false,\"faults\":[\"\"],\"silent_s\":4294967295},\"values\":{},\"logger\":{\"uptime_s\":4294967295,"
 		"\"rssi\":-2147483648,\"clients\":4294967295,\"client_reads\":4294967295,\"answers\":4294967295,\"failed\":4294967295,"
-		"\"baud\":4294967295,\"free_memory\":4294967295,\"name\":\"\",\"version\":\"\",\"mqtt\":\"disconnected\",\"storage\":\"clearing\",\"restart\":\"unexplained\",\"behind\":false,\"time\":4294967295}}";
+		"\"baud\":4294967295,\"free_memory\":4294967295,\"name\":\"\",\"version\":\"\",\"mqtt\":\"disconnected\",\"storage\":\"clearing\",\"restart\":\"unexplained\","
+		"\"access\":\"write 255.255.255.255\",\"outside\":{\"writes\":4294967295,\"writes_hour\":20,\"age_s\":4294967,\"function\":255,"
+		"\"start\":65535,\"count\":65535,\"from\":\"255.255.255.255\",\"result\":\"unconfirmed\"},\"behind\":false,\"time\":4294967295}}";
 	size_t longest = 0, longestSeen = 0;
 	for(const Profile* profile : allProfiles())
 	{
@@ -810,6 +812,20 @@ static void numbersAndText()
 	CHECK(!text.fits() && !strcmp(small, "abc"));
 }
 
+struct GuestRead
+{
+	GuestRead(uint16_t start, uint8_t count) : pdu{ 3, static_cast<uint8_t>(start >> 8), static_cast<uint8_t>(start), 0, count } {}
+	bool takesSeat(Monitor& monitor) const { return monitor.seatGuest({ { 1 }, pdu, sizeof(pdu), 0 }) == Seat::Taken; }
+
+	uint8_t pdu[5];
+};
+
+static uint16_t guestValue(const Monitor& monitor, int index)
+{
+	CHECK(monitor.guestAnswerLength() > static_cast<size_t>(3 + 2 * index));
+	return static_cast<uint16_t>(monitor.guestAnswer()[2 + 2 * index] << 8 | monitor.guestAnswer()[3 + 2 * index]);
+}
+
 // A guest read interleaves with the poller over 60 s; both make progress.
 static void guestTurnsWithBusyPoller()
 {
@@ -822,14 +838,13 @@ static void guestTurnsWithBusyPoller()
 	const uint32_t before = bench.monitor.answers();
 	const uint32_t guestBefore = bench.monitor.guestReads();
 	// Seat a guest read for 125 registers and wait for it.
-	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 125 } };
-	CHECK(bench.monitor.seatGuest(read));
+	const GuestRead read(0x1000, 125);
+	CHECK(read.takesSeat(bench.monitor));
 	CHECK(bench.monitor.guest() == GuestState::Waiting);
 	bench.run(5000);
 	CHECK(bench.monitor.guest() == GuestState::Answered);
-	const uint16_t* values = bench.monitor.guestValues();
-	CHECK(values[0] == 0);
-	CHECK(values[124] == 0);
+	CHECK(guestValue(bench.monitor, 0) == 0);
+	CHECK(guestValue(bench.monitor, 124) == 0);
 	bench.monitor.dismissGuest();
 	// The poller kept running.
 	CHECK(bench.monitor.answers() > before);
@@ -838,7 +853,7 @@ static void guestTurnsWithBusyPoller()
 	for(int i = 0; i < 10; i++)
 	{
 		bench.run(2000);
-		CHECK(bench.monitor.seatGuest(read));
+		CHECK(read.takesSeat(bench.monitor));
 		bench.run(5000);
 		CHECK(bench.monitor.guest() == GuestState::Answered);
 		bench.monitor.dismissGuest();
@@ -859,20 +874,20 @@ static void guestDismissOnWireThenSeat()
 	bench.run(20000);
 	CHECK(bench.monitor.link() == Link::Online);
 	// Seat A for register 0x1000, count 1.
-	const GuestRead a = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
-	CHECK(bench.monitor.seatGuest(a));
+	const GuestRead a(0x1000, 1);
+	CHECK(a.takesSeat(bench.monitor));
 	// Tick once so the request is really sent on the wire.
 	bench.run(25);
 	// Dismiss A before its answer arrives.
 	bench.monitor.dismissGuest();
 	CHECK(bench.monitor.guest() == GuestState::Empty);
 	// Seat B for a different register with the same count.
-	const GuestRead b = { { 1 }, { FunctionCode::ReadHolding, 0x1001, 1 } };
-	CHECK(bench.monitor.seatGuest(b));
+	const GuestRead b(0x1001, 1);
+	CHECK(b.takesSeat(bench.monitor));
 	bench.run(5000);
 	CHECK(bench.monitor.guest() == GuestState::Answered);
 	// B gets B's value, not A's.
-	CHECK(bench.monitor.guestValues()[0] == 0x2222);
+	CHECK(guestValue(bench.monitor, 0) == 0x2222);
 	bench.monitor.dismissGuest();
 }
 
@@ -887,7 +902,7 @@ static void guestReseatedContinuously()
 	Bench bench(inverter);
 	bench.run(20000);
 	CHECK(bench.monitor.link() == Link::Online);
-	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
+	const GuestRead read(0x1000, 1);
 	const size_t before = inverter.requests.size();
 	const uint32_t failedBefore = bench.monitor.failures();
 	uint32_t guests = 0;
@@ -899,7 +914,7 @@ static void guestReseatedContinuously()
 			guests++;
 		}
 		if(bench.monitor.guest() == GuestState::Empty)
-			bench.monitor.seatGuest(read);
+			read.takesSeat(bench.monitor);
 		bench.run(25);
 	}
 	CHECK(guests > 300);
@@ -920,14 +935,14 @@ static void dismissBeforeSent()
 	Bench bench(inverter);
 	bench.run(20000);
 	CHECK(bench.monitor.link() == Link::Online);
-	const GuestRead a = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
-	CHECK(bench.monitor.seatGuest(a));
+	const GuestRead a(0x1000, 1);
+	CHECK(a.takesSeat(bench.monitor));
 	// Dismiss immediately, before any tick.
 	bench.monitor.dismissGuest();
 	CHECK(bench.monitor.guest() == GuestState::Empty);
 	// A new guest works.
-	const GuestRead b = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
-	CHECK(bench.monitor.seatGuest(b));
+	const GuestRead b(0x1000, 1);
+	CHECK(b.takesSeat(bench.monitor));
 	bench.run(5000);
 	CHECK(bench.monitor.guest() == GuestState::Answered);
 	bench.monitor.dismissGuest();
@@ -940,8 +955,8 @@ static void guestDuringLinkLoss()
 	Bench bench(inverter);
 	bench.run(20000);
 	CHECK(bench.monitor.link() == Link::Online);
-	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x0404, 1 } };
-	CHECK(bench.monitor.seatGuest(read));
+	const GuestRead read(0x0404, 1);
+	CHECK(read.takesSeat(bench.monitor));
 	inverter.on = false;
 	bench.run(5000);
 	CHECK(bench.monitor.guest() == GuestState::Failed);
@@ -955,8 +970,8 @@ static void dismissWhileOnWire()
 	Bench bench(inverter);
 	bench.run(20000);
 	CHECK(bench.monitor.link() == Link::Online);
-	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x0404, 1 } };
-	CHECK(bench.monitor.seatGuest(read));
+	const GuestRead read(0x0404, 1);
+	CHECK(read.takesSeat(bench.monitor));
 	// Dismiss before the answer arrives.
 	bench.monitor.dismissGuest();
 	CHECK(bench.monitor.guest() == GuestState::Empty);
@@ -982,19 +997,19 @@ static void lateGuestAnswerNotMixedUp()
 	bench.run(20000);
 	CHECK(bench.monitor.link() == Link::Online);
 	// First guest for register 0x1000.
-	const GuestRead first = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
-	CHECK(bench.monitor.seatGuest(first));
+	const GuestRead first(0x1000, 1);
+	CHECK(first.takesSeat(bench.monitor));
 	bench.run(5000);
 	CHECK(bench.monitor.guest() == GuestState::Answered);
-	CHECK(bench.monitor.guestValues()[0] == 0x1111);
+	CHECK(guestValue(bench.monitor, 0) == 0x1111);
 	bench.monitor.dismissGuest();
 	// Change the register and seat a second guest.
 	inverter.set(0x1000, { 0x2222 });
-	const GuestRead second = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 1 } };
-	CHECK(bench.monitor.seatGuest(second));
+	const GuestRead second(0x1000, 1);
+	CHECK(second.takesSeat(bench.monitor));
 	bench.run(5000);
 	CHECK(bench.monitor.guest() == GuestState::Answered);
-	CHECK(bench.monitor.guestValues()[0] == 0x2222);
+	CHECK(guestValue(bench.monitor, 0) == 0x2222);
 	bench.monitor.dismissGuest();
 }
 
@@ -1009,13 +1024,12 @@ static void guestReads125Registers()
 	Bench bench(inverter);
 	bench.run(20000);
 	CHECK(bench.monitor.link() == Link::Online);
-	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x1000, 125 } };
-	CHECK(bench.monitor.seatGuest(read));
+	const GuestRead read(0x1000, 125);
+	CHECK(read.takesSeat(bench.monitor));
 	bench.run(5000);
 	CHECK(bench.monitor.guest() == GuestState::Answered);
-	const uint16_t* values = bench.monitor.guestValues();
 	for(int i = 0; i < 125; i++)
-		CHECK(values[i] == 0x1000 + i);
+		CHECK(guestValue(bench.monitor, i) == 0x1000 + i);
 	bench.monitor.dismissGuest();
 }
 
@@ -1027,8 +1041,8 @@ static void guestRefusalPassedOn()
 	bench.run(20000);
 	CHECK(bench.monitor.link() == Link::Online);
 	// Ask for a register the inverter refuses (unknown register with refuseUnknown=true).
-	const GuestRead read = { { 1 }, { FunctionCode::ReadHolding, 0x9999, 1 } };
-	CHECK(bench.monitor.seatGuest(read));
+	const GuestRead read(0x9999, 1);
+	CHECK(read.takesSeat(bench.monitor));
 	bench.run(5000);
 	CHECK(bench.monitor.guest() == GuestState::Refused);
 	CHECK(bench.monitor.guestRefusal() == 2);	// illegal data address

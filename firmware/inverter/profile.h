@@ -74,6 +74,8 @@ public:
 	virtual void readStatus(const RegisterStore& registers, Status& status) const = 0;
 	// Whether what control/control_write.h can write is meant for this family
 	virtual bool takesControl() const { return false; }
+	// Whether a write there changes who decides what the battery does. Only registers that are read and written with 3 and 16.
+	virtual bool steersBattery(uint16_t, uint16_t) const { return false; }
 	// False while unknown
 	virtual bool readBattery(const RegisterStore&, BatteryFacts&) const { return false; }
 

@@ -16,7 +16,7 @@ def build(folder, sanitizer="address,undefined"):
     sources = [s for s in sources if s.parent.name != "tests"] + [LIBRARY / "tests" / "gateway_host.cpp"]
     subprocess.run([COMPILER, "-std=gnu++14", "-O1", "-g", "-Wall", "-Wextra", "-Wconversion", "-Werror", "-Wno-format-nonliteral",
                     "-Wno-format-security", "-Wno-sign-conversion", f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all", "-pthread",
-                    "-I", str(DRIVER), "-I", str(ROOT / "firmware"), *map(str, sources), "-o", str(program)], check=True)
+                    "-I", str(DRIVER), "-I", str(LIBRARY / "tests"), "-I", str(ROOT / "firmware"), *map(str, sources), "-o", str(program)], check=True)
     return program
 
 
@@ -28,6 +28,7 @@ def free_port():
 
 class Host:
     def __init__(self, program):
+        self.seen = None
         self.modbus, self.solarman = free_port(), free_port()
         self.process = subprocess.Popen([str(program), str(self.modbus), str(self.solarman)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -39,9 +40,18 @@ class Host:
         self.process.stdin.flush()
         assert self.process.stdout.readline().strip() == "ok", command
 
+    def finish(self):
+        """How many requests of each kind the inverter saw. Fails if a sanitizer complained."""
+        if self.seen is None:
+            out, err = self.process.communicate("quit\n", timeout=30)
+            assert self.process.returncode == 0, err[-3000:]
+            self.seen = {}
+            for line in out.splitlines():
+                kind, count = line.split(": ") if ": " in line else (line, 1)
+                self.seen[kind] = int(count)
+        return self.seen
+
     def stop(self):
-        """Returns the function codes and other units the inverter saw. Fails if a sanitizer complained."""
-        out, err = self.process.communicate("quit\n", timeout=30)
-        assert self.process.returncode == 0, err[-3000:]
-        lines = out.splitlines()
-        return ({int(l.split()[1].rstrip(":")) for l in lines if l.startswith("fn ")}, [l for l in lines if l.startswith("unit ")])
+        """The function codes and other units the inverter saw"""
+        seen = self.finish()
+        return ({int(kind.split()[1]) for kind in seen if kind.startswith("fn ")}, [kind for kind in seen if kind.startswith("unit ")])

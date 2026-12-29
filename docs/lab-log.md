@@ -164,3 +164,16 @@
 - `2026.12.28.1445` has run for 54844 s, more than 15 hours, without a restart. Inverter online, MQTT connected, 107 KB free as
   after the start. In the evening the page did not answer seven times within 15 minutes, for 5 to 17 s each, while the logger kept
   running. Why is not known: the Mac that asked was busy too.
+- In that time one program read the real inverter over the network server 63452 times. Which program and which port was not noted.
+- Battery saver was on all night, with the window strategy: 0 writes since the start, because the inverter already had the window.
+- Built "Network access" (off, read only, read and write) and `2026.12.29.0714`. pymodbus, pysolarmanv5 and ha-solarman's own code (`d27ed49`)
+  wrote through our server to a **simulated** inverter. All tests, the page checks and the installation in the emulator passed.
+  No real inverter was written to.
+- **Installed `2026.12.29.0714` over the web** on the logger at the real inverter, with other programs on "read only". The version before had run
+  60110 s without a restart of its own. Online again 57 s after the restart command. Watched until 437 s after the start, past the watchdog's limit:
+  inverter online, MQTT connected, 107 KB free, no new failed reads, history and settings kept, 0 writes. Reads over ports 502 and 8899 worked.
+- The owner found "Network access" and "Changes by the logger" unclear, and the buttons too far from their text. They are now "Other apps (Modbus)" and
+  "Inverter control", each a card with its purpose, state and button together.
+- **Installed `2026.12.29.0757` over the web** on the same logger, after all tests, the page checks and the installation in the emulator. The
+  inverter was read again 56 s after the restart command. At 635 s, past the watchdog's limit: inverter online, MQTT connected, 107 KB free, battery
+  saver active, 0 writes. "Other apps" stood on "Can read and change settings" from the first minutes on; no app had written anything.

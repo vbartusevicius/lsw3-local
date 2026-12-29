@@ -19,6 +19,7 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `POST /solar/model?use=ID` | choose a model, or `auto` |
 | `GET /solar/control.json` | battery control, same content as MQTT |
 | `POST /solar/control?key=K&value=V` | one [control key](#control-keys) |
+| `POST /solar/network?access=A` | what [other programs](#modbus-tcp-and-solarman-v5) may do: `off`, `read`, `write` or `write ADDRESS` |
 | `GET /index` | OpenBeken's own page, with the common values and how each profile judged the inverter |
 | `GET /inverter` | common values as JSON |
 | `GET /inverter_all`, `POST /inverter_all?use=ID` | all values and the model, as a plain page |
@@ -26,7 +27,7 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `GET /spiflash` | id of the second flash chip. With `?from=0&count=65536`: its contents, at most 64 KB at a time |
 | `/ota`, `POST /api/ota` | update |
 
-The two `POST /solar/...` need the header `X-Requested-With: solar`. OpenBeken's web password, if set, covers all pages in
+The three `POST /solar/...` need the header `X-Requested-With: solar`. OpenBeken's web password, if set, covers all pages in
 this table that the project adds. Which websites may ask is in
 [Architecture](architecture.md#who-may-ask-the-web-server).
 
@@ -64,7 +65,7 @@ In safe mode a crash and a stuck program leave no trace. The file is written onl
 | `CLIENT/inverter/set/KEY` | commands, one [control key](#control-keys) each. Listened to only while control is on |
 
 **Anyone who can publish to your broker can turn control on:** OpenBeken runs every console command sent to
-`cmnd/CLIENT/COMMAND`, also `inverterControl`. Read from its code, not tried. Protect the broker with a password.
+`cmnd/CLIENT/COMMAND`, also `inverterControl` and `inverterNetwork`. Read from its code, not tried. Protect the broker with a password.
 
 Home Assistant discovery is sent under OpenBeken's discovery prefix, one entity every 2 seconds.
 
@@ -94,6 +95,7 @@ Keys of `control`:
 | `condition`, `text` | `off`, `monitoring`, `waiting`, `not_supported`, `not_recognised`, `not_passive`, `active` or `stopped`; and the same in words |
 | `reason` | why it stopped: `refused`, `no_answer`, `too_many_writes` |
 | `strategy` | battery saver only: `window`, `loop` or `topup` |
+| `taken_over` | `true` when another program changed the battery, so the logger only watches. Left out otherwise |
 | `lowest`, `highest` | the battery window in W |
 | `writes_hour`, `writes` | writes in the last hour, and since start |
 | `passive_timeout_s`, `timeout_action` | read from the inverter; `standby` or `previous` |
@@ -135,18 +137,29 @@ A rule can be changed only while the inverter shows it. The page counts rules fr
 | Command | What |
 |---|---|
 | `inverterProfile ID` | choose a model; `auto` goes back. Kept |
-| `inverterNetwork 0` or `1` | network server off or on. **Not kept:** on again after a restart |
+| `inverterNetwork off`, `read`, `write` or `write ADDRESS` | what other programs may do on [ports 502 and 8899](#modbus-tcp-and-solarman-v5). `0` and `1` mean `off` and `read`. Kept |
 | `inverterStorage clear` | erases the stored history. Takes minutes |
 | `ntp_setServer ADDRESS` | OpenBeken's own: the time server. Kept |
 | `inverterControl KEY VALUE` | one control key. Kept, except the inverter's mode, limits and schedules: these the inverter keeps |
 
 ## Modbus TCP and Solarman V5
-Ports **502** and **8899**, read only, **without a password**, whatever the web password is. Both ports take both protocols:
+Ports **502** and **8899**, read only unless the owner allows more, **without a password**, whatever the web password is. Both ports take both protocols:
 `A5 .. .. 10` at the start is Solarman V5, `.. .. 00 00` is Modbus TCP.
 
-- Functions 3 and 4, 1 to 125 registers. Anything else gets exception 1, a bad count 3, no answer from the inverter `0B`.
-  A refusal from the inverter keeps its own code.
+| Setting | Functions passed on |
+|---|---|
+| `off` | none, the ports are closed |
+| `read`, the default | `01` to `04` |
+| `write` | also `05`, `06`, `0F`, `10`, `16` and `17` (hexadecimal), to any register, unchanged |
+| `write ADDRESS` | the same, but only this IPv4 address may write. It can be faked, so it prevents mistakes, not attacks |
+
+- Exceptions: `01` for a function that is not known or not allowed, `03` for a count that does not fit, `0B` when the inverter did not answer or
+  is not found. A refusal from the inverter keeps its own code.
+- **A write is sent once.** After `0B` it may have been carried out or not. The stock firmware would send it again.
 - Unit 0 and 255 mean the inverter. Others are passed on.
+- After a write without an answer, nothing is asked for a second, so that a late answer cannot be taken for another one.
+- The setting cannot be changed during an update.
+- Writes are not limited. The last one and their number are in `logger` of `/solar.json`, until the restart.
 - At most 3 clients, closed after 5 minutes without a request. A fourth replaces the one idle longest.
 - Solarman V5: an answer has the sequence and the serial number of the request. For serial number 0 it has the logger's own:
   `0x80000000` plus the last four bytes of the MAC address, because ha-solarman needs a number above 2^31.
@@ -154,4 +167,5 @@ Ports **502** and **8899**, read only, **without a password**, whatever the web 
 ## Files on the logger
 The history is not a file: it is on the second flash chip, see [Architecture](architecture.md#storage).
 
-`/inverter.cfg` keeps the chosen model, `/battery.cfg` the control settings, `/restarts.txt` why it restarted. A damaged file counts as "automatic" and "off".
+`/inverter.cfg` keeps the chosen model, `/battery.cfg` the control settings, `/network.cfg` what other programs may do, `/restarts.txt` why it
+restarted. A damaged file counts as "automatic", "off" and "read only".

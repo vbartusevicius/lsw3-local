@@ -24,6 +24,38 @@ void add(Text& out, const char* key, const char* value)
 		out.addFormat(",\"%s\":\"", key).addSafe(value).add("\"");
 }
 
+const char* nameOf(WriteState result)
+{
+	switch(result)
+	{
+		case WriteState::Idle: break;
+		case WriteState::Waiting: return "waiting";
+		case WriteState::Confirmed: return "confirmed";
+		case WriteState::Refused: return "refused";
+		case WriteState::Unconfirmed: return "unconfirmed";
+	}
+	return "";
+}
+
+// What other programs may do, and what they last wrote
+void addGuests(const Monitor& monitor, Millis now, Text& out)
+{
+	writeAccess(monitor.guestAccess(), out.add(",\"access\":\""));
+	out.add("\"");
+	const WriteBudget& writes = monitor.guestWrites();
+	if(!writes.total())
+		return;
+	const GuestWrite& last = monitor.lastGuestWrite();
+	out.addFormat(",\"outside\":{\"writes\":%lu,\"writes_hour\":%u,\"age_s\":%lu,\"function\":%u,\"start\":%u,\"count\":%u",
+		static_cast<unsigned long>(writes.total()), static_cast<unsigned>(writes.lastHour()),
+		static_cast<unsigned long>((now - last.at) / 1000), static_cast<unsigned>(last.function),
+		static_cast<unsigned>(last.range.start), static_cast<unsigned>(last.range.count));
+	writeAddress(last.from, out.add(",\"from\":\""));
+	out.add("\"");
+	add(out, "result", nameOf(last.result));
+	out.add("}");
+}
+
 bool isSameOrigin(const char* origin, const char* host)
 {
 	const char* address = strstr(origin, "://");
@@ -74,6 +106,7 @@ void writeOverview(const Monitor& monitor, const LoggerFacts& logger, Millis now
 	if(logger.time)
 		out.addFormat(",\"time\":%lu", static_cast<unsigned long>(logger.time));
 	add(out, "restart", logger.restart);
+	addGuests(monitor, now, out);
 	out.add("}}");
 }
 

@@ -95,7 +95,7 @@ int sendOverview(http_request_t* request)
 		InverterStorage_State(), InverterStorage_IsBehind(), InverterStorage_Time(),
 		InverterRestart_Name() };
 	http_setup(request, httpMimeTypeJson);
-	sendPart<2688>(request, [&](Text& out) { writeOverview(Inverter_Monitor(), logger, g_timeMs, out); });
+	sendPart<3072>(request, [&](Text& out) { writeOverview(Inverter_Monitor(), logger, g_timeMs, out); });
 	return finish(request);
 }
 
@@ -171,6 +171,17 @@ int chooseModel(http_request_t* request)
 	return finish(request);
 }
 
+int allowNetwork(http_request_t* request)
+{
+	char access[24];
+	const bool good = isOurs(request) && http_getArg(request->url, "access", access, sizeof(access)) && InverterNetwork_Allow(access);
+	if(!good)
+		request->responseCode = 400;
+	http_setup(request, httpMimeTypeJson);
+	poststr(request, good ? "{\"ok\":true}" : "{\"ok\":false}");
+	return finish(request);
+}
+
 int sendRestarts(http_request_t* request)
 {
 	http_setup(request, httpMimeTypeText);
@@ -218,6 +229,7 @@ void InverterWeb_Init(void)
 	HTTP_RegisterCallback("/solar/model", HTTP_POST, chooseModel, 1);
 	HTTP_RegisterCallback("/solar/control.json", HTTP_GET, sendControl, 1);
 	HTTP_RegisterCallback("/solar/control", HTTP_POST, changeControl, 1);
+	HTTP_RegisterCallback("/solar/network", HTTP_POST, allowNetwork, 1);
 	HTTP_RegisterCallback("/solar/restarts", HTTP_GET, sendRestarts, 1);
 	HTTP_RegisterCallback("/solar", HTTP_GET, sendPage, 1);
 }

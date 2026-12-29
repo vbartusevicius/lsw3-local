@@ -50,6 +50,7 @@ private:
 	};
 
 	bool isAllowed() const;
+	bool isOvertaken() const;	// another program wrote there after the order
 	bool isThere() const;		// what is wanted
 	bool isUnchanged() const;	// what was there before
 	void queued(Millis now);
@@ -69,6 +70,7 @@ private:
 	bool retried = false;
 	bool unsure = false;	// a write had no answer, and the registers may be older than it
 	bool wasOffline = false;
+	uint32_t seenChanges = 0;	// of other programs, when the order came
 	Stopwatch since;
 };
 

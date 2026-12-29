@@ -20,6 +20,14 @@ void WritePolicy::forgetFailures()
 	failed.stop();
 }
 
+void WritePolicy::overwritten(Millis now)
+{
+	constexpr BatteryWindow Unknown = { 1, 0 };	// no wanted window is like this, so none counts as carried out
+	restart();
+	carried = Unknown;
+	carriedFor.start(now);
+}
+
 void WritePolicy::compare(const BatteryWindow& wanted, const BatteryWindow* found, Millis now)
 {
 	compared = true;

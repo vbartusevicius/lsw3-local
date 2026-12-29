@@ -105,7 +105,7 @@ static Bytes frameOf(const ControlWrite& order)
 {
 	CapturePort port;
 	ModbusClient client(port);
-	client.ask(order, { 115200 }, { 1 }, 0);
+	client.ask(order, { 1 }, 0);
 	return port.sent;
 }
 
@@ -368,6 +368,22 @@ static void readableCopyMayLag()
 	policy.confirmed(0);
 	policy.restart();
 	policy.compare(a, &a, 60000);	// the inverter still shows what was there before b
+	CHECK(!policy.isInForce(a));
+	policy.restart();
+	policy.tick(WritePolicy::MirrorDelay);
+	policy.compare(a, &a, WritePolicy::MirrorDelay);
+	CHECK(policy.isInForce(a));
+}
+
+static void whatOthersWroteIsNotCompared()
+{
+	const BatteryWindow a = { 1000, 1000 };
+	WritePolicy policy;
+	policy.compare(a, &a, 0);
+	CHECK(policy.isInForce(a));
+	policy.overwritten(0);
+	CHECK(!policy.isInForce(a) && !policy.isCompared());
+	policy.compare(a, &a, 60000);	// the inverter still shows what was there before
 	CHECK(!policy.isInForce(a));
 	policy.restart();
 	policy.tick(WritePolicy::MirrorDelay);
@@ -1962,6 +1978,187 @@ static void schedulesNotTakenOver()
 }
 
 // The longest report there can be
+// Another program in the network writes a battery window or the storage mode
+static void otherProgramSends(Bench& bench, uint16_t start, const std::vector<uint16_t>& values)
+{
+	Bytes pdu = { 16, static_cast<uint8_t>(start >> 8), static_cast<uint8_t>(start), 0, static_cast<uint8_t>(values.size()),
+		static_cast<uint8_t>(2 * values.size()) };
+	for(const uint16_t value : values)
+	{
+		pdu.push_back(static_cast<uint8_t>(value >> 8));
+		pdu.push_back(static_cast<uint8_t>(value));
+	}
+	GuestAccess access;
+	access.mode = GuestAccess::Mode::ReadWrite;
+	bench.monitor.allowGuests(access);
+	CHECK(bench.monitor.seatGuest({ { 1 }, pdu.data(), pdu.size(), 1 }) == Seat::Taken);
+	const uint32_t before = bench.monitor.guestChanges();
+	while(bench.monitor.guestChanges() == before)
+		bench.run(25);
+}
+
+static void otherProgramWrites(Bench& bench, uint16_t start, const std::vector<uint16_t>& values)
+{
+	const size_t before = bench.writes();
+	otherProgramSends(bench, start, values);
+	while(bench.monitor.guest() == GuestState::Waiting)
+		bench.run(25);
+	bench.monitor.dismissGuest();
+	CHECK(bench.writes() == before + 1 && bench.last().start == start);
+}
+
+static void theLatestOrderWins()
+{
+	for(const Millis mirrorDelay : { Millis(0), 3 * Minute })
+		for(const ControlSettings& settings : { charging(2000), settingsFor(BatteryMode::Standby), settingsFor(BatteryMode::BatterySaver) })
+		{
+			SimulatedInverter inverter = sofar();
+			inverter.mirrorDelay = mirrorDelay;
+			Bench bench(inverter);
+			bench.control.apply(settings);
+			bench.run(5 * Minute);
+			const size_t before = bench.writes();
+			CHECK(before && bench.control.report().hasConfirmed && !bench.control.report().takenOver);
+			otherProgramWrites(bench, 0x1187, { 0, 0, 0, 500, 0, 500 });
+			bench.run(2 * Hour);
+			// It keeps what the other one wrote, and says so
+			CHECK(bench.writes() == before + 1 && inverter.lowest == 500 && inverter.highest == 500);
+			CHECK(bench.control.settings().enabled && bench.control.settings().mode == BatteryMode::Monitor);
+			CHECK(bench.control.report().takenOver && !bench.control.report().hasConfirmed && bench.condition() == Condition::Monitoring);
+			CHECK(reportOf(bench).find("\"taken_over\":true") != std::string::npos);
+			// Until the owner chooses again, also with exactly the same settings
+			bench.control.apply(settings);
+			bench.run(5 * Minute);
+			CHECK(bench.writes() == before + 2 && !bench.control.report().takenOver && bench.control.report().hasConfirmed);
+			CHECK(bench.condition() == Condition::Active);
+		}
+}
+
+// The registers show the owner's old window for minutes, while the other program's is in force
+static void choosingAgainAtOnceWrites()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.mirrorDelay = 3 * Minute;
+	Bench bench(inverter);
+	bench.control.apply(charging(2000));
+	bench.run(5 * Minute);
+	otherProgramWrites(bench, 0x1187, { 0, 0, 0, 500, 0, 500 });
+	bench.control.apply(charging(2000));	// before the next second: the owner's order is the later one
+	bench.run(Minute);
+	CHECK(bench.last().is(2000, 2000) && inverter.lowest == 2000);
+	CHECK(bench.control.settings().mode == BatteryMode::Charge && !bench.control.report().takenOver);
+}
+
+// The owner is quicker than the inverter's answer to the other program
+static void anOrderDuringAnotherWriteIsLater()
+{
+	for(const bool answered : { true, false })
+	{
+		SimulatedInverter inverter = sofar();
+		Bench bench(inverter);
+		bench.control.apply(charging(2000));
+		bench.run(5 * Minute);
+		inverter.loseReplies = !answered;
+		otherProgramSends(bench, 0x1187, { 0, 0, 0, 5000, 0, 5000 });
+		bench.control.apply(settingsFor(BatteryMode::Standby));
+		bench.run(Minute);
+		CHECK(bench.last().is(0, 0) && inverter.highest == 0 && bench.control.settings().mode == BatteryMode::Standby);
+	}
+}
+
+static void settingsAreOvertakenToo()
+{
+	{	// our order got lost. The other program then writes what was there before, which looks as if nothing had happened.
+		SimulatedInverter inverter = sofar();
+		inverter.set(0x1110, { 0 });
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		inverter.loseRequests = 1;
+		CHECK(bench.storage.request(StorageMode::Passive));
+		bench.run(10 * Second);
+		CHECK(bench.writes() == 1);
+		otherProgramWrites(bench, 0x1110, { 0 });
+		bench.run(Hour);
+		CHECK(bench.writes() == 2 && inverter.registers[0x1110] == 0 && bench.storage.result() == ChangeResult::Cancelled);
+		CHECK(bench.storage.request(StorageMode::Passive));
+		bench.run(Minute);
+		CHECK(inverter.registers[0x1110] == 3 && bench.storage.result() == ChangeResult::Done);
+	}
+	{	// an order made of the values before the other program's
+		SimulatedInverter inverter = sofar();
+		inverter.set(0x1023, { 1, 50 });
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute + 100);
+		CHECK(bench.exportLimit.turn(false));
+		otherProgramWrites(bench, 0x1023, { 1, 0 });
+		bench.run(Hour);
+		CHECK(bench.writes() == 1 && inverter.registers[0x1023] == 1 && inverter.registers[0x1024] == 0);
+		CHECK(bench.exportLimit.result() == ChangeResult::Cancelled);
+	}
+	{	// done, then changed by the other one, then ordered again before anything could settle
+		SimulatedInverter inverter = sofar();
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		CHECK(bench.exportLimit.limit(3000));
+		while(!bench.writes())
+			bench.run(25);
+		bench.run(500);
+		otherProgramWrites(bench, 0x1023, { 1, 80 });
+		bench.run(500);
+		CHECK(bench.exportLimit.limit(3000));
+		bench.run(Minute);
+		CHECK(bench.writes() == 3 && inverter.registers[0x1024] == 30 && bench.exportLimit.result() == ChangeResult::Done);
+		CHECK(bench.exportLimit.limit(3000));	// and only once
+		bench.run(Minute);
+		CHECK(bench.writes() == 3);
+		otherProgramWrites(bench, 0x1110, { 3 });	// has nothing to do with it
+		CHECK(bench.exportLimit.limit(3000));
+		bench.run(Minute);
+		CHECK(bench.writes() == 4);
+	}
+}
+
+// Two programs that both insist would write for ever
+static void noFightOverTheBattery()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.control.apply(charging(2000));
+	bench.run(5 * Minute);
+	const uint32_t ours = bench.monitor.writes();
+	for(int i = 0; i < 30; i++)
+	{
+		otherProgramWrites(bench, 0x1187, { 0, 0, 0, static_cast<uint16_t>(i), 0, 500 });
+		bench.run(20 * Second);
+	}
+	CHECK(bench.monitor.writes() == ours && bench.control.report().writesSinceStart == ours);
+	CHECK(bench.monitor.guestWrites().total() == 30);
+}
+
+static void otherProgramsWithoutControl()
+{
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	bench.run(Minute);
+	otherProgramWrites(bench, 0x1187, { 0, 0, 0, 500, 0, 500 });
+	otherProgramWrites(bench, 0x1110, { 0 });
+	bench.run(Hour);
+	CHECK(bench.monitor.writes() == 0 && !bench.control.report().takenOver && bench.condition() == Condition::Off);
+	otherProgramWrites(bench, 0x1110, { 3 });
+	bench.control.apply(settingsFor(BatteryMode::Standby));
+	bench.run(Minute);
+	CHECK(bench.condition() == Condition::Active && bench.last().is(0, 0));
+	otherProgramWrites(bench, 0x1023, { 1, 30 });	// has nothing to do with the battery
+	bench.run(Minute);
+	CHECK(bench.condition() == Condition::Active && bench.control.settings().mode == BatteryMode::Standby);
+	otherProgramWrites(bench, 0x1110, { 0 });
+	bench.run(Minute);
+	CHECK(bench.control.report().takenOver);
+}
+
 static void reportFitsItsBuffer()
 {
 	SimulatedInverter inverter = sofar();
@@ -1994,6 +2191,7 @@ int main()
 	writesOnlyOnChange();
 	refusalsCountPerWindow();
 	readableCopyMayLag();
+	whatOthersWroteIsNotCompared();
 	budgetCounts();
 	neverWritesByDefault();
 	eachModeWritesOnce();
@@ -2042,6 +2240,14 @@ int main()
 	rulesAreExact();
 	schedulesOnRequest();
 	schedulesNotTakenOver();
+	exportWritesAllowed = true;
+	theLatestOrderWins();
+	choosingAgainAtOnceWrites();
+	anOrderDuringAnotherWriteIsLater();
+	settingsAreOvertakenToo();
+	noFightOverTheBattery();
+	otherProgramsWithoutControl();
+	exportWritesAllowed = false;
 	reportFitsItsBuffer();
 	modeWritesAllowed = false;
 	CHECK(allModeWrites > 10);

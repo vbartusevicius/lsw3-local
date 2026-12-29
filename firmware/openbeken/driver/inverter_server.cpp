@@ -7,7 +7,6 @@ namespace inverter {
 namespace {
 
 constexpr uint8_t IllegalFunction = 1, NoAnswer = 0x0B;
-constexpr uint8_t AnyUnit = 0, NoUnit = 255;	// clients use these when there is only one device
 
 void closeSocket(int& socket)
 {
@@ -133,13 +132,16 @@ InverterServer::Client& InverterServer::seatFor(Millis now)
 
 void InverterServer::acceptFrom(int listener)
 {
-	const int socket = accept(listener, nullptr, nullptr);
+	struct sockaddr_in address = {};
+	socklen_t length = sizeof(address);
+	const int socket = accept(listener, reinterpret_cast<struct sockaddr*>(&address), &length);
 	if(socket < 0)
 		return;
 	makeNonBlocking(socket);
 	Client& client = seatFor(port.now());
 	drop(client);
 	client.socket = socket;
+	client.address = ntohl(address.sin_addr.s_addr);
 	client.lastSeen = port.now();
 }
 
@@ -172,35 +174,27 @@ void InverterServer::receiveFrom(Client& client)
 // False when the client does not take the answer. Waiting for it would keep the others waiting.
 bool InverterServer::answer(Client& client, const NetRequest& request)
 {
+	const Reply reply = request.fault == PduFault::None ? ask(request, client.address) : Reply{ static_cast<uint8_t>(request.fault), 0, {} };
 	uint8_t out[Gateway::MaxAnswer];
-	size_t length;
-	uint8_t refusal = 0;
-	uint16_t values[RegisterRange::MaxCount];
-	const GuestState result = request.reject ? GuestState::Refused : ask(request, values, refusal);
-	if(result == GuestState::Answered)
-	{
-		length = gateway.writeAnswer(request, values, out, sizeof(out));
+	const size_t length = reply.exception ? gateway.writeException(request, reply.exception, out, sizeof(out))
+		: gateway.writeAnswer(request, reply.pdu, reply.length, out, sizeof(out));
+	if(!reply.exception && !changesInverter(request.pdu[0]))
 		reads++;
-	}
-	else if(result == GuestState::Refused)
-		length = gateway.writeException(request, request.reject ? request.reject : refusal ? refusal : IllegalFunction, out, sizeof(out));
-	else
-		length = gateway.writeException(request, NoAnswer, out, sizeof(out));
 	return length && send(client.socket, out, length, 0) == static_cast<int>(length);
 }
 
-GuestState InverterServer::ask(const NetRequest& request, uint16_t* values, uint8_t& refusal)
+InverterServer::Reply InverterServer::ask(const NetRequest& request, IpAddress from)
 {
+	Reply reply = { NoAnswer, 0, {} };
 	Monitor* monitor = port.lockMonitor();
 	if(!monitor)
-		return GuestState::Failed;
-	const bool own = request.unit.value == AnyUnit || request.unit.value == NoUnit;
-	const UnitAddress unit = own && monitor->profile() ? monitor->profile()->unit() : request.unit;
-	const bool seated = monitor->seatGuest({ unit,
-		{ static_cast<FunctionCode>(request.function), request.start, static_cast<uint8_t>(request.count) } });
+		return reply;
+	const Seat seat = monitor->seatGuest({ request.unit, request.pdu, request.pduLength, from });
 	port.unlockMonitor();
-	if(!seated)
-		return GuestState::Failed;
+	if(seat == Seat::Forbidden)
+		reply.exception = IllegalFunction;
+	if(seat != Seat::Taken)
+		return reply;
 	for(const Millis since = port.now();;)
 	{
 		port.pause(AnswerPause);
@@ -210,13 +204,18 @@ GuestState InverterServer::ask(const NetRequest& request, uint16_t* values, uint
 		const GuestState state = monitor->guest();
 		const bool finished = state != GuestState::Waiting || port.now() - since > AnswerLimit;
 		if(state == GuestState::Answered)
-			memcpy(values, monitor->guestValues(), sizeof(uint16_t) * request.count);
-		refusal = monitor->guestRefusal();
+		{
+			reply.exception = 0;
+			reply.length = monitor->guestAnswerLength();
+			memcpy(reply.pdu, monitor->guestAnswer(), reply.length);
+		}
+		if(state == GuestState::Refused)
+			reply.exception = monitor->guestRefusal() ? monitor->guestRefusal() : IllegalFunction;
 		if(finished)
 			monitor->dismissGuest();
 		port.unlockMonitor();
 		if(finished)
-			return state;
+			return reply;
 	}
 }
 

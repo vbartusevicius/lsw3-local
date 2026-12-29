@@ -92,6 +92,17 @@ static Bytes rtuReadRequest(uint8_t unit, uint8_t function, uint16_t start, uint
 
 static Gateway g(0x80000000);
 
+static size_t answerWith(const Gateway& gateway, const NetRequest& request, const std::vector<uint16_t>& values, uint8_t* out, size_t capacity)
+{
+	Bytes pdu = { 3, static_cast<uint8_t>(2 * values.size()) };
+	for(const uint16_t value : values)
+	{
+		pdu.push_back(static_cast<uint8_t>(value >> 8));
+		pdu.push_back(static_cast<uint8_t>(value));
+	}
+	return gateway.writeAnswer(request, pdu.data(), pdu.size(), out, capacity);
+}
+
 // Feed a frame byte by byte and check that it parses only when complete.
 static void byteByByte()
 {
@@ -109,10 +120,8 @@ static void byteByByte()
 	CHECK(request.protocol == Protocol::ModbusTcp);
 	CHECK(request.transaction == 0x1234);
 	CHECK(request.unit.value == 1);
-	CHECK(request.function == 3);
-	CHECK(request.start == 0x0400);
-	CHECK(request.count == 10);
-	CHECK(request.reject == 0);
+	CHECK(request.pdu == full.data() + 7 && request.pduLength == 5);
+	CHECK(request.fault == PduFault::None);
 }
 
 // Two joined Modbus TCP requests in one buffer.
@@ -132,7 +141,7 @@ static void twoJoinedRequests()
 	CHECK(result.status == ParseStatus::Complete);
 	CHECK(result.consumed == second.size());
 	CHECK(request.transaction == 2);
-	CHECK(request.function == 4);
+	CHECK(request.pdu[0] == 4);
 }
 
 static void damagedV5Crc()
@@ -174,7 +183,7 @@ static void giantLengths()
 	CHECK(result.status == ParseStatus::Bad);
 }
 
-// Every function code 0..255: 3 and 4 are reads, everything else gets reject 1.
+// Every function code 0..255. What may be passed on is up to judgePdu(), which test_guests.cpp looks at.
 static void everyFunctionCode()
 {
 	for(int fn = 0; fn < 256; fn++)
@@ -189,10 +198,9 @@ static void everyFunctionCode()
 			CHECK(result.status == ParseStatus::Complete);
 			continue;
 		}
-		if(fn == 3 || fn == 4)
-			CHECK(request.reject == 0);
-		else
-			CHECK(request.reject == 1);
+		const bool whole = fn >= 1 && fn <= 6, longer = fn == 15 || fn == 16 || fn == 22 || fn == 23;
+		CHECK(request.fault == (whole ? PduFault::None : longer ? PduFault::BadCount : PduFault::UnknownFunction));
+		CHECK(request.pduLength == 5 && request.pdu[0] == fn);
 	}
 }
 
@@ -206,9 +214,9 @@ static void counts()
 		const ParseResult result = g.parseRequest(frame.data(), frame.size(), request);
 		CHECK(result.status == ParseStatus::Complete);
 		if(count >= 1 && count <= 125)
-			CHECK(request.reject == 0);
+			CHECK(request.fault == PduFault::None);
 		else
-			CHECK(request.reject == 3);
+			CHECK(request.fault == PduFault::BadCount);
 	}
 }
 
@@ -219,7 +227,7 @@ static void startCountOverflow()
 	NetRequest request = {};
 	const ParseResult result = g.parseRequest(frame.data(), frame.size(), request);
 	CHECK(result.status == ParseStatus::Complete);
-	CHECK(request.reject == 3);
+	CHECK(request.fault == PduFault::BadCount);
 }
 
 static void v5SerialZero()
@@ -286,15 +294,15 @@ static void writeAnswerModbusTcp()
 	Bytes mb = modbusTcpRequest(0x1234, 1, 3, 0x0400, 5);
 	NetRequest request = {};
 	g.parseRequest(mb.data(), mb.size(), request);
-	uint16_t values[5] = { 0x1111, 0x2222, 0x3333, 0x4444, 0x5555 };
+	const std::vector<uint16_t> values = { 0x1111, 0x2222, 0x3333, 0x4444, 0x5555 };
 	uint8_t out[256];
-	const size_t len = g.writeAnswer(request, values, out, sizeof(out));
+	const size_t len = answerWith(g, request, values, out, sizeof(out));
 	CHECK(len == 9 + 10);
 	CHECK(be16(out) == 0x1234);
 	CHECK(out[6] == 1);
 	CHECK(out[7] == 3);
 	CHECK(out[8] == 10);
-	for(int i = 0; i < 5; i++)
+	for(size_t i = 0; i < 5; i++)
 		CHECK(be16(out + 9 + 2 * i) == values[i]);
 }
 
@@ -318,9 +326,9 @@ static void writeAnswerV5()
 	Bytes frame = v5Request(0x42, 0x12345678, rtu);
 	NetRequest request = {};
 	g.parseRequest(frame.data(), frame.size(), request);
-	uint16_t values[3] = { 0xAAAA, 0xBBBB, 0xCCCC };
+	const std::vector<uint16_t> values = { 0xAAAA, 0xBBBB, 0xCCCC };
 	uint8_t out[256];
-	const size_t len = g.writeAnswer(request, values, out, sizeof(out));
+	const size_t len = answerWith(g, request, values, out, sizeof(out));
 	CHECK(len > 0);
 	CHECK(out[0] == 0xA5);
 	CHECK(out[3] == 0x10);
@@ -347,9 +355,9 @@ static void writeAnswerV5OwnSerial()
 	Bytes frame = v5Request(1, 0, rtu);
 	NetRequest request = {};
 	own.parseRequest(frame.data(), frame.size(), request);
-	uint16_t values[1] = { 0x1234 };
+	const std::vector<uint16_t> values = { 0x1234 };
 	uint8_t out[256];
-	const size_t len = own.writeAnswer(request, values, out, sizeof(out));
+	const size_t len = answerWith(own, request, values, out, sizeof(out));
 	CHECK(len > 0);
 	CHECK(le32(out + 7) == 0x80000001);
 }
@@ -363,9 +371,9 @@ static void answerEchoesClientUnit()
 		NetRequest request = {};
 		g.parseRequest(mb.data(), mb.size(), request);
 		CHECK(request.unit.value == unit);
-		uint16_t values[1] = { 0xABCD };
+		const std::vector<uint16_t> values = { 0xABCD };
 		uint8_t out[64];
-		const size_t len = g.writeAnswer(request, values, out, sizeof(out));
+		const size_t len = answerWith(g, request, values, out, sizeof(out));
 		CHECK(len > 0);
 		CHECK(out[6] == unit);
 	}
@@ -386,11 +394,32 @@ static void fuzz()
 		if(result.status == ParseStatus::Complete)
 			CHECK(result.consumed <= length);
 		uint8_t out[512];
-		uint16_t values[125] = {};
-		if(request.reject == 0)
-			g.writeAnswer(request, values, out, sizeof(out));
+		if(result.status != ParseStatus::Complete)
+			continue;
+		CHECK(request.pdu > data && request.pdu + request.pduLength <= data + result.consumed);
+		g.writeAnswer(request, request.pdu, request.pduLength, out, sizeof(out));
 		g.writeException(request, 1, out, sizeof(out));
 	}
+}
+
+// The longest there can be, in both directions
+static void longestFrames()
+{
+	Bytes write = { 1, 16, 0x10, 0, 0, 123, 246 };
+	write.resize(7 + 246, 0x5A);
+	const Bytes v5 = v5Request(1, 0, withCrc(write));
+	NetRequest request = {};
+	CHECK(v5.size() <= Gateway::MaxRequest && g.parseRequest(v5.data(), v5.size(), request).status == ParseStatus::Complete);
+	CHECK(request.fault == PduFault::None && request.pduLength == 252 && !memcmp(request.pdu, write.data() + 1, 252));
+	Bytes tcp = { 0, 1, 0, 0, 0, 253 };
+	tcp.insert(tcp.end(), write.begin(), write.end());
+	CHECK(g.parseRequest(tcp.data(), tcp.size(), request).status == ParseStatus::Complete && request.fault == PduFault::None);
+	uint8_t out[Gateway::MaxAnswer];
+	const Bytes answer(LongestPdu, 0x5A);
+	CHECK(g.writeAnswer(request, answer.data(), answer.size(), out, sizeof(out)) == 7 + LongestPdu);
+	g.parseRequest(v5.data(), v5.size(), request);
+	CHECK(g.writeAnswer(request, answer.data(), answer.size(), out, sizeof(out)) == 11 + 14 + 1 + LongestPdu + 2 + 2);
+	CHECK(!g.writeAnswer(request, answer.data(), LongestPdu + 1, out, sizeof(out)) && !g.writeAnswer(request, answer.data(), 0, out, sizeof(out)));
 }
 
 int main()
@@ -414,6 +443,7 @@ int main()
 	writeAnswerV5();
 	writeAnswerV5OwnSerial();
 	answerEchoesClientUnit();
+	longestFrames();
 	fuzz();
 	printf(failures ? "%d checks FAILED\n" : "all gateway checks passed\n", failures);
 	return failures != 0;

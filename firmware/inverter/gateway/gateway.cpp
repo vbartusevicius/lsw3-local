@@ -26,17 +26,13 @@ const size_t MbapHeaderSize = 8;	// transaction(2) + protocol(2) + length(2) + u
 const uint16_t ModbusProtocolId = 0;
 
 // Modbus RTU frame limits
-const size_t RtuReadRequestSize = 8;		// unit(1) + function(1) + start(2) + count(2) + crc(2)
-const size_t RtuMaxAnswerPayload = 2 * RegisterRange::MaxCount;
-const size_t RtuReadAnswerHeader = 3;		// unit(1) + function(1) + byte_count(1)
-const size_t RtuExceptionSize = 5;		// unit(1) + function|0x80(1) + code(1) + crc(2)
-
-const size_t RtuMaxFrame = 256;
+const size_t RtuShortest = 4;		// unit(1) + function(1) + crc(2)
+const size_t RtuMaxFrame = 1 + LongestPdu + 2;
 const size_t V5MaxPayload = V5RequestOverhead + RtuMaxFrame;
-const uint16_t MbapMaxLength = 254;		// unit(1) + the largest Modbus PDU(253)
+const uint16_t MbapMaxLength = 1 + LongestPdu;
 static_assert(6 + MbapMaxLength <= Gateway::MaxRequest, "buffer");
 static_assert(V5HeaderSize + V5MaxPayload + V5TrailerSize <= Gateway::MaxRequest, "buffer");
-static_assert(V5HeaderSize + V5AnswerOverhead + RtuReadAnswerHeader + RtuMaxAnswerPayload + 2 + V5TrailerSize <= Gateway::MaxAnswer, "buffer");
+static_assert(V5HeaderSize + V5AnswerOverhead + RtuMaxFrame + V5TrailerSize <= Gateway::MaxAnswer, "buffer");
 
 uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | p[1] << 8); }
 uint16_t be16(const uint8_t* p) { return static_cast<uint16_t>(p[0] << 8 | p[1]); }
@@ -66,20 +62,11 @@ uint8_t v5Checksum(const uint8_t* data, size_t length)
 	return static_cast<uint8_t>(sum);
 }
 
-// Fill the reject field for a read function (3/4) or refuse everything else with exception 1.
-void classify(NetRequest& request, uint8_t function)
+void setPdu(NetRequest& request, const uint8_t* pdu, size_t length)
 {
-	request.function = function;
-	if(function == 3 || function == 4)
-	{
-		const uint32_t end = static_cast<uint32_t>(request.start) + request.count;
-		if(request.count < 1 || request.count > RegisterRange::MaxCount || end > 0x10000)
-			request.reject = 3;
-		else
-			request.reject = 0;
-	}
-	else
-		request.reject = 1;
+	request.pdu = pdu;
+	request.pduLength = length;
+	request.fault = judgePdu(pdu, length);
 }
 
 ParseResult parseModbusTcp(const uint8_t* data, size_t length, NetRequest& request)
@@ -100,14 +87,7 @@ ParseResult parseModbusTcp(const uint8_t* data, size_t length, NetRequest& reque
 	request.sequence = 0;
 	request.serial = 0;
 	request.unit = { data[6] };
-	request.reject = 0;
-	request.start = request.count = 0;	// stays a bad count when a read has the wrong length
-	if(frameLength == 6)
-	{
-		request.start = be16(data + 8);
-		request.count = be16(data + 10);
-	}
-	classify(request, data[7]);
+	setPdu(request, data + 7, frameLength - 1u);
 	return { ParseStatus::Complete, total };
 }
 
@@ -137,20 +117,14 @@ ParseResult parseSolarmanV5(const uint8_t* data, size_t length, NetRequest& requ
 	request.transaction = 0;
 	request.sequence = le16(data + 5);
 	request.serial = le32(data + 7);
-	request.reject = 0;
-	if(rtuLength >= RtuReadRequestSize && crcMatches(rtu, rtuLength))
-	{
-		request.unit = { rtu[0] };
-		request.start = be16(rtu + 2);
-		request.count = be16(rtu + 4);
-		classify(request, rtu[1]);
-	}
-	else
+	if(rtuLength < RtuShortest || !crcMatches(rtu, rtuLength))
 		return { ParseStatus::Bad, 0 };
+	request.unit = { rtu[0] };
+	setPdu(request, rtu + 1, rtuLength - 3);
 	return { ParseStatus::Complete, total };
 }
 
-// Build the RTU answer (read or exception) and wrap it for either protocol.
+// Wrap an RTU answer or exception for either protocol.
 size_t wrapAnswer(const NetRequest& request, const uint8_t* rtu, size_t rtuTotal,
 	uint8_t* out, size_t capacity, uint32_t ownSerial)
 {
@@ -201,33 +175,21 @@ ParseResult Gateway::parseRequest(const uint8_t* data, size_t length, NetRequest
 	return { ParseStatus::Bad, 0 };
 }
 
-size_t Gateway::writeAnswer(const NetRequest& request, const uint16_t* values, uint8_t* out, size_t capacity) const
+size_t Gateway::writeAnswer(const NetRequest& request, const uint8_t* pdu, size_t length, uint8_t* out, size_t capacity) const
 {
-	if(request.count < 1 || request.count > RegisterRange::MaxCount)
+	if(!length || length > LongestPdu)
 		return 0;
-	uint8_t rtu[RtuReadAnswerHeader + RtuMaxAnswerPayload + 2];
+	uint8_t rtu[RtuMaxFrame];
 	rtu[0] = request.unit.value;
-	rtu[1] = request.function;
-	const uint8_t byteCount = static_cast<uint8_t>(request.count * 2);
-	rtu[2] = byteCount;
-	for(uint16_t i = 0; i < request.count; i++)
-	{
-		rtu[3 + 2 * i] = static_cast<uint8_t>(values[i] >> 8);
-		rtu[4 + 2 * i] = static_cast<uint8_t>(values[i]);
-	}
-	const size_t rtuLength = RtuReadAnswerHeader + byteCount;
-	appendCrc(rtu, rtuLength);
-	return wrapAnswer(request, rtu, rtuLength + 2, out, capacity, ownSerialValue);
+	memcpy(rtu + 1, pdu, length);
+	appendCrc(rtu, 1 + length);
+	return wrapAnswer(request, rtu, length + 3, out, capacity, ownSerialValue);
 }
 
 size_t Gateway::writeException(const NetRequest& request, uint8_t code, uint8_t* out, size_t capacity) const
 {
-	uint8_t rtu[RtuExceptionSize];
-	rtu[0] = request.unit.value;
-	rtu[1] = static_cast<uint8_t>(request.function | 0x80);
-	rtu[2] = code;
-	appendCrc(rtu, 3);
-	return wrapAnswer(request, rtu, RtuExceptionSize, out, capacity, ownSerialValue);
+	const uint8_t pdu[] = { static_cast<uint8_t>(request.pdu[0] | 0x80), code };
+	return writeAnswer(request, pdu, sizeof(pdu), out, capacity);
 }
 
 }

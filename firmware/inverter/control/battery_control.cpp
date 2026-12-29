@@ -60,6 +60,12 @@ const char* describe(ControlReport::Reason reason)
 
 void BatteryControl::apply(const ControlSettings& settings)
 {
+	noticeOthers();	// what they did until now is older than this
+	change(settings);
+}
+
+void BatteryControl::change(const ControlSettings& settings)
+{
 	adopt(settings);
 	if(!wanted.writes() && turn.withdraw(WriteTurn::Writer::Battery))
 		lastWrite = WriteState::Idle;
@@ -74,6 +80,7 @@ void BatteryControl::adopt(const ControlSettings& settings)
 			wanted.mode = BatteryMode::Monitor;
 		return;
 	}
+	takenOver = false;
 	const bool stopped = reason != Reason::None;
 	if(settings == wanted && !stopped)
 		return;	// a repeated command must not start anything again
@@ -85,11 +92,31 @@ void BatteryControl::adopt(const ControlSettings& settings)
 	wanted = settings;
 }
 
+// The latest order wins, whoever gave it. Two programs that both insist would wear out the inverter's memory.
+void BatteryControl::noticeOthers()
+{
+	if(monitor.takeovers() == seenTakeovers)
+		return;
+	seenTakeovers = monitor.takeovers();
+	overwritten = true;
+	hasConfirmed = false;
+	if(!wanted.writes())
+		return;
+	ControlSettings watching = wanted;
+	watching.mode = BatteryMode::Monitor;
+	change(watching);
+	takenOver = true;
+}
+
 void BatteryControl::tick(Millis now)
 {
 	turn.tick(now);
 	policy.tick(now);
 	takeResult(now);
+	noticeOthers();
+	if(overwritten)
+		policy.overwritten(now);
+	overwritten = false;
 	condition = judge();
 	if(condition != Condition::Active)
 	{
@@ -265,6 +292,7 @@ ControlReport BatteryControl::report() const
 	report.condition = condition == Condition::Active && !settled ? Condition::WaitingForInverter : condition;
 	report.reason = condition == Condition::Stopped ? reason : Reason::None;
 	report.strategy = hasWindow && wanted.mode == BatteryMode::BatterySaver ? saver.strategy(wanted) : SaverStrategy::None;
+	report.takenOver = takenOver;
 	report.hasWindow = hasWindow;
 	report.window = window;
 	report.hasConfirmed = hasConfirmed;

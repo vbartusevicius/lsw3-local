@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../modbus_pdu.h"
 #include "../types.h"
 
 #include <stddef.h>
@@ -34,10 +35,9 @@ struct NetRequest
 	uint16_t sequence;		// Solarman V5 sequence (echoed in the answer)
 	uint32_t serial;		// Solarman V5 serial (echoed in the answer; 0 means "use our own")
 	UnitAddress unit;		// the unit byte the client sent (echoed in the answer)
-	uint8_t function;		// the Modbus function byte
-	uint16_t start;
-	uint16_t count;
-	uint8_t reject;			// 0 = none, 1 = illegal function, 3 = bad count
+	const uint8_t* pdu;		// the function and what follows it, in the caller's own bytes
+	size_t pduLength;
+	PduFault fault;			// anything but None must not reach the inverter
 };
 
 // Own serial is passed in at construction; no global setter.
@@ -51,8 +51,8 @@ public:
 	// Sniffs both protocols from a stream of bytes. Needs at least 4 bytes to tell them apart.
 	ParseResult parseRequest(const uint8_t* data, size_t length, NetRequest& request) const;
 
-	// Writes a normal answer (function 3/4) into out. Returns the length, or 0 on error.
-	size_t writeAnswer(const NetRequest& request, const uint16_t* values, uint8_t* out, size_t capacity) const;
+	// Writes an answer of the inverter, the function and what follows it, into out. Returns the length, or 0 on error.
+	size_t writeAnswer(const NetRequest& request, const uint8_t* pdu, size_t length, uint8_t* out, size_t capacity) const;
 
 	// Writes a Modbus exception frame. Returns the length, or 0 on error.
 	size_t writeException(const NetRequest& request, uint8_t code, uint8_t* out, size_t capacity) const;

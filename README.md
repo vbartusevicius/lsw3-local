@@ -39,8 +39,10 @@ is an ordinary Wi-Fi module that can run other software.
 - **Local.** The web page, MQTT and Home Assistant work without internet and without an account.
 - **Home Assistant finds it by itself**, with 44 common values and 86 more on the Sofar.
 - **It remembers.** Everything is saved on the stick. When MQTT was away, it gets what it missed, with the time.
-- **Your other tools keep working.** ha-solarman and Modbus TCP programs can read through it, on ports 8899 and 502.
-- **Reads only, unless you say otherwise.** Changing settings of a Sofar G3 is off until you allow it.
+- **Your other tools keep working.** ha-solarman and Modbus TCP programs can read through it, on ports 8899 and 502,
+  and change settings if you allow it.
+- **Reads only, unless you say otherwise.** Changing settings is off until you allow it: for the logger, which knows the
+  Sofar G3, and separately for other programs.
 - **There is a way back**, over the web, to the original firmware.
 
 ## Does it fit my logger?
@@ -77,7 +79,7 @@ Works from the web page, without wires. It was done on the test logger, which st
 seconds.
 
 1. **If you used battery control, undo it first.** The inverter keeps the last limits, also when the logger is gone.
-   Choose **Automatic**, press **Apply**, wait for **Active**, then press **Stop** under **Logger**. If the logger switched your inverter to
+   Choose **Automatic**, press **Apply**, wait for **Active**, then press **Turn off** under **Logger**, **Inverter control**. If the logger switched your inverter to
    passive mode, set the mode you had before on the inverter as well. Then erase the saved history with `inverterStorage clear` in
    OpenBeken's console and wait 5 minutes: nobody has tried yet whether the original firmware minds it.
 2. Get [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin) and check that it is complete:
@@ -120,8 +122,9 @@ Keep the battery for an outage, top it up between two levels, or charge with a f
 Assistant. The export limit and the inverter's own mode can be changed, too. It writes to the inverter as rarely as it can, because its memory may wear out.
 
 > [!IMPORTANT]
-> On a real inverter, **only charging with a fixed power was tried**, once. The rest ran against a simulated one. Read
-> [how it works](docs/battery-control.md) before you allow changes.
+> On a real inverter, **only charging with a fixed power, battery saver at night and the limits of peak shaving were tried**. The rest ran
+> against a simulated one. Read
+> [how it works](docs/battery-control.md) before you turn on Inverter control.
 
 ## How it works
 
@@ -130,7 +133,7 @@ flowchart LR
   I[Inverter] <-->|USB plug, Modbus| L[LSW-3 with this firmware]
   L --> W[Web page]
   L -->|MQTT| H[Home Assistant]
-  L -->|ports 502 and 8899, read only| T[ha-solarman, Modbus tools]
+  L -->|ports 502 and 8899, read only by default| T[ha-solarman, Modbus tools]
 ```
 
 It is [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) plus a small part for this board and an inverter
@@ -157,12 +160,14 @@ and why the original can come back.
 | Rescue a sealed logger that does not start | **not possible yet** |
 | Read a real Sofar HYD three-phase | works; the owner compared the values |
 | Home Assistant finds the device | works |
-| Longest run without a restart | 7 hours 26 minutes, with a simulated inverter |
+| Longest run without a restart | more than 15 hours, on a real Sofar. Days were **not tried** |
 | Saved history | works on the logger's memory chip |
 | Sending what MQTT missed | with a simulated broker only |
 | Other inverters | tables checked against ha-solarman's code, none on real hardware |
-| Battery control | charging with 2 kW worked on a real Sofar; everything else with a simulated inverter only |
-| Modbus TCP, port 8899 | with a simulated inverter only |
+| Battery control | charging with 2 kW worked on a real Sofar, and battery saver ran for a night without a write; the rest with a simulated inverter only |
+| Settings the inverter keeps | peak shaving limits were written on a real Sofar and read back; mode, export limit, timing and time of use with a simulated inverter only |
+| Reading through ports 502 and 8899 | one program read a real Sofar for 15 hours, over one of the two; the other with a simulated inverter only |
+| Writing through ports 502 and 8899 | with a simulated inverter only |
 | Restart and reset with the button | **not tried** on a logger |
 
 The [lab log](docs/lab-log.md) says what was done, and when.
