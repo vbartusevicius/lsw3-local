@@ -47,7 +47,7 @@ From this unit's bootloader (**code**, run in an emulator, and working on the lo
 3. It unpacks the app to `0x1800C000`, checks it, and writes `0x0505AA50` at offset 12.
 4. If power is lost while installing, it starts again on the next boot (emulator only).
 
-Limits: 512 KB for the file, 800 KB for the app, and an LZMA dictionary of at most 64 KB.
+Limits: 512 KB for the file (our firmware takes 508 KB and keeps the last sector for its [rescue record](architecture.md#rescue)), 800 KB for the app, and an LZMA dictionary of at most 64 KB.
 
 A file with correct outer checksum but a wrong inner one would be tried forever, so check files with the tester.
 
@@ -100,20 +100,41 @@ The 1.53 file is also in [`firmware/original`](../firmware/original/README.md), 
 Sending newlines at 921600 baud on the 3-pin header during power-up gives a `Boot >` prompt. It loads a program into
 RAM and runs it. The backup and the restore use this.
 
-### Hi-Flying menu: not opened yet
-From this unit's bootloader (**code**, never seen working):
+### Hi-Flying menu: opens over USB
+Opened once through the logger's own USB plug (**measured**), with the help of running firmware. Programming through it was not tried. The rest is from
+this unit's bootloader (**code**):
 
 - At start-up it listens briefly at 230400 baud for a **space**, on the 3-pin header *and* on the lines leading to the
   USB plug.
 - It only listens if `nReload` (GPIO25) is low at that moment, but **holding the button does not keep it low**: the Nuvoton pulls it low
-  [only after the button is let go](hardware.md#reset-button), for 5 s after a press of 10 s or more. The module would have to start within these 5 s.
-  Not tried yet.
+  [only after the button is let go](hardware.md#reset-button), for 5 s after a press of 10 s or more. The module has to start within these 5 s.
+  It worked with a restart that our firmware was asked for over Wi-Fi beforehand. Without help from
+  the firmware it did not open in two tries, and probably [never will](hardware.md#reset-button).
 - The menu offers `B` clean settings, `S` program an app by XMODEM, `G` run the app.
 - Firmware can also ask the bootloader to wait for an app over USB by setting byte `0x1A` of the boot settings to
-  `0xA5`. That needs working firmware, so it is no rescue for one that fails to start.
+  `0xA5`. At the next start it then asks for one by XMODEM at 230400 baud, without the button and without a time limit. With this logger's own
+  bootloader this works in the emulator (`tools/check.sh rescue`): a whole app of up to 800 KB, damaged packets, and a second try after an interruption. On the logger (**measured**), it
+  waits and asks every 1.325 s, and one wrong byte starts the old app. A whole app of 789 KB took 43.5 s. An interrupted transfer was not tried there.
+  **If the PC falls silent for about 2.6 s while the logger keeps its power, the bootloader clears the marker and starts the unfinished app** (emulator).
+  A sealed logger would then be lost. Losing the power is harmless: it waits again. It answers a packet only after writing it to the flash.
+- Our firmware sets that byte when a new version [fails to start](architecture.md#rescue), and `tools/rescue_usb.py` sends the app.
 
-This matters because the case is sealed. If the menu opens over USB, a logger could be recovered without opening it.
-Button presses from quick to 15 s have not opened it so far; see the [plan](plan.md).
+[HFeasy](https://github.com/ljalves/hfeasy) publishes the bootloader of the sister module HF-LPB130, `boards/lpb130/tools/bootloader_lpb130.bin`, also V3.0.10 but for 1 MB of flash.
+From its code (**code**; the first point, the web installation and the end address were checked with this logger's own, in the emulator):
+
+- `0xA5` is cleared only when the transfer has ended, so after an interruption it waits again. A byte that is no XMODEM header ends the waiting: the marker is cleared and the old app starts.
+- The menu's `S` sets `0x5A` or `0x5B` instead. That only makes the menu say that the app is invalid. After an interruption the menu does **not** open by itself.
+- Both write each 4 KB as they arrive, up to a fixed end address, and check nothing but XMODEM's own sums. The end address fits its 1 MB flash, `0x1809F000`: too low for our app.
+  This logger's own takes 800 KB, the whole room for the app.
+- It never touches the chip's watchdog.
+- An installation from the web clears the marker.
+
+The module maker describes the menu in its [guide](https://img.iceasy.com/product/product/files/202004/ff808081713f8038017152941ca200d1.pdf) (4.1): hold the button, reset, press space. The same guide (4.4) has a
+way over Wi-Fi: an open network called `UPGRADE-AP`, the tool HFUpdate, and `nReload` low at the start. That name is in every stock app we have and not in the bootloader, so it needs a
+working stock app.
+
+This matters because the case is sealed. With the menu, a logger could be recovered without opening it, if there is also a way to open it
+when the firmware does not start. The button alone has not opened it so far; see the [plan](plan.md).
 
 ## Useful addresses in the 1.53 app
 

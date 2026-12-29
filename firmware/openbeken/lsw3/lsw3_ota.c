@@ -34,6 +34,7 @@ int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 		ret = LSW3_OTA_Finish();
 	if(ret)
 	{
+		LSW3_OTA_Cancel();
 		ADDLOG_ERROR(LOG_FEATURE_OTA, "OTA failed: %s", LSW3_ErrorText(ret));
 		return http_rest_error(request, HTTP_RESPONSE_SERVER_ERROR, (char*)LSW3_ErrorText(ret));
 	}

@@ -19,6 +19,7 @@ int LSW3_Flash_Init(void);
 int LSW3_OTA_Begin(uint32_t total);
 int LSW3_OTA_Write(const uint8_t* data, uint32_t len);
 int LSW3_OTA_Finish(void);
+void LSW3_OTA_Cancel(void);
 const char* LSW3_ErrorText(int code);
 
 void LSW3_SpiFlash_Init(void);

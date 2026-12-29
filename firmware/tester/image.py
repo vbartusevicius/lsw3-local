@@ -6,7 +6,7 @@ MAGIC = b"HF-LPBX300 Image"
 APP_BASE = 0x1800C000
 APP_MAX = 0xC8000
 STAGE_BASE = 0x18100000
-STAGE_MAX = 0x80000
+STAGE_MAX = 0x7F000  # the bootloader takes 0x80000, but our firmware keeps its rescue record in the last sector
 DICT = 0x1000
 IRAM, DRAM = (0x00100000, 0x00120000), (0x00180000, 0x00198000)
 

@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "firmware" / "tester"))
 import image
 from updater import Updater
 
+WAITS, STARTS, RECORD = 0xA5, 6, 0x17F000
 OK, LAYOUT, SIZE, HEADER, CHECKSUM, FLASH, BOOT_CONFIG, STATE = 0, -1, -2, -3, -4, -5, -6, -7
 READY = 0x0A0A55A0
 MB2 = 0x200000
@@ -48,7 +49,7 @@ def logger(size=MB2, banner=b"HF-LPBX30-2MB Bootloader V3.0.10"):
     return flash
 
 
-class FlashTest(unittest.TestCase):
+class SimulatedLogger(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not shutil.which("cc") and not shutil.which("gcc"):
@@ -78,6 +79,8 @@ class FlashTest(unittest.TestCase):
         self.assertEqual(flash[:0x4000], before[:0x4000])
         self.assertEqual(flash[0x5000:0xFF000], before[0x5000:0xFF000])
 
+
+class FlashTest(SimulatedLogger):
     def test_good_file_in_any_chunk_size(self):
         for chunk in (1, 13, 255, 256, 257, 1024, 1460, len(self.file)):
             flash = logger()
@@ -207,6 +210,147 @@ class FlashTest(unittest.TestCase):
             else:
                 self.assertEqual(result, FLASH)
                 self.assertFalse(self.pending(flash))
+
+    def test_the_last_sector_is_not_for_files(self):
+        self.start(logger())
+        self.assertEqual(self.lib.LSW3_OTA_Begin(0x7F000), OK)
+        self.assertEqual(self.lib.LSW3_OTA_Begin(0x7F001), SIZE)
+
+
+class RescueTest(SimulatedLogger):
+    """When a new version does not start, the bootloader is asked to wait for an app over USB."""
+    def run_once(self, flash, version="new", proven=False, **trouble):
+        """One start. Returns what the firmware answered."""
+        result = self.start(flash, **trouble) or self.updater.begin(version)
+        return result or (self.updater.proven() if proven else OK)
+
+    def waits(self, flash):
+        self.pending(flash)     # the settings are valid
+        return flash[0x401A] == WAITS
+
+    def failed(self, starts=STARTS):
+        flash = logger()
+        for _ in range(starts):
+            self.run_once(flash)
+        return flash
+
+    def assert_only_marker(self, flash, end=0x5000):
+        clean = logger()
+        now, before = bytearray(flash[0x4000:end]), clean[0x4000:end]
+        now[4:8], now[0x1A] = before[4:8], before[0x1A]
+        self.assertEqual(now, before)
+        self.assertEqual(flash[:0x4000], clean[:0x4000])
+        self.assertEqual(flash[0x5000:0xFF000], clean[0x5000:0xFF000])
+
+    def test_waits_after_the_last_failed_start(self):
+        flash = logger()
+        settings = bytes(flash[0x4000:0x5000])
+        for _ in range(STARTS):
+            self.assertEqual(self.run_once(flash), OK)
+            self.assertEqual(flash[0x4000:0x5000], settings)
+        self.assertEqual(self.run_once(flash), OK)
+        self.assertTrue(self.waits(flash))
+        self.assert_only_marker(flash)
+        self.assertEqual(self.value("sim_bad"), 0)
+
+    def test_a_good_version_never_touches_the_boot_settings(self):
+        flash = logger()
+        settings = bytes(flash[0x4000:0x5000])
+        self.run_once(flash)
+        self.assertEqual(self.run_once(flash, proven=True), OK)
+        after = bytes(flash)
+        for _ in range(3 * STARTS):
+            self.assertEqual(self.run_once(flash), OK)
+            self.assertEqual(self.value("sim_ops"), 0)
+        self.assertEqual(self.updater.proven(), OK)
+        self.assertEqual(flash, after)
+        self.assertEqual(flash[0x4000:0x5000], settings)
+
+    def test_the_last_try_works(self):
+        flash = self.failed()
+        self.assertEqual(self.run_once(flash, proven=True), OK)
+        self.assertFalse(self.waits(flash))
+        self.assert_only_marker(flash)
+        self.run_once(flash)
+        self.assertEqual(self.value("sim_ops"), 0)
+
+    def test_each_version_counts_for_itself(self):
+        flash = self.failed()
+        for _ in range(STARTS):
+            self.run_once(flash, "newer")
+            self.assertFalse(self.waits(flash))
+        self.run_once(flash, "newer")
+        self.assertTrue(self.waits(flash))
+
+    def test_starts_over_when_the_waiting_was_ended(self):
+        flash = self.failed(STARTS + 1)
+        flash[0x401A] = 0
+        flash[0x4004:0x4008] = struct.pack("<I", image.crc(bytes(flash[0x4008:0x4080])))
+        for _ in range(STARTS):
+            self.run_once(flash)
+            self.assertFalse(self.waits(flash))
+        self.run_once(flash)
+        self.assertTrue(self.waits(flash))
+
+    def test_leftovers_of_a_big_file_are_no_record(self):
+        flash = logger()
+        flash[RECORD:RECORD + 0x1000] = bytes(0x1000)
+        for _ in range(STARTS):
+            self.assertEqual(self.run_once(flash), OK)
+            self.assertFalse(self.waits(flash))
+
+    def test_an_update_and_the_record_do_not_disturb_each_other(self):
+        flash = self.failed()
+        self.run_once(flash)
+        self.assertEqual(self.lib.LSW3_OTA_Begin(len(self.file)), OK)
+        self.assertEqual(self.updater.proven(), OK)
+        self.assertTrue(self.waits(flash), "not while an update is being stored")
+        self.assertEqual(self.upload(self.file), OK)
+        self.assertTrue(self.pending(flash))
+        self.assertEqual(self.updater.proven(), OK)
+        self.assertFalse(self.waits(flash))
+        self.assertTrue(self.pending(flash), "the request survives")
+        self.lib.LSW3_OTA_Begin(len(self.file))
+        self.lib.LSW3_OTA_Cancel()
+        self.assertEqual(self.lib.LSW3_OTA_Finish(), STATE)
+
+    def test_nothing_is_written_without_a_known_layout_or_settings(self):
+        damaged = logger()
+        self.start(damaged)
+        damaged[0x4010] ^= 1
+        for name, flash, error in (("layout", logger(banner=b"HF-LPBX30 Bootloader V3"), LAYOUT), ("settings", damaged, BOOT_CONFIG)):
+            with self.subTest(name):
+                before = bytes(flash)
+                self.start(flash)
+                self.assertEqual(self.updater.begin("new"), error)
+                self.assertEqual(self.updater.proven(), OK)
+                self.assertEqual(flash, before)
+
+    def test_every_flash_failure(self):
+        for proven in (False, True):
+            flash = self.failed()
+            self.run_once(flash, proven=proven)
+            for step in range(1, self.value("sim_ops") + 1):
+                flash = self.failed()
+                self.run_once(flash, proven=proven, fail_at=step)
+                self.assert_only_marker(flash)
+                self.waits(flash)
+
+    def test_power_loss_at_every_step(self):
+        """Losing it while the boot settings are written is the bootloader's own weak moment too: it starts the app then."""
+        for proven in (False, True):
+            flash = self.failed()
+            self.run_once(flash, proven=proven)
+            steps, broken = self.value("sim_ops"), 0
+            for cut in range(1, steps):
+                flash = self.failed()
+                self.run_once(flash, proven=proven, cut_at=cut)
+                settings = bytes(flash[0x4000:0x4080])
+                if struct.unpack("<I", settings[4:8])[0] != image.crc(settings[8:]):
+                    broken += 1
+                    continue
+                self.assert_only_marker(flash, end=0x4080)      # the bootloader uses no more of the sector
+            self.assertLessEqual(broken, 4 if proven else 2)
 
 
 if __name__ == "__main__":

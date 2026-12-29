@@ -10,7 +10,7 @@ Pick by what changed (`git status --short`), or by the argument: $ARGUMENTS
 | `firmware/inverter/`, `tests/`, Python tools | `tools/check.sh tests` |
 | `web/solar.html`, `web_mock.py`, `web_shots.py`, `web_probe.js` | `tools/check.sh page` |
 | `lsw3_guard*` | `tools/check.sh` |
-| `firmware/tester/` | `tools/check.sh tests`, then `tools/check.sh install` |
+| `firmware/tester/`, `lsw3_rescue*`, `lsw3_flash*`, `tools/rescue_usb.py`, `tools/usb_port.py` | `tools/check.sh tests`, then `tools/check.sh install` and `tools/check.sh rescue` |
 | `driver/`, `lsw3/`, `patches/`, `web/`, `build.sh`, `upstream.env` | the two above that apply, then `firmware/openbeken/build.sh lsw3`, then `tools/check.sh install` |
 | `gen_definitions.py`, `update_definitions.sh`, the gateway | `tools/update_definitions.sh`: "0 differences", and `definitions/` unchanged unless that was the aim |
 | `.github/workflows/` | `docker run --rm -v "$PWD:/r:ro" -w /r rhysd/actionlint` |

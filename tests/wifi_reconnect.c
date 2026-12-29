@@ -75,7 +75,8 @@ static const char* CFG_GetWiFiSSID(void) { return "net"; }
 static const char* CFG_GetMQTTHost(void) { return ""; }
 static int OTA_GetProgress(void) { return -1; }
 static void HAL_RebootModule(void) { restartsAsked++; }
-static int Main_IsOpenAccessPointMode(void) { return 0; }
+static bool ownNetwork;
+static int Main_IsOpenAccessPointMode(void) { return ownNetwork; }
 static int Main_HasWiFiConnected(void) { return hasWifi; }
 static int Main_HasMQTTConnected(void) { return 0; }
 InverterLink Inverter_GetLink(void) { return INVERTER_LINK_ONLINE; }
@@ -85,6 +86,10 @@ bool Inverter_IsSending(void) { return false; }
 static uint32_t InverterStorage_Time(void) { return 0; }
 size_t xPortGetFreeHeapSize(void) { return 0; }
 static int LSW3_Flash_Init(void) { return LSW3_OK; }
+enum { RESCUE_PROVEN = 90 };
+static int LSW3_Rescue_Begin(const char* version) { (void)version; return LSW3_OK; }
+static uint32_t provenAt;	// 0 = not
+static int LSW3_Rescue_Proven(void) { if(!provenAt) provenAt = now; return LSW3_OK; }
 static const char* LSW3_ErrorText(int error) { (void)error; return ""; }
 static void LSW3_SpiFlash_Init(void) { }
 static void LSW3_Threads_Clean(void) { }
@@ -141,7 +146,7 @@ int __real_HAL_SetupWiFiOpenAccessPoint(const char* ssid) { (void)ssid; pass(600
 static void run(Router with, uint32_t seconds, bool wrapped)
 {
 	now = 1000; fed = flipped = now; restartedAt = 0; hasWifi = false; lightThread = NULL;
-	g_started = false; g_waitsForWifi = false;
+	g_started = false; g_waitsForWifi = false; g_secondsElapsed = 0; provenAt = 0;
 	router = with;
 	mbed_main();
 	int connectIn = 4;
@@ -153,6 +158,7 @@ static void run(Router with, uint32_t seconds, bool wrapped)
 			(wrapped ? __wrap_HAL_ConnectToWiFi : __real_HAL_ConnectToWiFi)("net", "key", NULL);
 			connectIn = 60;
 		}
+		g_secondsElapsed++;
 		if(!restartedAt)
 			__wrap_HAL_Run_WDT();
 	}
@@ -178,6 +184,11 @@ int main(void)
 	run(noAddress, 24 * 3600, true); CHECK(!restartedAt && !hasWifi);
 	run(noJoin, 24 * 3600, true); CHECK(!restartedAt && !hasWifi);
 	run(gone, 24 * 3600, true); CHECK(!restartedAt && !hasWifi);
+	// A new version is good once its owner has been able to reach it for a while
+	run(good, 85, true); CHECK(!provenAt);
+	run(good, 130, true); CHECK(provenAt >= 90000);
+	run(gone, 3600, true); CHECK(!provenAt);
+	ownNetwork = true; run(gone, 3600, true); CHECK(provenAt >= 90000); ownNetwork = false;
 	// The SDK hangs for good: still a restart, by the chip's own watchdog
 	run(hangs, 3600, true); CHECK(restartedAt > 120000 && restartedAt - flipped < ExternalLimit);
 	// The other calls that wait

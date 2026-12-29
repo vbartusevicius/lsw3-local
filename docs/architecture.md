@@ -144,6 +144,22 @@ battery control: it is controlled with Modbus function `42`, which neither we no
 A serial number alone is not enough. Sofar used the same first letters for older inverters with other registers, so the
 place where the number is found matters more.
 
+## Rescue
+A closed logger whose new firmware does not start should be repairable over its USB plug. `lsw3_rescue.c` counts the starts of each
+version, before OpenBeken starts:
+
+1. A version is **proven** once it has had Wi-Fi or its own network for 90 s without a break: long enough to update it over the web. After that
+   nothing is written any more.
+2. After 6 starts that did not get that far, the 7th sets a [marker](stock-firmware.md#hi-flying-menu-opens-over-usb) in the boot settings. OpenBeken's safe
+   mode comes earlier, but only for a start that fails within 5 s.
+3. If the 7th start fails too, the bootloader waits for an app over USB. If it works, the marker is cleared.
+
+A good update never touches the boot settings for this. The record is in the last sector of the staging area, `0x1817F000`, one page for each event.
+
+**It does not help** if the app fails before `mbed_main()`, if it runs well for 90 s and fails later, or for firmware that was not made with this.
+Cutting the power 7 times before a new version is proven counts as failing, too. A version that runs on without any network is not proven, but
+does not restart by itself either.
+
 ## Who may ask the web server
 `lsw3_guard.c` judges every request before OpenBeken's web server reads it, through a linker `--wrap` on
 `HTTP_ProcessPacket`. A browser always says that it is one, and a page cannot lie about where it comes from. So:

@@ -1,5 +1,5 @@
-"""Shared helpers for the LSW-3 logger tools (macOS, standard library only)."""
-import fcntl, glob, gzip, hashlib, os, re, select, struct, termios, time, urllib.request, zlib
+"""Shared helpers for the LSW-3 logger tools (macOS, `Port` also on Linux; standard library only)."""
+import fcntl, glob, gzip, hashlib, os, re, select, struct, sys, termios, time, urllib.request, zlib
 from pathlib import Path
 
 IOSSIOSPEED = 0x80085402
@@ -26,7 +26,15 @@ class Port:
         termios.tcsetattr(self.fd, termios.TCSANOW, a)
         self.buf = b""
 
+    def close(self):
+        os.close(self.fd)
+
     def baud(self, rate):
+        if sys.platform == "linux":
+            a = termios.tcgetattr(self.fd)
+            a[4] = a[5] = getattr(termios, f"B{rate}")
+            termios.tcsetattr(self.fd, termios.TCSANOW, a)
+            return
         fcntl.ioctl(self.fd, IOSSIOSPEED, struct.pack("Q", rate))
 
     def flush(self):
@@ -43,7 +51,13 @@ class Port:
 
     def fill(self, timeout):
         if select.select([self.fd], [], [], max(0, timeout))[0]:
-            self.buf += os.read(self.fd, 65536)
+            try:
+                data = os.read(self.fd, 65536)
+            except BlockingIOError:
+                return
+            if not data:
+                raise OSError("the port is gone")
+            self.buf += data
 
     def read(self, n, timeout):
         end = time.time() + timeout

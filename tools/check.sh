@@ -6,6 +6,7 @@
 #   check.sh page       the web page in every situation and width, and the guard against other websites, in real browsers
 #   check.sh install    installs the newest build with the logger's own bootloader in an emulator. Needs build/out/lsw3 and
 #                       your private backup, backups/lsw3-flash-*.bin; or give both: check.sh install FILE.bin DUMP.bin
+#   check.sh rescue     sends that build's app over USB to the logger's own bootloader, in the emulator. Takes the same files
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 LOGS=build/reports/check
@@ -72,17 +73,17 @@ page() {
 	finish
 }
 
-install() {
-	local file="${1:-}" dump="${2:-}"
+emulate() {	# install or rescue, file, backup
+	local what="$1" file="${2:-}" dump="${3:-}"
 	[ -n "$file" ] || file="$(ls -t build/out/lsw3/OpenRDA5981_LSW3_*.bin 2>/dev/null | head -n 1)"
 	[ -n "$dump" ] || dump="$(ls -t backups/lsw3-flash-*.bin 2>/dev/null | head -n 1)"
 	[ -f "$file" ] || fail "no firmware file: run firmware/openbeken/build.sh lsw3"
 	[ -f "$dump" ] || fail "no backup of a logger in backups/"
 	image lsw3-tester firmware/tester/Dockerfile
 	shasum -a 256 "$file"
-	start install docker run --rm --network none -v "$PWD:/r:ro" \
+	start "$what" docker run --rm --network none -v "$PWD:/r:ro" \
 		-v "$(cd "$(dirname "$file")" && pwd):/file:ro" -v "$(cd "$(dirname "$dump")" && pwd):/dump:ro" lsw3-tester \
-		python -B /r/firmware/tester/test_firmware.py install "/file/$(basename "$file")" --flash "/dump/$(basename "$dump")"
+		python -B /r/firmware/tester/test_firmware.py "$what" "/file/$(basename "$file")" --flash "/dump/$(basename "$dump")"
 	finish
 }
 
@@ -90,6 +91,6 @@ case "${1:-all}" in
 	all) tests; page ;;
 	tests) tests ;;
 	page) page ;;
-	install) install "${2:-}" "${3:-}" ;;
-	*) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 1 ;;
+	install|rescue) emulate "$1" "${2:-}" "${3:-}" ;;
+	*) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

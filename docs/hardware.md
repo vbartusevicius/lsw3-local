@@ -99,6 +99,7 @@ The rest are not traced.
 | Test | Result (**measured**) |
 |---|---|
 | No signal | restarted after 181.0, 239.5 and 239.6 s |
+| Our firmware stops flipping it | restarted after 238.1, 238.5 and 238.1 s |
 | Our RAM program flipping GPIO24 every second | ran 900 s with no restart and no missed replies |
 | Our firmware flipping it every second | ran 7 h 26 min with no restart |
 
@@ -117,6 +118,8 @@ watches GPIO24 and is wired to reset. The reset pulse itself has not been captur
 
 - A press of 3 s was made once and left no trace that could be told apart.
 - After a restart by the Nuvoton nothing is left in the module's memory, so our record says "power".
+- The 5 s also delay the Nuvoton's watchdog. When it was due 2 to 3 s after the button was let go, the restart came about 5 s after it, as the line went up again (**measured** once
+  to a few tenths of a second, once roughly). It seems to do one thing at a time (**guess**), so it never restarts the module while the line is low.
 - This firmware takes 0.5 to 3 s of low as "restart", and 4 to 8 s as "reset the settings". Anything else does nothing. **The reset was not tried
   on a logger yet.** Up to `2026.12.29.0820` it waited for 12 s, which never come.
 

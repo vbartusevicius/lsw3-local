@@ -6,6 +6,7 @@ LSW3_DIR = $(OBK_DIR)/platforms/RDA5981/boards/lsw3
 SRC_C := $(filter-out %/hal_ota_rda5981.c,$(SRC_C))
 SRC_C += $(LSW3_DIR)/lsw3_board.c
 SRC_C += $(LSW3_DIR)/lsw3_flash.c
+SRC_C += $(LSW3_DIR)/lsw3_rescue.c
 SRC_C += $(LSW3_DIR)/lsw3_ota.c
 SRC_C += $(LSW3_DIR)/lsw3_leds.c
 SRC_C += $(LSW3_DIR)/lsw3_button.c

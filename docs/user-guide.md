@@ -22,6 +22,53 @@
 - **The inverter keeps its last battery limits and its export limit.** Undo them first if you no longer want them.
 - The reset is in versions after `2026.12.29.0820`, and was **not yet tried on a logger**. The two restarts were.
 
+## Rescue over USB
+For a logger that went **dark after an update**: no lights, no Wi-Fi network. You send it a working firmware through its USB plug. The box stays closed.
+
+**You need**
+- a computer with a USB port, and [Python](https://www.python.org/downloads/) 3.9 or newer
+- a firmware file: a [release](https://github.com/vbartusevicius/lsw3-local/releases) that worked for you, or the [original firmware](../firmware/original/)
+- this project: on [GitHub](https://github.com/vbartusevicius/lsw3-local), **Code**, **Download ZIP**, then unpack it
+- a logger that went dark with our firmware on it, from a release newer than `2026.12.29.1305`. The stock firmware and older releases do not have this rescue
+
+**1. Let the logger give up.** Leave it plugged in for 40 minutes. After 7 failed starts it waits for a computer.
+
+**2. Prepare the computer, once**
+
+| | |
+|---|---|
+| Mac | nothing to do |
+| Linux | `sudo systemctl stop ModemManager`, if you have it. The program tells you |
+| Windows | `py -m pip install pyserial` |
+
+**3. Start the program.** Open a terminal in the unpacked folder. Put your file's name in place of `FILE.bin`:
+
+| | |
+|---|---|
+| Mac, Linux | `python3 tools/rescue_usb.py FILE.bin` |
+| Windows | `py tools\rescue_usb.py FILE.bin` |
+
+**4. Plug the logger into the computer** when the program asks for it. It finds the port by itself. Sending takes about a minute.
+
+**5. Wait for "Done"**, and 2 minutes more. Then the logger is back in your Wi-Fi, with its old settings.
+
+> [!WARNING]
+> While it sends, do not close the window and keep the computer on. If the computer stops but the logger still has power, the box has to be opened.
+> If you must stop, **unplug the logger**. Then start again from step 3.
+
+**If something is not right**
+
+| The program says | What to do |
+|---|---|
+| "No logger was plugged in" | Try another USB port, without a hub. On Windows, install the [driver of the USB chip](https://www.wch-ic.com/downloads/CH343SER_EXE.html) |
+| "No, it does not ask for any" | The logger is not waiting yet. Do step 1 again. If it still says so, [open the box](bench-guide.md#serial-header-needs-the-board-exposed) |
+| "cannot be opened" on Linux | Put `sudo` in front of the command |
+| "The connection to the logger is lost" | Unplug the logger at once, and start again from step 3 |
+
+**Tried so far:** once, from a Mac, on one opened logger. Linux and Windows were only tested without a logger.
+
+**To avoid all this:** after an update, leave the logger powered until its web page has been there for 2 minutes. Losing power 7 times before that looks like a firmware that does not start.
+
 ## Read the values
 
 | Page | Shows |

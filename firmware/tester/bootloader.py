@@ -13,6 +13,8 @@ BOOT, CONFIG = 0x18001000, 0x18004000
 MAGIC, READY, INSTALLED = 0x48464254, 0x0A0A55A0, 0x0505AA50
 PROTECTED = 0x4000
 ROM_ERASE, ROM_WRITE, ROM_JUMP = {0x21F0, 0x2220}, {0x2240, 0x2270}, {0xAB92, 0xABF4}
+UART_USB, UART_DATA, UART_STATUS, UART_RECEIVED = 0x40180000, 0x00, 0x14, 1
+MARKER, WAIT_FOR_APP = 0x1A, 0xA5
 WATCHDOG, SOFT_RESET, HW_VERSION, PIN_INPUTS = 0x4000000C, 0x200, 0x40001028, 0x42020180
 
 
@@ -23,7 +25,20 @@ class PowerCut(Exception):
 def config(flash):
     raw = bytes(flash[CONFIG - FLASH:CONFIG - FLASH + 0x80])
     magic, check, _, ota, _, address = struct.unpack("<6I", raw[:24])
-    return {"valid": magic == MAGIC and crc(raw[8:]) == check, "ota": ota, "address": address}
+    return {"valid": magic == MAGIC and crc(raw[8:]) == check, "ota": ota, "address": address, "marker": raw[MARKER]}
+
+
+def seal(raw):
+    struct.pack_into("<I", raw, 4, crc(bytes(raw[8:])))
+    return raw
+
+
+def set_marker(flash):
+    """Ask the bootloader to wait for an app over USB at the next start."""
+    offset = CONFIG - FLASH
+    raw = bytearray(flash[offset:offset + 0x80])
+    raw[MARKER] = WAIT_FOR_APP
+    flash[offset:offset + 0x80] = seal(raw)
 
 
 def request_install(flash):
@@ -32,8 +47,7 @@ def request_install(flash):
     raw = bytearray(flash[offset:offset + 0x80])
     struct.pack_into("<I", raw, 12, READY)
     struct.pack_into("<I", raw, 20, STAGE_BASE)
-    struct.pack_into("<I", raw, 4, crc(bytes(raw[8:])))
-    flash[offset:offset + 0x80] = raw
+    flash[offset:offset + 0x80] = seal(raw)
 
 
 def stage(flash, data):
@@ -46,8 +60,12 @@ class Result:
         self.jump, self.reset, self.operations, self.text = None, False, [], ""
 
 
-def boot(flash, cut_after=None):
-    """Boot once. `flash` is changed in place. cut_after: lose power halfway through that flash operation."""
+def boot(flash, cut_after=None, usb=None):
+    """Boot once. `flash` is changed in place. cut_after: lose power halfway through that flash operation.
+
+    usb: what is connected to the plug. `usb.received(byte)` gets each byte the bootloader sends there, and `usb.pending` is a
+    bytearray with what it has yet to read. PowerCut from `received` ends the run.
+    """
     uc, result = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS), Result()
     uc.mem_map(0, 0x10000)
     uc.mem_write(0, b"\x70\x47" * 0x8000)
@@ -101,8 +119,20 @@ def boot(flash, cut_after=None):
         if address == WATCHDOG and value & SOFT_RESET:
             result.reset = True
             stop()
-        elif address in (0x40012000, 0x40180000) and size:
+        elif address in (0x40012000, UART_USB) and size:
             result.text += chr(value & 0xFF)
+
+    def read_usb(_, offset, size, user):
+        if offset == UART_STATUS:
+            return UART_RECEIVED if usb.pending else 0
+        return usb.pending.pop(0) if offset == UART_DATA and usb.pending else 0
+
+    def write_usb(_, offset, size, value, user):
+        if offset == UART_DATA:
+            try:
+                usb.received(value & 0xFF)
+            except PowerCut as cut:
+                stop(cut)
 
     def unmapped(_, access, address, size, value, user):
         failure.append(RuntimeError(f"access to unknown address {address:#x} from {uc.reg_read(UC_ARM_REG_PC):#x}"))
@@ -111,6 +141,10 @@ def boot(flash, cut_after=None):
     uc.hook_add(UC_HOOK_MEM_UNMAPPED, unmapped)
     uc.hook_add(UC_HOOK_CODE, rom, begin=0, end=0xFFFF)
     uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=0x40000000, end=0x401FFFFF)
+    if usb is not None:
+        # Not with read hooks: Unicorn calls those only for the first read of a register that changes
+        uc.mem_unmap(UART_USB, PAGE)
+        uc.mmio_map(UART_USB, PAGE, read_usb, None, write_usb, None)
     stack, entry = struct.unpack("<II", flash[BOOT - FLASH:BOOT - FLASH + 8])
     uc.reg_write(UC_ARM_REG_SP, stack)
     try:

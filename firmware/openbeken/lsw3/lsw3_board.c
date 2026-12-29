@@ -13,6 +13,7 @@
 #include "rda_sys_wrapper.h"
 #include "lsw3.h"
 #include "lsw3_leds.h"
+#include "lsw3_rescue.h"
 #include "lsw3_button.h"
 #include "lsw3_threads.h"
 #include "lsw3_wifi_wait.h"
@@ -30,7 +31,7 @@ size_t xPortGetFreeHeapSize();	// OpenBeken has no header for it
 
 static gpio_t g_watchdog;
 static int g_level;
-static int g_flash = LSW3_OK;
+static int g_flash = LSW3_OK, g_rescue = LSW3_OK;
 static bool g_started;
 static volatile unsigned int g_mainLoops;
 static volatile ButtonAction g_buttonAction;
@@ -44,6 +45,7 @@ void mbed_main(void)
 	LSW3_Watch_Begin();
 	gpio_init_out(&g_watchdog, WATCHDOG_PIN);
 	g_flash = LSW3_Flash_Init();
+	g_rescue = LSW3_Rescue_Begin(USER_SW_VER);
 }
 
 // Takes a tenth of a second. The gaps are uneven, so that hum from the mains cannot look like a steady line.
@@ -142,6 +144,18 @@ static void FollowButton(void)
 	HAL_RebootModule();
 }
 
+// An owner has to be able to reach it: a version that only runs, but has no Wi-Fi, is not proven
+static void FollowRescue(void)
+{
+	static int reachable;
+	reachable = Main_HasWiFiConnected() || Main_IsOpenAccessPointMode() ? reachable + 1 : 0;
+	if(reachable < RESCUE_PROVEN || reachable % 10)
+		return;
+	const int ret = LSW3_Rescue_Proven();
+	if(ret)
+		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "LSW-3 rescue: %s", LSW3_ErrorText(ret));
+}
+
 // OpenBeken feeds the watchdog once a second, from the end of its main loop and also in safe mode. This logger has a
 // second one: an external chip that restarts it after 3 to 4 minutes unless the pin keeps changing.
 void __wrap_HAL_Run_WDT(void)
@@ -152,12 +166,15 @@ void __wrap_HAL_Run_WDT(void)
 	gpio_write(&g_watchdog, g_level);
 	LSW3_Watch_Beat(g_secondsElapsed, InverterStorage_Time(), xPortGetFreeHeapSize());
 	LSW3_Threads_Clean();
+	FollowRescue();
 	FollowButton();
 	if(g_started)
 		return;
 	g_started = true;
 	if(g_flash)
 		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "LSW-3: %s", LSW3_ErrorText(g_flash));
+	else if(g_rescue)
+		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "LSW-3 rescue: %s", LSW3_ErrorText(g_rescue));
 	rda_thread_new((const r_u8*)"leds", LedThread, NULL, 1024, osPriorityNormal);
 	LSW3_Watch_Report(USER_SW_VER);
 	if(!bSafeMode)

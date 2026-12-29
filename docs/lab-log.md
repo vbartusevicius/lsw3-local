@@ -200,3 +200,47 @@
 - Compared five published `LSW3_15_FFFF` files with 1.53, because owners of a Sofar ME3000SP report them: no difference that would stop our
   firmware. See [stock firmware](stock-firmware.md#versions). Nothing was installed.
 - Four more serial speeds are tried when an inverter does not answer: 19200, 38400, 57600 and 4800. Tested with a simulated inverter only.
+- **Installed the release `2026.12.29.1305` over the web** on the opened logger, after its installation in the emulator. Online again 58 s after the restart command,
+  at 115200 baud. At 424 s, past the watchdog's limit: inverter online, MQTT connected, 107 KB free, no failed read after the first 26 s, settings kept,
+  0 writes. The four new speeds were not needed, so they are still untried on hardware.
+- Lost Wi-Fi, with `1305` on USB power, off the inverter: unscrewed the antenna. The USB plug moved too, so the logger lost power and started again.
+  Seconds later it was out of reach for 276 s, then came back by itself. Three more drops of 5 to 21 s followed. No restart in all that time, MQTT came
+  back, 107 KB free, and then 3 minutes without a drop. Signal -48 dBm before and about -73 dBm at the end; whether the antenna was fully on again is not
+  known. Not tried: a loss after running for long, and a router that is off or slow to answer.
+- The weak signal was a mesh point further away. 22 minutes after the start the logger moved to a nearer one without a restart, and was at -43 dBm again.
+  It did not answer for a few seconds meanwhile. So the antenna is fine.
+- **The bootloader's menu opened over USB**, at the first try: button held for more than 10 s, a restart asked for over Wi-Fi with a delay of 5 s, button let go
+  2 s before it, spaces sent at 230400 baud all the time. It is `HF-LPBX30-2MB Bootloader V3.0.10` with `B`, `S` and `G`, and answers `?` to a space. `G` started our
+  firmware again. Nothing was programmed.
+- A second try, to time the Nuvoton's watchdog from the menu, did not open it: the logger restarted about 1 s after the call to let go, probably before the
+  button's line was low. No harm, settings kept. The restart now comes later.
+- Third try, with the restart 2 s later: the menu opened again, but was gone after about 10 s and our firmware started. That fits the chip's own watchdog, which our firmware
+  sets to 10 s: it seems to keep running through a restart by software, and the menu does not feed it (not proven). **So never program through a menu that was opened this way.** The Nuvoton's
+  watchdog could not be timed like this.
+- **Installed a test build**, `2026.12.29.1635-dead` (not kept): `1305`, but it stops flipping GPIO24 when asked, and its button does nothing. All tests and the installation in
+  the emulator passed. Upload and start over the web worked at once.
+- **Timed the Nuvoton's watchdog three times**, with the test build playing dead: last answer 238.1, 238.5 and 238.1 s after the last flip of GPIO24, back on Wi-Fi 12 s later. The record says "power"
+  each time, so nothing is left in the module's memory. Two of the first three tests of 2026-12-26 fit (239.5 and 239.6 s); why one took 181.0 s is not known.
+- **Button and watchdog without help from the firmware: the menu did not open**, in one try. The test build played dead, the call to let go of the button came 236.1 s later, 2.6 s before
+  the expected restart. The logger was restarted about 5 s later than usual, by its uptime. So it looks as if the Nuvoton does nothing else while it holds the line low for 5 s, and
+  restarts the module only afterwards (**guess**). Then this way can never work.
+- Repeated it, now asking over Wi-Fi all the time: call to let go at 236.1 s, last answer at 241.2 s, about 3 s later than without the button, and the menu did not open. That is when
+  the line goes up again. So the button and the Nuvoton's watchdog together do not open the menu.
+- Researched the bootloader online and read the code of a published sister version. Found no report of anyone who rescued an LSW-3 over its plug. New plan: the marker `0xA5`, see
+  [stock firmware](stock-firmware.md#hi-flying-menu-opens-over-usb). Nothing tried on the logger.
+- Installed `2026.12.29.1305` again, in place of the test build. Settings kept.
+- **The marker works in the emulator**, with this logger's own bootloader: it waits for an app over USB, takes the whole app of `1305` and up to 800 KB, asks again for damaged packets, waits
+  again after an interruption, and starts the old app after one wrong byte. Losing power while it erases the boot settings loses what was in them, but the app starts. New check: `tools/check.sh rescue`.
+- **Built the rescue over USB**: the firmware counts failed starts and sets the marker, `tools/rescue_usb.py` sends the app. Both work with this logger's bootloader in the emulator.
+  A safety review found ways in which the program would have stopped halfway, such as closing its window; each now has a test. Nothing of it was on the logger.
+- **Installed `2026.12.29.1806` on the opened logger**, over the web from `1305`, on a computer's USB plug and not on an inverter. Back after less than 40 s, settings kept. Read from its flash: the first start
+  was counted and the marker was not set.
+- After 6 minutes: no unexpected restart, and the version was recorded as good.
+- **The marker works on the logger.** Installed `2026.12.29.1834`, the same code with a new version number, and restarted it over Wi-Fi about 15 s after each start. Starts 1 to 6 were counted, the 7th
+  set the marker. After one more restart it was dark and asked for an app over USB at 230400 baud, without the button. It asks every 1.325 s, not every second as assumed, so the
+  limits in `tools/rescue_usb.py` were changed. 9 s after its first question the bootloader started again, once: that fits the chip's own watchdog, which our firmware had started (**guess**).
+- Plugged in again, `rescue_usb.py --start-installed` started the installed firmware: web page back 16 s later, marker cleared, settings kept. **No app was sent over USB yet.**
+- **Rescued the logger over its USB plug, without opening anything.** Installed `2026.12.29.1806` over the web, restarted it early until it waited again, plugged it in
+  again, and `rescue_usb.py` sent the app of `1834`: 809080 bytes in 43.5 s, no trouble reported. It ran afterwards with its settings kept, and the app read back from its flash was equal to
+  the file. The failed starts were restarts asked for over Wi-Fi, not a broken build. An interrupted transfer was not tried.
+- Made `rescue_usb.py` work on Linux and Windows too. Only tested without a logger; on the Mac, the new version found the logger.

@@ -54,7 +54,8 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 | OpenBeken build | `firmware/openbeken/` | reproducible Docker build: unmodified baseline and LSW-3 variant |
 | Simulated inverter | `tools/fake_inverter.py` | stands in for the inverter; refuses writes |
 | Flash backup | `tools/backup_flash.py` | read-only, verified |
-| Flash restore | `tools/write_flash.py` | the only tool that writes flash; asks first, writes only what differs |
+| Flash restore | `tools/write_flash.py` | writes over the serial pins; asks first, writes only what differs |
+| Rescue over USB | `tools/rescue_usb.py` | sends an app to a closed logger whose bootloader waits for one. On macOS, Linux and Windows: `tools/usb_port.py` |
 | Checks | `tools/check.sh` | one command for all tests; the web page is checked against `tools/web_mock.py` |
 | Reference | `docs/` | hardware and protocol facts, each marked measured, code or guess; `interfaces.md` for everything others can call |
 | Open work, history | `docs/plan.md`, `docs/lab-log.md` | only what is open; only what happened. Nowhere else |
@@ -67,21 +68,25 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 
 ## Facts that brick loggers
 1. **The SDK assumes 1 MB flash and masks addresses.** Until `rda5981_set_flash_size(0x200000)` has succeeded, a write to
-   `0x18101000` lands on the bootloader. Only `lsw3_flash.c` may write above 1 MB.
+   `0x18101000` lands on the bootloader. Only `lsw3_flash.c` and `lsw3_rescue.c` may write above 1 MB.
 2. **Upstream's own `.bin` and `_ota.img` files are wrong for this board.** They include another bootloader or address.
    Only publish files made by `test_firmware.py pack`.
 3. **Flip GPIO24 every second** through OpenBeken's watchdog call, or an external chip restarts the logger after 3 to 4
    minutes.
-4. Never write below `0x1800C000`, except the update request in the boot settings at `0x18004000`.
-5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 512 KB. On
+4. Never write below `0x1800C000`, except the update request and the marker to wait for an app over USB, both in the boot settings at
+   `0x18004000` and only through `ChangeBootConfig`.
+5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 508 KB. On
    2026-12-29: 789 KB and 414 KB, so only 11 KB are left for the app.
-6. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
+6. **While an app arrives over USB, the PC must not fall silent.** With power on, the bootloader then starts the unfinished app, for good.
+   Unplugging is safe. Never set the marker anywhere but in `lsw3_rescue.c`.
+7. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
 
 ## Commands
 ```sh
 tools/check.sh                       # unit tests, web page, guard; `tests` or `page` for one half
 firmware/openbeken/build.sh lsw3     # build/out/lsw3/OpenRDA5981_LSW3_VERSION.bin, VERSION is the time in UTC
 tools/check.sh install               # that file in the bootloader emulator, with the private backup
+tools/check.sh rescue                # its app over USB to that bootloader, which waits for it because of a marker
 firmware/openbeken/build.sh baseline # must match the upstream release, apart from build times
 ```
 
@@ -119,4 +124,4 @@ Skills: `verify`, `add-inverter`, `update-openbeken`. Only the owner starts `/de
 - Never commit flash dumps, MAC addresses, serial numbers or Wi-Fi details. `backups/` is private. The only vendor file here
   is the one in `firmware/original/`, by the owner's decision.
 - Say what was measured and what was not. Do not call untested firmware safe.
-- Builds and tests run in Docker with pinned versions. Only USB tools run on the Mac.
+- Builds and tests run in Docker with pinned versions. Only USB tools run on the computer itself.

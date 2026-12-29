@@ -82,7 +82,7 @@ jobs:
           cat > notes.md <<NOTES
           Local firmware for the Solarman LSW-3, built from OpenBeken $OBK_TAG.
 
-          **Early days: do not install this on a logger you need.** If a build does not start, the box has to be opened.
+          **Early days: do not install this on a logger you need.** If a build does not start, there is a [rescue over USB](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/user-guide.md#rescue-over-usb), which worked once. If it does not help, the box has to be opened.
 
           - Tested by software only: this exact file was not installed on a logger before its release.
           - Only for loggers with \`LSW3_15_270A\` firmware. \`LSW3_15_MQTT_270A\`, and \`LSW3_15_FFFF\` with a USB plug, should fit too, but nobody has tried them yet.
