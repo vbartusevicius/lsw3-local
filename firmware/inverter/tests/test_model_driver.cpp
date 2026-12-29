@@ -48,6 +48,8 @@ extern "C" {
 
 uint32_t InverterClock_Read(void) { return ticks; }
 uint32_t InverterClock_PerSecond(void) { return 1000; }
+const char* InverterRestart_Name(void) { return "power"; }
+const char* InverterRestart_Log(void) { return ""; }
 bool InverterFlash_IsThere(void) { return !chip.empty() && !erasing; }
 bool InverterFlash_IsBusy(void) { return erasing && erasing--; }
 void InverterFlash_Read(uint32_t address, void* data, uint32_t count)
@@ -198,7 +200,7 @@ static void sendsWhatMqttMissed()
 	mqttConnected = true;
 	run(700);
 	ask(HTTP_GET, "/solar.json", "solar.json", {});
-	CHECK(answer.find("\"storage\":\"no_chip\",\"behind\":false}") != std::string::npos && !command("inverterStorage", "clear"));
+	CHECK(answer.find("\"storage\":\"no_chip\",\"behind\":false,\"restart\":\"power\"}") != std::string::npos && !command("inverterStorage", "clear"));
 	chip.assign(8 * 1024 * 1024, 0xFF);
 	deviceTime = 1800000000;
 	run(700);

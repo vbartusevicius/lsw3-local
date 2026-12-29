@@ -36,7 +36,7 @@ private:
 class WriteTurn
 {
 public:
-	enum class Writer : uint8_t { Nobody, Battery, StorageMode, ExportLimit };
+	enum class Writer : uint8_t { Nobody, Battery, StorageMode, ExportLimit, Schedule };
 
 	explicit WriteTurn(Monitor& monitor) : monitor(monitor) {}
 

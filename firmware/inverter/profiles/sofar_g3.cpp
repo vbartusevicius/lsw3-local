@@ -18,6 +18,7 @@ constexpr uint16_t BatteryProtocol = 0x1046;
 constexpr uint16_t DepthOfDischarge = 0x104D, BackupDepthOfDischarge = 0x104E;
 constexpr uint16_t PassiveTimeout = 0x1184;	// and what follows it; for control/battery_control.cpp
 constexpr uint16_t ExportLimit = 0x1023;	// on or off, and 100 W; for control/setting_control.cpp
+constexpr uint16_t TimingRule = 0x1111, TimeOfUseRule = 0x1120, PeakShaving = 0x1130;	// for control/setting_control.cpp, too
 constexpr uint16_t SofarBts = 11;	// raises its voltage to about 400 V, but counts ampere hours at 51.2 V
 constexpr double SofarBtsVolts = 51.2;
 constexpr uint16_t MostAmpereHours = 10000;
@@ -53,6 +54,10 @@ constexpr Block Blocks[] = {
 	{ { FunctionCode::ReadHolding, DepthOfDischarge, 2 }, Period::Slow, 0 },
 	{ { FunctionCode::ReadHolding, PassiveTimeout, 2 }, Period::Slow, 0 },
 	{ { FunctionCode::ReadHolding, ExportLimit, 2 }, Period::Slow, 0 },
+	// Each in one read: the last register tells how saving the others went
+	{ { FunctionCode::ReadHolding, TimingRule, 15 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, TimeOfUseRule, 16 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, PeakShaving, 4 }, Period::Slow, 0 },
 };
 
 // A model without this battery answers with zeros. Those are not measurements.

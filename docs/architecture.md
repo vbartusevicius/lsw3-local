@@ -39,7 +39,8 @@ small library of its own, and one inverter family is one class in it.
 | `publish`, `web` | JSON for MQTT, Home Assistant and the web page |
 | `ControlWrite` | the few things that may be written, and nothing else |
 | `BatteryControl` | the battery modes; `BatterySaver` finds the window for one of them, `WritePolicy` decides when a write is really needed |
-| `StorageModeControl`, `ExportLimitControl` | change a setting that the inverter keeps, once, when the owner asks |
+| `schedule` | limits and rules of the inverter's own modes: what is valid, and as text |
+| `StorageModeControl`, `ExportLimitControl`, `ScheduleControl` | change a setting that the inverter keeps, once, when the owner asks |
 | `WriteTurn` | one writer at a time, and a limit of 20 writes an hour and 200 a day |
 | `control_commands`, `control_settings`, `control_entities` | the settings by name, their JSON, and what Home Assistant is told |
 | `LineTest` | asks one question at any speed and shows every byte that comes back, for finding faults |
@@ -50,7 +51,7 @@ small library of its own, and one inverter family is one class in it.
 
 Rules that keep it that way:
 - **Only a `ControlWrite` can be written**, and it cannot be made for any register or value outside its list. Only
-  battery control, the storage mode and the export limit make them, and only after the owner turned control on.
+  battery control and the three classes for the inverter's own settings make them, and only after the owner turned control on.
 - The library includes nothing from OpenBeken. The tests run exactly the code that runs on the logger.
 - No memory is allocated. Nothing waits, except a few milliseconds for the second flash chip.
 - Signs are the same everywhere: battery power is positive while charging, grid power is positive while exporting. A

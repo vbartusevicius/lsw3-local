@@ -282,15 +282,17 @@ void printValues(http_request_t* request)
 
 int http_fn_inverter(http_request_t* request)
 {
-	static char buffer[1792];
+	constexpr size_t Size = 1792;
+	char* buffer = static_cast<char*>(os_malloc(Size));
 	http_setup(request, httpMimeTypeJson);
-	if(DRV_Mutex_Take(500))
+	if(buffer && DRV_Mutex_Take(500))
 	{
-		Text text(buffer, sizeof(buffer));
+		Text text(buffer, Size);
 		writeState(monitor, text);
-		poststr(request, buffer);
 		DRV_Mutex_Free();
+		poststr(request, buffer);
 	}
+	os_free(buffer);
 	poststr(request, NULL);
 	return 0;
 }

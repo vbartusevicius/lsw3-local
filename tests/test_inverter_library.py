@@ -128,6 +128,175 @@ int main()
 """
 
 
+# Stands in for the system: a thread that ends still uses its stack until the system has let it go
+THREADS_TEST = """
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+typedef struct OS_TCB { uint32_t* stack; } *P_TCB;
+typedef void* osThreadId;
+typedef void* beken_thread_t;
+typedef void* beken_thread_arg_t;
+typedef void (*beken_thread_function_t)(void*);
+typedef int OSStatus;
+enum { kNoErr = 0, os_maxtaskrun = 15 };
+static void* os_active_TCB[os_maxtaskrun];
+static uint32_t masked;
+static uint32_t __get_PRIMASK(void) { return masked; }
+static void __set_PRIMASK(uint32_t value) { masked = value; }
+static void __disable_irq(void) { masked = 1; }
+static int bad, freed, created;
+static void* current;
+static void (*ending)(void);
+#define CHECK(c) do { if(!(c)) { bad++; printf("FAIL line %d: %s\\n", __LINE__, #c); } } while(0)
+static void release(void* stack)
+{
+	CHECK(!masked);		// it waits for other threads
+	for(int i = 0; i < os_maxtaskrun; i++)
+		CHECK(!os_active_TCB[i] || ((P_TCB)os_active_TCB[i])->stack != stack);
+	freed++;
+	free(stack);
+}
+static osThreadId osThreadGetId(void) { return current; }
+static int osThreadTerminate(osThreadId id)
+{
+	CHECK(!masked && ((P_TCB)id)->stack[0] == 0xE25A2EA5);
+	if(ending) ending();
+	CHECK(((P_TCB)id)->stack[0] == 0xE25A2EA5);
+	for(int i = 0; i < os_maxtaskrun; i++)
+		if(os_active_TCB[i] == id) os_active_TCB[i] = NULL;
+	free(id);
+	return 0;
+}
+OSStatus __real_rtos_create_thread(beken_thread_t thread, uint8_t priority, const char* name, beken_thread_function_t function,
+	uint32_t stackSize, beken_thread_arg_t arg)
+{
+	(void)thread; (void)priority; (void)name; (void)function; (void)arg;
+	int i = 0;
+	while(os_active_TCB[i]) i++;
+	P_TCB tcb = malloc(sizeof(*tcb));
+	tcb->stack = calloc(1, stackSize);
+	tcb->stack[0] = 0xE25A2EA5;
+	os_active_TCB[i] = current = tcb;
+	created++;
+	return kNoErr;
+}
+#define free release
+"""
+
+THREADS_MAIN = """
+#undef free
+static int create(void) { return __wrap_rtos_create_thread(NULL, 0, "", NULL, 8192, NULL); }
+int main(void)
+{
+	for(int i = 0; i < 15; i++) CHECK(create() == kNoErr);
+	CHECK(create() != kNoErr && created == 15);		// refused, and nothing stops
+	for(int i = 0; i < 3; i++)
+	{
+		current = os_active_TCB[i * 4];
+		ending = LSW3_Threads_Clean;	// others clean up while it still runs
+		CHECK(__wrap_rtos_delete_thread(i ? current : NULL) == kNoErr && freed == i);
+	}
+	CHECK(__wrap_rtos_delete_thread(&bad) != kNoErr);	// not a thread
+	LSW3_Threads_Clean();
+	CHECK(freed == 3 && !g_waiting);
+	for(int i = 0; i < 1000; i++)
+	{
+		CHECK(create() == kNoErr);
+		CHECK(__wrap_rtos_delete_thread(NULL) == kNoErr);
+	}
+	LSW3_Threads_Clean();
+	CHECK(freed == 1003 && !g_waiting);
+	for(int i = 0; i < 15; i++)
+		if(os_active_TCB[i]) __wrap_rtos_delete_thread(os_active_TCB[i]);
+	LSW3_Threads_Clean();
+	return bad != 0;
+}
+"""
+
+
+RESTART_TEST = """
+extern "C" {
+#include "lsw3_restart.h"
+}
+#include <cstdio>
+#include <cstring>
+#include <string>
+static int bad;
+#define CHECK(c) do { if(!(c)) { bad++; printf("FAIL line %d: %s\\n", __LINE__, #c); } } while(0)
+static std::string line(const RestartRecord& record)
+{
+	char text[RESTART_LINE];
+	const size_t length = LSW3_Restart_Line(&record, "2026.12.28.0200", text, sizeof(text));
+	CHECK(length == strlen(text) && length && text[length - 1] == '\\n');
+	return text;
+}
+int main()
+{
+	RestartRecord record;
+	for(const int fill : { 0x00, 0xFF, 0xA5 })	// memory that lost its power
+	{
+		memset(&record, fill, sizeof(record));
+		CHECK(LSW3_Restart_Cause(&record) == RESTART_POWER);
+	}
+	CHECK(line(record) == "power was off, or new firmware [started 2026.12.28.0200]\\n");
+
+	record = {};
+	record.seconds = 350;
+	record.freeMemory = 109520;
+	LSW3_Restart_Seal(&record);
+	CHECK(LSW3_Restart_Cause(&record) == RESTART_NOTHING);
+	CHECK(line(record) == "no time, up 350 s, 109520 free: unexplained after 0 ms, last at 0 from 0 thread 0 [started 2026.12.28.0200]\\n");
+	for(size_t i = 0; i < offsetof(RestartRecord, trace); i++)	// one byte is wrong
+	{
+		RestartRecord other = record;
+		reinterpret_cast<unsigned char*>(&other)[i] ^= 0x10;
+		CHECK(LSW3_Restart_Cause(&other) == RESTART_POWER);
+	}
+
+	const struct { uint32_t time; const char* text; } times[] = { { 1798423194, "2026-12-28 01:59:54 UTC" }, { 1709164800, "2024-02-29 00:00:00 UTC" },
+		{ 951782400, "2000-02-29 00:00:00 UTC" }, { 1735689599, "2024-12-31 23:59:59 UTC" }, { 4102444800, "2100-01-01 00:00:00 UTC" } };
+	record.cause = RESTART_ASKED;
+	record.at = 0x18012345;
+	for(const auto& t : times)
+	{
+		record.time = t.time;
+		LSW3_Restart_Seal(&record);
+		CHECK(line(record).find(t.text) == 0);
+	}
+	CHECK(line(record).find(": asked at 18012345 from 0 [") != std::string::npos);
+
+	// The longest there can be
+	memset(&record, 0xFF, sizeof(record));
+	record.cause = RESTART_STUCK;
+	LSW3_Restart_Seal(&record);
+	CHECK(line(record).length() < RESTART_LINE - 1 && line(record).find("ffffffff [started 2026.12.28.0200]") != std::string::npos);
+	record.cause = RESTART_CRASH;
+	record.trace[2] = 0;
+	LSW3_Restart_Seal(&record);
+	CHECK(line(record).find("trace ffffffff ffffffff [") != std::string::npos);
+	char small[20];
+	CHECK(LSW3_Restart_Line(&record, "x", small, sizeof(small)) == 19 && small[18] == '\\n' && !small[19]);
+
+	// Only whole lines, the newest last
+	char log[RESTART_LOG] = "";
+	for(int i = 0; i < 100; i++)
+	{
+		const std::string added = std::to_string(i) + std::string(97, 'x') + "\\n";
+		LSW3_Restart_Append(log, added.c_str());
+		const std::string all(log);
+		CHECK(all.length() < RESTART_LOG && all.length() >= added.length() && all.compare(all.length() - added.length(), added.length(), added) == 0);
+		CHECK(i < 30 || (all.length() > RESTART_LOG - 110 && all.substr(all.find('\\n') - 97, 97) == std::string(97, 'x')));
+	}
+	memset(log, 'z', sizeof(log));		// a file that is not ours
+	LSW3_Restart_Append(log, "new\\n");
+	CHECK(std::string(log) == "new\\n");
+	return bad != 0;
+}
+"""
+
+
 @unittest.skipUnless(COMPILER, "no C++ compiler")
 class InverterLibraryTest(unittest.TestCase):
     def setUp(self):
@@ -178,6 +347,19 @@ class InverterLibraryTest(unittest.TestCase):
         source = self.folder / "button.cpp"
         source.write_text(BUTTON_TEST + "\n" + 'extern "C" {\n' + (ROOT / "firmware/openbeken/lsw3/lsw3_button.c").read_text() + "}\n")
         self.run_program([source], "-std=gnu++14", *STRICT, "-I", str(self.folder))
+
+    def test_threads(self):
+        code = (ROOT / "firmware/openbeken/lsw3/lsw3_threads.c").read_text()
+        code = "".join(line for line in code.splitlines(True) if not line.startswith("#include"))
+        source = self.folder / "threads.c"
+        source.write_text(THREADS_TEST + "void LSW3_Threads_Clean(void);\n" + code + THREADS_MAIN)
+        self.run_program([source], "-x", "c", "-std=gnu11", "-fsanitize=address,undefined", "-fno-sanitize-recover")
+
+    def test_restart(self):
+        shutil.copy(ROOT / "firmware/openbeken/lsw3/lsw3_restart.h", self.folder)
+        source = self.folder / "restart.cpp"
+        source.write_text(RESTART_TEST + "\n" + 'extern "C" {\n' + (ROOT / "firmware/openbeken/lsw3/lsw3_restart.c").read_text() + "}\n")
+        self.run_program([source], "-std=gnu++14", "-I", str(self.folder))
 
 
 if __name__ == "__main__":

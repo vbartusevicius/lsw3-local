@@ -111,6 +111,24 @@ void addPassiveTimeout(const Monitor& monitor, Text& out)
 		out.addFormat(",\"timeout_action\":\"%s\"", action ? "previous" : "standby");
 }
 
+template <typename Rule>
+void addRule(const char* key, const ScheduleControl& schedule, Text& out)
+{
+	Rule rule;
+	if(!schedule.stored(rule))
+		return;
+	out.addFormat(",\"%s\":\"", key);
+	writeRule(rule, out);
+	out.add("\"");
+}
+
+template <typename Rule>
+bool changeRule(const char* value, ScheduleControl& schedule)
+{
+	Rule rule;
+	return parseRule(value, rule) && schedule.change(rule);
+}
+
 // Reads one word up to the next space. Returns what follows it, or nullptr when it is too long or missing.
 const char* nextWord(const char* text, char* word, size_t capacity)
 {
@@ -172,6 +190,20 @@ bool commandExportLimit(const char* key, const char* value, ExportLimitControl& 
 	return !strcmp(key, "export_limit_on") && (on || !strcmp(value, "off")) && limit.turn(on);
 }
 
+bool commandSchedule(const char* key, const char* value, ScheduleControl& schedule)
+{
+	if(!strcmp(key, "peak_shaving"))
+		return changeRule<PeakShaving>(value, schedule);
+	if(!strcmp(key, "timing"))
+		return changeRule<TimingRule>(value, schedule);
+	if(!strcmp(key, "time_of_use"))
+		return changeRule<TimeOfUseRule>(value, schedule);
+	if(value[0] < '0' || value[0] > '9' || value[1])
+		return false;
+	const uint8_t slot = static_cast<uint8_t>(value[0] - '0');
+	return (!strcmp(key, "timing_slot") && schedule.showTiming(slot)) || (!strcmp(key, "time_of_use_slot") && schedule.showTimeOfUse(slot));
+}
+
 void writeSettings(const ControlSettings& settings, Text& out)
 {
 	const char* const start = out.c_str() + out.length();
@@ -211,7 +243,7 @@ bool parseSettings(const char* text, ControlSettings& settings)
 }
 
 void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const ExportLimitControl& exportLimit,
-	const Monitor& monitor, Text& out)
+	const ScheduleControl& schedule, const Monitor& monitor, Text& out)
 {
 	const ControlSettings& settings = battery.settings();
 	const ControlReport report = battery.report();
@@ -240,6 +272,10 @@ void writeControl(const BatteryControl& battery, const StorageModeControl& stora
 	if(exportLimit.stored(limited, watts))
 		out.addFormat(",\"export_limit_on\":%s,\"export_limit\":%ld", limited ? "true" : "false", static_cast<long>(watts));
 	addName("export_request", resultName(exportLimit.result()));
+	addRule<PeakShaving>("peak_shaving", schedule, out);
+	addRule<TimingRule>("timing", schedule, out);
+	addRule<TimeOfUseRule>("time_of_use", schedule, out);
+	addName("schedule_request", resultName(schedule.result()));
 	out.add("}");
 }
 

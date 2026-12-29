@@ -16,6 +16,7 @@ import argparse
 import json
 import math
 import random
+import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,7 +30,8 @@ SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "unknown", "table-only", "fresh", "first-hour", "hot", "unreachable",
           "control-off", "control-active-saver", "control-charge",
           "control-not-passive", "control-stopped", "control-refuse",
-          "control-topup", "control-loop", "control-limited", "control-other-mode", "all-sources"]
+          "control-topup", "control-loop", "control-limited", "control-other-mode",
+          "control-timing", "control-time-of-use", "control-peak-shaving", "all-sources"]
 
 STATE = {"scene": "day", "start": time.time(), "chosen": None}
 
@@ -74,13 +76,28 @@ CONTROL_SCENES = {
                         "inverter": {"export_limit_on": True, "export_limit": 5000}, "export_request": "done"},
     "control-other-mode": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
                            "inverter": {"storage_mode": None}, "export_request": "refused"},
+    "control-timing": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
+                       "inverter": {"storage_mode": "timing", "schedule_request": "refused"}},
+    "control-time-of-use": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
+                            "inverter": {"storage_mode": "time_of_use", "time_of_use": "2 on 22:30-05:15 80 3500 11-01 03-31 12345"}},
+    "control-peak-shaving": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
+                             "inverter": {"storage_mode": "peak_shaving", "peak_shaving": "5000 3000"}},
     "control-refuse": {"state": {"enabled": True, "mode": "monitor"}, "refuse_all": True},
 }
 
 # What the inverter holds, after the scene's own
 INVERTER_MODES = ("self_use", "time_of_use", "timing", "passive", "peak_shaving", "export_first")
-INVERTER_DEFAULTS = {"storage_mode": "passive", "export_limit_on": False, "export_limit": 0}
+INVERTER_DEFAULTS = {"storage_mode": "passive", "export_limit_on": False, "export_limit": 0,
+                     "peak_shaving": "0 0", "timing": "0 on 00:01-23:00 1000 on 23:01-23:59 1000",
+                     "time_of_use": "0 off 00:00-02:00 90 4000 10-01 02-28 1234567"}
+# What schedule.h describes. The limits of the numbers are the firmware's business.
+TIME, DAY = r"([01]\d|2[0-3]):[0-5]\d", r"(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])"
+PART = rf"(on|off) {TIME}-{TIME} \d{{1,5}}"
+SCHEDULES = {"peak_shaving": r"[1-9]\d{2,4} [1-9]\d{2,4}", "timing": rf"[0-3] {PART} {PART}",
+             "time_of_use": rf"[0-7] (on|off) {TIME}-{TIME} ([3-9]\d|100) [1-9]\d{{2,4}} {DAY} {DAY} 1?2?3?4?5?6?7?(?<! )"}
+EMPTY_RULES = {"timing": "{} off 00:00-00:00 0 off 00:00-00:00 0", "time_of_use": "{} off 00:00-00:00 0 0 00-00 00-00 0"}
 INVERTER_STATE = {}
+HIDDEN_RULES = {}
 
 CONTROL_STATE = dict(CONTROL_DEFAULTS)
 CONTROL_STATE["writes"] = 0
@@ -115,6 +132,7 @@ def open_scene(scene):
     STATE.update(scene=scene, chosen=None)
     CONTROL_STATE.clear()
     INVERTER_STATE.clear()
+    HIDDEN_RULES.clear()
     CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0)
     CONTROL_STATE.update(CONTROL_SCENES.get(scene, {}).get("state", {}))
 
@@ -137,9 +155,22 @@ def apply_control_command(key, value):
             return False
         changed["mode"] = value
     elif key == "storage_mode":
-        if value not in INVERTER_MODES:
+        if value not in INVERTER_MODES or (value == "peak_shaving" and inverter_state(scene)["peak_shaving"] == "0 0"):
             return False
         INVERTER_STATE.update(storage_mode=value)
+        return True
+    elif key in SCHEDULES:
+        now = inverter_state(scene)[key]
+        if not re.fullmatch(SCHEDULES[key], value) or (key in EMPTY_RULES and value[0] != now[0]):
+            return False
+        INVERTER_STATE.update({key: value, "schedule_request": "done"})
+        return True
+    elif key in ("timing_slot", "time_of_use_slot"):
+        kind = key[:-5]
+        if not re.fullmatch("[0-3]" if kind == "timing" else "[0-7]", value):
+            return False
+        HIDDEN_RULES[kind, inverter_state(scene)[kind][0]] = inverter_state(scene)[kind]
+        INVERTER_STATE.update({kind: HIDDEN_RULES.get((kind, value), EMPTY_RULES[kind].format(value)), "schedule_request": "done"})
         return True
     elif key == "export_limit":
         if not value.isdigit() or int(value) > MOST_WATTS or int(value) % 100:
@@ -603,6 +634,7 @@ def solar_json(scene):
         "mqtt": "connected",
         "storage": {"fault": "failed", "fresh": "no_chip"}.get(scene, "working"),
         "behind": scene == "night",
+        "restart": "crash" if scene == "fault" else "power",
         **({} if scene in ("silent", "fresh") else {"time": int(time.time())}),
         "clients": 1,
         "client_reads": 120,

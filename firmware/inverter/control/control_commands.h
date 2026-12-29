@@ -31,6 +31,9 @@ struct StorageModeName
 Span<StorageModeName> storageModeNames();
 // "export_limit" with whole watts, "export_limit_on" with on or off. False when it was refused, or is another key.
 bool commandExportLimit(const char* key, const char* value, ExportLimitControl& limit);
+// "peak_shaving", "timing" and "time_of_use" with what schedule.h describes, and "timing_slot" and "time_of_use_slot" with a
+// number. False when it was refused, or is another key.
+bool commandSchedule(const char* key, const char* value, ScheduleControl& schedule);
 bool parseStorageMode(const char* name, StorageMode& mode);
 
 // One line for storing, with a checksum. Anything that is not exactly what writeSettings() makes gives the defaults, which
@@ -40,6 +43,6 @@ bool parseSettings(const char* text, ControlSettings& settings);
 
 // Everything about control as one JSON object. Unknown members are left out.
 void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const ExportLimitControl& exportLimit,
-	const Monitor& monitor, Text& out);
+	const ScheduleControl& schedule, const Monitor& monitor, Text& out);
 
 }

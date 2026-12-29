@@ -84,7 +84,7 @@ typedef struct { char* url; int numheaders; char* headers[MAX_HEADERS]; char* bo
 typedef enum { HTTP_ANY = -1, HTTP_GET = 0, HTTP_PUT = 1, HTTP_POST = 2, HTTP_OPTIONS = 3 } METHODS;
 typedef int (*http_callback_fn)(http_request_t* request);
 extern "C" {
-extern const char httpMimeTypeJson[], httpMimeTypeHTML[];
+extern const char httpMimeTypeJson[], httpMimeTypeHTML[], httpMimeTypeText[];
 int HTTP_RegisterCallback(const char* url, int method, http_callback_fn callback, int auth);
 extern const char htmlFooterReturnToMainPage[];
 void http_html_start(http_request_t* request, const char* name);

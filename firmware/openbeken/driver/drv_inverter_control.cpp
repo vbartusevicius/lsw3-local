@@ -30,6 +30,7 @@ namespace {
 BatteryControl battery(Inverter_Monitor());
 StorageModeControl storage(battery, Inverter_Monitor());
 ExportLimitControl exportLimit(battery, Inverter_Monitor());
+ScheduleControl schedule(battery, Inverter_Monitor());
 
 // The settings over a restart. Without a file, or with a damaged one, control is off.
 class SettingsFile
@@ -142,7 +143,7 @@ private:
 	bool sendState(char* buffer, size_t size, bool always)
 	{
 		Text text(buffer, size);
-		writeControl(battery, storage, exportLimit, Inverter_Monitor(), text);
+		writeControl(battery, storage, exportLimit, schedule, Inverter_Monitor(), text);
 		if(!text.fits())
 			return false;
 		const uint16_t mark = modbusCrc(reinterpret_cast<const uint8_t*>(buffer), text.length());
@@ -207,7 +208,7 @@ bool loaded;
 // The payload is not terminated
 int receiveCommand(obk_mqtt_request_t* request)
 {
-	constexpr int LongestValue = 32;
+	constexpr int LongestValue = 64;
 	const char* key = commandTopic.keyOf(request->topic);
 	if(!key)
 		return 0;
@@ -240,6 +241,8 @@ bool execute(const char* key, const char* value)
 	}
 	if(!strncmp(key, "export_limit", 12))
 		return commandExportLimit(key, value, exportLimit);
+	if(!strncmp(key, "peak_shaving", 12) || !strncmp(key, "timing", 6) || !strncmp(key, "time_of_use", 11))
+		return commandSchedule(key, value, schedule);
 	ControlSettings settings = battery.settings();
 	if(!applyCommand(key, value, settings))
 		return false;
@@ -248,6 +251,7 @@ bool execute(const char* key, const char* value)
 	{
 		storage.cancel();
 		exportLimit.cancel();
+		schedule.cancel();
 	}
 	return true;
 }
@@ -268,7 +272,7 @@ bool InverterControl_Command(const char* key, const char* value)
 
 void InverterControl_WriteState(Text& out)
 {
-	writeControl(battery, storage, exportLimit, Inverter_Monitor(), out);
+	writeControl(battery, storage, exportLimit, schedule, Inverter_Monitor(), out);
 }
 
 bool InverterControl_SendNext(const char* discoveryPrefix, const Device& device, char* buffer, size_t size)
@@ -285,7 +289,7 @@ void InverterControl_Init(void)
 	loaded = true;
 	battery.apply(file.load());
 	//cmddetail:{"name":"inverterControl","args":"[key] [value]",
-	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on. Off until turned on.",
+	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on, peak_shaving, timing, timing_slot, time_of_use, time_of_use_slot. Off until turned on.",
 	//cmddetail:"fn":"controlCommand","file":"driver/drv_inverter_control.cpp","requires":"",
 	//cmddetail:"examples":"inverterControl battery_mode standby"}
 	CMD_RegisterCommand("inverterControl", controlCommand, NULL);
@@ -295,6 +299,7 @@ void InverterControl_OnEverySecond(void)
 {
 	storage.tick(g_timeMs);
 	exportLimit.tick(g_timeMs);
+	schedule.tick(g_timeMs);
 	battery.tick(g_timeMs);
 	commandTopic.everySecond(battery.settings().enabled);
 	file.everySecond(battery.settings());

@@ -13,7 +13,11 @@
 #include "lsw3.h"
 #include "lsw3_leds.h"
 #include "lsw3_button.h"
+#include "lsw3_threads.h"
+#include "lsw3_watch.h"
 #include "src/littlefs/our_lfs.h"
+
+size_t xPortGetFreeHeapSize();	// OpenBeken has no header for it
 
 #define WATCHDOG_PIN	GPIO_PIN24
 #define NET_PIN			GPIO_PIN8
@@ -32,6 +36,7 @@ static volatile ButtonAction g_buttonAction;
 // mbed calls this before main(), for board code
 void mbed_main(void)
 {
+	LSW3_Watch_Begin();
 	gpio_init_out(&g_watchdog, WATCHDOG_PIN);
 	g_flash = LSW3_Flash_Init();
 }
@@ -115,6 +120,7 @@ static void FollowButton(void)
 		ResetSettings();
 	else
 		CFG_Save_IfThereArePendingChanges();
+	LSW3_Watch_ButtonPressed();
 	HAL_RebootModule();
 }
 
@@ -128,6 +134,8 @@ void __wrap_HAL_Run_WDT(void)
 	g_mainLoops++;
 	g_level = !g_level;
 	gpio_write(&g_watchdog, g_level);
+	LSW3_Watch_Beat(g_secondsElapsed, InverterStorage_Time(), xPortGetFreeHeapSize());
+	LSW3_Threads_Clean();
 	FollowButton();
 	if(g_started)
 		return;
@@ -135,8 +143,10 @@ void __wrap_HAL_Run_WDT(void)
 	if(g_flash)
 		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "LSW-3: %s", LSW3_ErrorText(g_flash));
 	rda_thread_new((const r_u8*)"leds", LedThread, NULL, 1024, osPriorityNormal);
+	LSW3_Watch_Report(USER_SW_VER);
 	if(!bSafeMode)
 	{
+		LSW3_Watch_Start();
 		LSW3_SpiFlash_Init();
 		DRV_StartDriver("Inverter");
 		DRV_StartDriver("NTP");		// what is recorded needs the time

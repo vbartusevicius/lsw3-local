@@ -107,7 +107,9 @@ real inverter, only charging with a fixed power was tried: see [Battery control]
 - **Battery mode** is what the logger makes the battery do. With **Watch only**, nothing is sent. A new mode is sent when you
   press **Apply**.
 - **Inverter mode** lets the inverter follow its own rules, such as time of use. The battery mode pauses until the inverter is
-  back in passive mode. The rules themselves are set on the inverter or in its app.
+  back in passive mode. **Time of use**, **Timing** and **Peak shaving** show what the inverter goes by, and **Save in the
+  inverter** changes it. Peak shaving needs its limits first. Not tried on a real inverter:
+  [details](battery-control.md#limits-and-schedules).
 - **Export limit** is the most that is sold to the grid. The inverter keeps it, also without the logger. Compare the first
   one with the inverter's screen: [why](battery-control.md#export-limit).
 - **Stop**, under **Logger**, takes the permission back for all three. It sends nothing: the inverter keeps its mode and its

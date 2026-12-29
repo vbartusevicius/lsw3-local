@@ -79,7 +79,7 @@ static void otherWebsites()
 static void openedFromAnywhere()
 {
 	for(const char* page : { "/", "/index", "/about", "/ota", "/logs", "/app", "/api/info", "/favicon.ico", "/spiflash", "/solar", "/solar.json",
-		"/solar/history.json", "/solar/details.json", "/solar/models.json", "/solar/control.json", "/inverter", "/inverter_all", "/cfg", "/cfg_wifi",
+		"/solar/history.json", "/solar/details.json", "/solar/models.json", "/solar/control.json", "/solar/restarts", "/inverter", "/inverter_all", "/cfg", "/cfg_wifi",
 		"/cfg_mqtt", "/cfg_generic", "/cfg_startup", "/cfg_name", "/cfg_ip", "/cfg_ping", "/cmd_tool", "/cfg_pins", "/cfg_mac", "/cfg_webapp", "/ha_cfg",
 		"/startup_command" })
 	{

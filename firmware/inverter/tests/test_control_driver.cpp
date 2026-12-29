@@ -24,6 +24,8 @@ unsigned InverterNetwork_ReadCount(void) { return 0; }
 const char* InverterStorage_State(void) { return "working"; }
 bool InverterStorage_IsBehind(void) { return false; }
 uint32_t InverterStorage_Time(void) { return 0; }
+extern "C" const char* InverterRestart_Name(void) { return "power"; }
+extern "C" const char* InverterRestart_Log(void) { return ""; }
 extern "C" InverterLink Inverter_GetLink(void) { return link; }
 
 // As the driver does it
@@ -228,6 +230,26 @@ static void exportLimitByCommand()
 	exportWritesAllowed = false;
 }
 
+static void schedulesByCommand()
+{
+	scheduleWritesAllowed = true;
+	const size_t before = simulated.writes.size();
+	CHECK(!command("peak_shaving 0 0") && command("peak_shaving 5000 3000"));
+	run(60);
+	CHECK(simulated.writes.size() == before + 1 && stateHas("\"peak_shaving\":\"5000 3000\""));
+	const std::string rule = "0 on 22:30-05:15 80 3500 11-01 03-31 1234567";
+	std::string address = "solar/control?key=time_of_use&value=";	// as the page sends it
+	for(const char c : rule)
+		address += c == ' ' ? "%20" : c == ':' ? "%3A" : std::string(1, c);
+	CHECK(post(address.c_str(), { "Host: 192.168.1.2", "X-Requested-With: solar" }) == 200);
+	run(120);
+	CHECK(simulated.writes.size() == before + 2 && stateHas(("\"time_of_use\":\"" + rule + "\"").c_str()) && stateHas("\"schedule_request\":\"done\""));
+	CHECK(receive("logger1/inverter/set/timing_slot", "1") == 1);
+	run(60);
+	CHECK(simulated.writes.size() == before + 3 && stateHas("\"timing\":\"1 "));
+	scheduleWritesAllowed = false;
+}
+
 static void turnedOff()
 {
 	published.clear();
@@ -288,6 +310,7 @@ int main(int count, char** arguments)
 	onlyOurPageMayPost();
 	storageModeByCommand();
 	exportLimitByCommand();
+	schedulesByCommand();
 	turnedOff();
 	CHECK(forbiddenRequests == 0);
 	printf("FILE %s", files["/battery.cfg"].c_str());

@@ -100,3 +100,67 @@
   battery saver's window 0 to 2000 W without a new write, because the inverter already had it.
 - Built the button (1 s restarts, 12 s resets the settings), the export limit and the choice of the inverter's mode. Tested in
   software only.
+
+## 2026-12-28
+- **The real logger restarts by itself.** New starts at about 01:12, 01:17:54, 01:19:49 and 01:44, all with build `2026.12.27.2249`. The owner
+  did not restart it. Before the starts that were watched it did not answer for about 10 s, the time of the watchdog. Memory was not
+  short: 109,500 bytes free.
+- Many page requests at once are not enough to cause it: 1, 3 and 6 at a time, about 4,300 answers, no failure, no restart.
+- Found two faults in OpenBeken's RDA5981 port by reading: a thread gives its stack back while it still runs on it, and too many threads
+  stop everything. Every web request starts and ends a thread. Both are fixed here, and neither is proven to be the cause.
+- Built a record of why the logger restarted, and installed it over the web, `2026.12.28.0511`: back within 30 s, inverter online.
+  After a restart that was asked for, it said so, with the right uptime. So this part of the memory survives a restart. What it says
+  after a crash was not tried on hardware.
+- `2026.12.28.0511` restarted by itself after 1939 s and again after 187 s, with 120 KB free. The record says "unexplained": no crash, no
+  halt, nobody asked. So the two thread faults were not the cause.
+- Installed `2026.12.28.0601` over the web, which also notes where the program was, every millisecond. Back after about 27 s, inverter
+  online, pages answer.
+- It restarted by itself after 179 s. The clock of the system stopped 1006 ms after the last round of the main program, while the main thread
+  copied a packet for the Wi-Fi library. The page was away for 15 s, longer than the 8 s of an asked restart. So the program stood
+  still with its clock stopped; it was no reset from outside. Suspect: the closed Wi-Fi library waits for its hardware without a limit, with the clock held back.
+- Installed `2026.12.28.0616`, which also looks at the program while the clock stands still. Back after about 30 s, inverter online, pages
+  answer.
+- `2026.12.28.0616` froze after 2045 s, again about 1 s after the last round, while the network thread sent a packet. The Wi-Fi library was not
+  holding back the clock, so waiting in there is not the cause. The new alarm did not come through. It named a radio register as the
+  place where interrupts were off, but that can be left over from the start: the record was at fault.
+- Installed `2026.12.28.0641`, with the inverter's limits and schedules. **Wrote peak shaving limits of 5000 W and 5000 W, once, with the owner's
+  go-ahead.** Done within 15 s. Of 46 settings read before and after, only `0x1131` and `0x1133` changed. Still passive, no fault.
+- `2026.12.28.0641` froze after 3570 s, 1007 ms after the last round, in the network thread again.
+- Installed `2026.12.28.0707`, whose alarm also comes through inside the Wi-Fi library's interrupt handler, from 2 minutes after the start.
+- `2026.12.28.0707` restarted after 3451 s, 1006 ms after the last round. **The alarm does not work on this chip**: its own test at the start failed,
+  so its silence before meant nothing. No interrupts were off in the SDK's sections, and none came from Wi-Fi since the last tick.
+- All four restarts with this record (179, 2045, 3570 and 3451 s) came 1006 or 1007 ms after the last round. That is when the next
+  round feeds the chip's watchdog and flips GPIO24. New suspect: one of these two resets the logger. Took out the alarm and the
+  Wi-Fi hook, and built numbering the steps there.
+- Installed `2026.12.28.0948` with the numbered steps. Back within a minute, inverter online, pages answer.
+- `2026.12.28.0948` restarted after 3530 s with step 0, 1006 ms after the last round, while the main thread sent a packet. **So neither
+  feeding the chip's watchdog nor flipping GPIO24 does it.** Again 15 s without an answer.
+- New suspect: the Wi-Fi library switches off the clock of the Wi-Fi hardware to save power (`sta_doze`, read from its code), and
+  touching it then would stop the processor. Sent `PowerSave 0` over `/api/cmnd` about 5 minutes after that start: accepted. It lasts until the next
+  restart. Pings took the same time before and after, about 8 ms, so power saving may never have been on.
+- With `PowerSave 0` it restarted after 995 s, 1006 ms after the last round. **So Wi-Fi power saving is not the cause.**
+- Installed `2026.12.28.1123`, which also notes the last calls of the operating system, and crashed it on purpose with a write to
+  `0xFFFFFFF0`. **The record said "unexplained", not "crash".** So all earlier "no crash" conclusions here are worth nothing: every one
+  of these restarts may have been a crash. Either the fault goes to a handler of the SDK, or the chip stands still on such an address.
+- `2026.12.28.1123` restarted by itself after 3105 s, 1006 ms after the last round, in `tcp_output`. The system's last calls look ordinary.
+- Installed `2026.12.28.1200`, where all five fault handlers lead to ours. Measured on it: `SHCSR` is `0x70000` and the memory protection is
+  on (`CTRL` 5, 8 regions), though neither our app nor the SDK does that. So whatever runs before the app switches on the memory, bus and usage
+  faults. **Until now those crashes ended in the SDK's own handler, which stands still until the watchdog comes: 15 s without an
+  answer and no trace.**
+- Crashed it on purpose twice, with an illegal instruction and a bad address. Both were recorded as "crash" at the right place, and the
+  logger was back after 4 to 5 s.
+- **Found why it restarts.** `2026.12.28.1200` crashed by itself after 2634 s: a write to address 0 in lwIP's `tcp_output`, called by the
+  main thread while it published to MQTT. OpenBeken's `new_mqtt.c` takes lwIP's lock around its calls, but includes the header that
+  defines it only for Beken and ESP chips. In our binary `MQTT_PublishTopicToClient` does not use the lock at all. So the main thread and
+  the network thread changed the list of packets at the same time.
+- `2026.12.28.1200` then ran 4278 s, until it was updated. So one quiet hour proves nothing.
+- Installed `2026.12.28.1445`, where OpenBeken's MQTT takes lwIP's lock, about 16:57 local time. Back within a minute, inverter online, MQTT
+  connected, pages answer.
+- Read the inverter's own limits and schedules: peak shaving 0 and 0; timing rule 1 charges 00:01-23:00 and discharges 23:01-23:59 with
+  1000 W; time-of-use rule 1 is off. Nothing was written.
+- Built changing them, in software only.
+
+## 2026-12-29
+- `2026.12.28.1445` has run for 54844 s, more than 15 hours, without a restart. Inverter online, MQTT connected, 107 KB free as
+  after the start. In the evening the page did not answer seven times within 15 minutes, for 5 to 17 s each, while the logger kept
+  running. Why is not known: the Mac that asked was busy too.

@@ -14,6 +14,7 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `GET /solar.json` | inverter, common and calculated values, facts about the logger |
 | `GET /solar/history.json` | the last 24 hours: 288 steps of 5 minutes. After a restart it needs the time before the older ones are back |
 | `GET /solar/details.json?from=N` | everything else, in parts; `next` is the following `from` |
+| `GET /solar/restarts` | why the logger started, the last times, as text: see [below](#why-it-restarted) |
 | `GET /solar/models.json` | supported models, and the chosen one |
 | `POST /solar/model?use=ID` | choose a model, or `auto` |
 | `GET /solar/control.json` | battery control, same content as MQTT |
@@ -30,6 +31,27 @@ this table that the project adds. Which websites may ask is in
 [Architecture](architecture.md#who-may-ask-the-web-server).
 
 In safe mode, neither the inverter part nor `/spiflash` runs.
+
+### Why it restarted
+`restart` in `logger` of `/solar.json` is one word. `/solar/restarts` has a line for each of the last starts, the newest last, with the
+time, uptime and free memory of a second before. The numbers are places in the program, for whoever has the `OpenBeken.elf` of that
+version.
+
+| Word | Meaning |
+|---|---|
+| `power` | the power was off, or another firmware ran before |
+| `asked` | the web page, a command or an update asked for it |
+| `button` | the button |
+| `crash` | the processor reported a fault |
+| `halted` | the operating system or a library gave up |
+| `stuck` | the main program stood still for 2 seconds or more, until the watchdog came |
+| `unexplained` | none of these left a trace: the watchdog while interrupts were off, or a reset from outside. Before `2026.12.28.1200` also most crashes |
+
+The last two also say `after`, how long after the last round of the main program the system's clock still ran, and `last`, where the
+program was then. `code` of a crash is CFSR, HFSR and the address it wanted, as the ARM manual explains them; `trace` is what had
+called it, the newest first.
+
+In safe mode a crash and a stuck program leave no trace. The file is written only when settings were ever stored.
 
 ## MQTT
 
@@ -75,8 +97,9 @@ Keys of `control`:
 | `lowest`, `highest` | the battery window in W |
 | `writes_hour`, `writes` | writes in the last hour, and since start |
 | `passive_timeout_s`, `timeout_action` | read from the inverter; `standby` or `previous` |
-| `storage_mode`, `storage_request` | the mode now; and `waiting`, `done`, `refused`, `no_answer`, `cancelled` or `too_many_writes` |
+| `storage_mode`, `storage_request` | the mode now; and `waiting`, `done`, `refused`, `no_answer`, `cancelled` or `too_many_writes`. Schedules also have `not_shown`: taken, but not seen in the registers after 100 s |
 | `export_limit_on`, `export_limit`, `export_request` | the export limit in the inverter, in W, left out while it is not known; and the same words |
+| `peak_shaving`, `timing`, `time_of_use`, `schedule_request` | what the inverter's modes go by, [as in the commands](#limits-and-schedules), left out while not known; and the same words |
 
 ## Control keys
 The same on the web, over MQTT and in the console. What they do: [Battery control](battery-control.md).
@@ -95,6 +118,18 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `export_limit` | 0 to 20000 W in steps of 100. Also turns the limit on | writes at once |
 | `export_limit_on` | `on`, `off`. `on` is refused while the limit is 0 W | writes at once |
 
+### Limits and schedules
+One line each, exactly like this. What it means: [Battery control](battery-control.md#limits-and-schedules). All write at once.
+
+| Key | Value | Example |
+|---|---|---|
+| `peak_shaving` | most bought, most sold, W | `5000 3000` |
+| `timing` | rule, then charging and discharging: on or off, times, W | `0 on 22:00-06:00 3000 off 18:00-21:30 2500` |
+| `time_of_use` | rule, on or off, times, target %, W, first and last day, weekdays from 1 = Monday | `0 on 00:00-02:00 90 4000 10-01 02-28 12345` |
+| `timing_slot`, `time_of_use_slot` | the rule to show, 0 to 3 and 0 to 7 | `1` |
+
+A rule can be changed only while the inverter shows it. The page counts rules from 1. Home Assistant gets no entities for these yet.
+
 ## Console commands
 
 | Command | What |
@@ -103,7 +138,7 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `inverterNetwork 0` or `1` | network server off or on. **Not kept:** on again after a restart |
 | `inverterStorage clear` | erases the stored history. Takes minutes |
 | `ntp_setServer ADDRESS` | OpenBeken's own: the time server. Kept |
-| `inverterControl KEY VALUE` | one control key. Kept, except `storage_mode` and the export limit: these the inverter keeps |
+| `inverterControl KEY VALUE` | one control key. Kept, except the inverter's mode, limits and schedules: these the inverter keeps |
 
 ## Modbus TCP and Solarman V5
 Ports **502** and **8899**, read only, **without a password**, whatever the web password is. Both ports take both protocols:
@@ -119,4 +154,4 @@ Ports **502** and **8899**, read only, **without a password**, whatever the web 
 ## Files on the logger
 The history is not a file: it is on the second flash chip, see [Architecture](architecture.md#storage).
 
-`/inverter.cfg` keeps the chosen model, `/battery.cfg` the control settings. A damaged file counts as "automatic" and "off".
+`/inverter.cfg` keeps the chosen model, `/battery.cfg` the control settings, `/restarts.txt` why it restarted. A damaged file counts as "automatic" and "off".

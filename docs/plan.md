@@ -2,9 +2,20 @@
 
 Only what is still open. What was done, and when, is in the [lab log](lab-log.md).
 
-## Not on the logger yet
-Built, and tested in software only: the button, the export limit and the choice of the inverter's mode. Next: install the
-current build, and let it run for days.
+## Installed, but not tried
+Tested in software only: writing the rules of timing and time of use, the export limit, the choice of the inverter's mode, and the
+button.
+
+## Restarts
+The cause is known: OpenBeken sent MQTT messages without lwIP's lock, see the lab log of 2026-12-28. `lsw3_mqtt_lock.h` gives it the
+lock. Open:
+
+- Does the real logger now run for days? `2026.12.28.1445` has the fix and ran 15 hours without a restart, through one night. Before, it
+  lasted about an hour at most.
+- Offer it upstream: every RDA5981 board of OpenBeken has this fault. There it is one line, including `lwip/tcpip.h`.
+- Smaller gaps of the same kind, found by reading, never seen to fail: the SDK's Wi-Fi thread changes addresses and DHCP without the
+  lock when Wi-Fi is lost or comes back (`rda59xx_daemon.c`), and OpenBeken starts its ping watchdog without it. A crash right after a
+  loss of Wi-Fi would point there. Wraps that take the lock would close them, but they run while connecting: spare first.
 
 **The button, on the spare first:** does 1 s restart it? Do all LEDs light after 12 s, or does the Nuvoton restart the module
 before that? Does GPIO25 stay at 3.3 V when nobody touches it?
@@ -23,6 +34,7 @@ before that? Does GPIO25 stay at 3.3 V when nobody touches it?
 1. A day of `battery_saver`, counting the writes.
 2. An export limit, for example 5000 W. Does the inverter's screen show 5000 W, or percent? Then turn it off again.
 3. Another inverter mode, for example `self_use`, and back to `passive`.
+4. One rule of timing, changed by a minute and back, while the inverter is in passive mode. Then the same with time of use.
 
 ## Upstream
 - OpenBeken has no licence ([issue 191](https://github.com/openshwprojects/OpenBK7231T_App/issues/191), open since 2022). The
@@ -45,11 +57,9 @@ From sofar-modbus 0.35, solax-modbus, evcc and sofarsolar-mqtt. "Now" was read f
 | Registers | Setting | Now | Rule | Plan |
 |---|---|---|---|---|
 | `1184`-`1185` | passive timeout, and what follows it | 0 = never | both together | next |
-| `1130`-`1133` | limits of peak shaving: buying, selling | | all together | later |
 | `1105`-`1106` | output limit in 0.1 % | off, 100 % | both together; not stored, so safe to repeat | next |
 | `1044`-`105B` | battery cut-offs: 80 % on grid, 90 % off grid, 5 % buffer | | read, change, write back with a commit word; stored | later |
-| `1111`-`111F` | schedule of the timing mode: charge 00:01-23:00, discharge 23:01-23:59, 1000 W | | 15 words together, `111F` = 1 commits, then read it for the result. solax-modbus gave up on it | after the modes were tried |
-| `1120`-`112F` | rules of the time-of-use mode | | choose a rule, wait, change, commit; stored. **Rule 8 is self-use, with flags at `112B` and `112C`: zeros there would erase them** | after the modes were tried |
+| `1110` = 6, `1144`-`1146` | generator mode, and the generator's power | | for a generator wired to the grid port. What it does on a normal grid is not documented | only for an owner with a generator |
 | `1004`-`1009` | clock | | harmless | later |
 | `1104`, `1029` | inverter on/off, backup output | | stops production, or cuts power to backup loads | no |
 | `1035`-`1037`, `1045`-`104C`, grid codes | parallel mode, battery type and voltages, safety | | can damage or be illegal | **never** |

@@ -73,6 +73,7 @@ void writeOverview(const Monitor& monitor, const LoggerFacts& logger, Millis now
 	out.add(logger.behind ? ",\"behind\":true" : ",\"behind\":false");
 	if(logger.time)
 		out.addFormat(",\"time\":%lu", static_cast<unsigned long>(logger.time));
+	add(out, "restart", logger.restart);
 	out.add("}}");
 }
 

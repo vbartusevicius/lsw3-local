@@ -174,6 +174,19 @@ details.drawer>summary .state.warn{color:var(--warn)}
 .ctrl-confirm .b{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .ctrl-msg{font-size:12px;color:var(--warn);margin-top:6px}
 .ctrl-msg:empty{display:none}
+#ctrl-plan fieldset{border:0;margin:0;padding:0;min-width:0}
+#ctrl-plan fieldset:disabled{opacity:.5}
+.plan-head{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-top:8px}
+.plan-head select,.ctrl-field select{font:inherit;font-size:13px;padding:7px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--surf);color:var(--ink)}
+.plan-head .ctrl-exp{margin:0}
+.plan-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:6px 12px;margin-top:8px}
+.ctrl-field .in select{border:0;border-radius:0;flex:2 1 0;width:0;min-width:0;padding:0 4px}
+.ctrl-field[data-plan=first],.ctrl-field[data-plan=last]{min-width:140px}
+.plan-days{display:grid;grid-template-columns:repeat(7,1fr);height:38px;min-width:210px}
+.plan-days button{font:inherit;font-size:12px;padding:0;border:1px solid var(--line2);border-left-width:0;background:var(--surf);color:var(--ink2);cursor:pointer}
+.plan-days button:first-child{border-left-width:1px;border-radius:6px 0 0 6px}
+.plan-days button:last-child{border-radius:0 6px 6px 0}
+.plan-days button[aria-pressed="true"]{background:var(--act);color:var(--act-ink);border-color:var(--act)}
 @media(max-width:520px){.ctrl-set{grid-template-columns:1fr}}
 
 /* Today */
@@ -307,7 +320,7 @@ function h(tag,props,children){
       if(props[k])el.setAttribute(k,"");else el.removeAttribute(k);
     }
     else if(k.startsWith("on")&&typeof props[k]==="function")el.addEventListener(k.slice(2),props[k]);
-    else el.setAttribute(k,props[k]);
+    else if(props[k]!=null)el.setAttribute(k,props[k]);
   }
   if(children){
     if(!Array.isArray(children))children=[children];
@@ -624,7 +637,7 @@ function buildFrame(){
     box.querySelector("summary").insertBefore(h("span",{class:"state num",id:id+"-state"}),box.querySelector(".chv-box"));
   }
   setting("bat-mode","Battery mode",["ctrl-top","ctrl-modes","ctrl-fields","ctrl-end","ctrl-facts"]);
-  setting("inv-mode","Inverter mode",["ctrl-inv"]);
+  setting("inv-mode","Inverter mode",["ctrl-inv","ctrl-plan"]);
   setting("export","Export limit",["ctrl-export"]);
   // Drawers
   drawer("all-values","All values",[
@@ -1091,7 +1104,7 @@ function renderLogger(d){
     body.appendChild(h("div",{id:"logger-ctrl"}));
     body.appendChild(h("div",{class:"ctrl-msg",role:"status"}));
     body.appendChild(h("div",{class:"kv-grid",id:"logger-kv"}));
-    body.appendChild(h("div",{class:"links"},[h("a",{href:"/index"},"OpenBeken"),h("a",{href:"/cfg"},"Settings"),h("a",{href:"/ota"},"Update")]));
+    body.appendChild(h("div",{class:"links"},[h("a",{href:"/index"},"OpenBeken"),h("a",{href:"/cfg"},"Settings"),h("a",{href:"/ota"},"Update"),h("a",{href:"/solar/restarts"},"Restarts")]));
   }
   setText("model-name",inv.model||"Not recognised");
   setText("model-tag",!S.models?"":S.models.chosen?"Fixed by you":"Automatic");
@@ -1103,7 +1116,8 @@ function renderLogger(d){
    ["Clock",lg.storage&&!lg.time?"Not set: no time server":null,"warn"],["Network clients",lg.clients],["Network reads",lg.client_reads],
    ["Failed reads",lg.failed==null?null:lg.failed+" ("+(100*lg.failed/Math.max(1,lg.answers+lg.failed)).toFixed(1)+"%)"],
    ["Writes to the inverter",S.control&&S.control.enabled?S.control.writes+(S.control.writes_hour?" ("+S.control.writes_hour+" this hour)":""):null],
-   ["Uptime",lg.uptime_s==null?null:fmtMin(lg.uptime_s/60)],["Free memory",lg.free_memory==null?null:Math.round(lg.free_memory/1024)+" KB"],
+   ["Uptime",lg.uptime_s==null?null:fmtMin(lg.uptime_s/60)],["Last restart",{power:"Power was off, or new firmware",asked:"Asked for",button:"Button",crash:"Crashed",halted:"Crashed",stuck:"Got stuck",unexplained:"Unknown"}[lg.restart],/crash|halt|stuck|unex/.test(lg.restart)?"warn":""],
+   ["Free memory",lg.free_memory==null?null:Math.round(lg.free_memory/1024)+" KB"],
    ["Speed",lg.baud==null?null:lg.baud+" baud"],["Version",lg.version],["Name",lg.name]].forEach(function(x){
     if(x[1]==null)return;
     grid.appendChild(h("div",{class:"kv"},[h("div",{class:"k"},x[0]),h("div",{class:"v "+(x[2]||"")},String(x[1]))]));
@@ -1146,13 +1160,13 @@ var FIELDS={
   top_up_power:{lo:0,hi:20000,step:100,name:"Top-up power",unit:"W",hint:"0 = from the sun only"},
   export_limit:{lo:0,hi:20000,step:100,name:"Most to the grid",unit:"W",hint:"0 = sell nothing"}
 };
-// The modes of the inverter itself. Its schedules are set on the inverter or in its app.
+// The modes of the inverter itself. What three of them go by is stored in it, too: see PLANS.
 var INVERTER_MODES=[
   {id:"passive",name:"Passive (the logger controls the battery)",exp:"The inverter keeps to the battery mode of the logger."},
   {id:"self_use",name:"Self use",exp:"The sun supplies the house first, then the battery, then the grid."},
-  {id:"time_of_use",name:"Time of use (by date and time)",exp:"The inverter follows the time-of-use rules stored in it."},
-  {id:"timing",name:"Timing (by time of day)",exp:"The inverter follows the charging times stored in it."},
-  {id:"peak_shaving",name:"Peak shaving",exp:"The battery keeps what is bought and sold within the limits stored in the inverter."},
+  {id:"time_of_use",name:"Time of use (by date and time)",exp:"Charges by the rules below, on chosen days."},
+  {id:"timing",name:"Timing (by time of day)",exp:"Charges and discharges by the rules below, every day."},
+  {id:"peak_shaving",name:"Peak shaving",exp:"The battery keeps what is bought and sold within the limits below. Set them first."},
   {id:"export_first",name:"Export first",exp:"Sells to the grid before it charges the battery. Older inverters may refuse it."}
 ];
 function inverterMode(id){return INVERTER_MODES.filter(function(m){return m.id===id})[0]}
@@ -1239,6 +1253,7 @@ function renderControl(){
   var locked=!on&&asked==="on"?from+c.mode:"";
   redraw("ctrl-top",[on,c.condition,c.text,limits,asked==="passive",locked],function(){return on?controlTop(c,asked):readOnly("bat-mode",c)});
   redraw("ctrl-inv",[on,c.storage_mode,c.storage_request,asked==="mode"?draft.storage_mode:"",locked],function(){return on?inverterModePart(c,asked):readOnly("inv-mode",c)});
+  renderPlan(c,asked);
   redraw("ctrl-export",[on,c.export_request,c.export_limit==null,asked==="export",locked],function(){return on?exportPart(c,asked):readOnly("export",c)});
   if(on){
     redraw("ctrl-facts",[c.strategy,c.passive_timeout_s,c.timeout_action],function(){return controlFacts(c)});
@@ -1323,7 +1338,7 @@ function controlFields(mode){
       return h("button",{type:"button","data-discharge":String(x[1]),onclick:function(){S.controlDraft.discharge=x[1];updateFields()}},x[0])}))]));
   return fields.length?[h("div",{class:"ctrl-set"},fields)]:[];
 }
-var REQUESTS={waiting:"Sending it to the inverter\u2026",refused:"The inverter refused it.",cancelled:"Cancelled.",no_answer:"The inverter did not answer.",too_many_writes:"Too many writes. Try again later."};
+var REQUESTS={waiting:"Sending it to the inverter\u2026",refused:"The inverter refused it.",cancelled:"Cancelled.",no_answer:"The inverter did not answer.",too_many_writes:"Too many writes. Try again later.",not_shown:"The inverter took it, but does not show it."};
 function requestText(request){return REQUESTS[request]?h("div",{class:"ctrl-exp",role:"status"},REQUESTS[request]):null}
 function inverterModePart(c,asked){
   var draft=S.controlDraft,wanted=inverterMode(draft.storage_mode);
@@ -1332,8 +1347,120 @@ function inverterModePart(c,asked){
   return[h("div",{class:"model-pick"},[select,button("Change",function(){ask("mode","inv-mode")},"mode-apply")]),
     h("div",{class:"ctrl-exp",id:"inv-exp"}),
     asked==="mode"&&wanted?confirmBox(wanted.id==="passive"?"The logger then controls the battery again."
-      :"The battery mode of the logger pauses until the inverter is in passive mode again.","Change to "+shortMode(wanted.id),[["storage_mode",wanted.id]]):null,
+      :"The battery mode of the logger pauses until the inverter is in passive mode again."+(PLANS[wanted.id]?" The inverter goes by what is stored in it at once"+(S.plan&&S.plan.draft&&lineOfPlan(wanted.id,S.plan.draft)!==S.plan.line?", not by what you changed below and did not save.":"."):""),"Change to "+shortMode(wanted.id),[["storage_mode",wanted.id]]):null,
     requestText(c.storage_request)];
+}
+// What the inverter's own modes go by. The logger has each as one line of words, see control/schedule.h.
+var PART="(on|off) (\\d\\d:\\d\\d)-(\\d\\d:\\d\\d) ",DAY="(\\d\\d-\\d\\d)";
+var PLANS={
+  peak_shaving:{title:"Limits",line:/^(\d+) (\d+)$/,rows:[[["buy","Most from the grid","W",100,50000],["sell","Most to the grid","W",100,50000]]]},
+  timing:{title:"Rule",slots:4,line:new RegExp("^(\\d) "+PART+"(-?\\d+) "+PART+"(-?\\d+)$"),rows:[
+    [["on","Charge","on"],["from","From","time"],["to","Until","time"],["watts","Power","W",100,20000]],
+    [["on2","Discharge","on"],["from2","From","time"],["to2","Until","time"],["watts2","Power","W",100,20000]]]},
+  time_of_use:{title:"Rule",slots:8,line:new RegExp("^(\\d) "+PART+"(\\d+) (-?\\d+) "+DAY+" "+DAY+" (\\d+)$"),rows:[
+    [["on","Charge","on"],["from","From","time"],["to","Until","time"],["target","Up to","%",30,100],["watts","Power","W",100,20000]],
+    [["first","First day","day"],["last","Last day","day"],["days","Weekdays","days"]]]}
+};
+function planFields(id){return[].concat.apply([],PLANS[id].rows)}
+function planOf(id,line){
+  var found=PLANS[id].line.exec(line||""),d={};
+  if(!found)return null;
+  if(PLANS[id].slots)d.slot=found[1];
+  planFields(id).forEach(function(f,i){d[f[0]]=found[i+(PLANS[id].slots?2:1)]});
+  return d;
+}
+function lineOfPlan(id,d){
+  var on=[d.on,d.from+"-"+d.to];
+  return id==="peak_shaving"?d.buy+" "+d.sell:id==="timing"?[d.slot].concat(on,d.watts,d.on2,d.from2+"-"+d.to2,d.watts2).join(" ")
+    :[d.slot].concat(on,d.target,d.watts,d.first,d.last,d.days).join(" ");
+}
+// The logger checks all this again
+function planError(id,d,f){
+  var v=d[f[0]],kind=f[2],end=f[0].slice(-1)==="2"?"2":"";
+  if(id==="timing"&&d["on"+end]==="off"&&kind==="W")return/^\d{1,5}$/.test(v)&&+v<=f[4]?"":"0 to "+f[4]+" W";
+  if(kind==="time")return!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)?"Enter a time":f[0]==="to"+end&&d["on"+end]==="on"&&v===d["from"+end]?"Not the same time":"";
+  if(kind==="day"){
+    var m=/^(\d\d)-(\d\d)$/.exec(v);
+    return m&&+m[1]>=1&&+m[1]<=12&&+m[2]>=1&&+m[2]<=[31,29,31,30,31,30,31,31,30,31,30,31][m[1]-1]?"":"Choose a day";
+  }
+  if(kind==="days")return/[1-7]/.test(v)?"":"Choose a day";
+  if(kind==="on")return"";
+  return whole(v)!=null&&+v>=f[3]&&+v<=f[4]?"":f[3]+" to "+f[4]+" "+kind;
+}
+function planErrorFree(id,line){
+  var d=planOf(id,line);
+  return!!d&&!planFields(id).some(function(f){return planError(id,d,f)});
+}
+function renderPlan(c,asked){
+  var id=S.controlDraft.storage_mode,plan=PLANS[id],show=c.enabled&&!!plan,p=S.plan;
+  if(show&&(!p||p.id!==id||p.line!==c[id]))p=S.plan={id:id,line:c[id],draft:planOf(id,c[id])};
+  if(!show)p=S.plan=null;
+  redraw("ctrl-plan",[show&&id,show&&c[id],c.schedule_request,asked==="plan"||asked==="slot"?asked+S.planSlot:""],function(){return show?planPart(id,c,asked):[]});
+  if(p&&p.draft)updatePlan();
+}
+function planPart(id,c,asked){
+  var plan=PLANS[id],d=S.plan.draft,all=[];
+  if(!d){
+    all.push(h("div",{class:"ctrl-exp"},c[id]===undefined&&!plan.slots?"The inverter does not tell its limits.":"The inverter shows no rule that the logger can change."));
+    if(!plan.slots)return all;
+  }
+  if(plan.slots){
+    var select=h("select",{id:"plan-slot","aria-label":"Rule of the inverter",onchange:function(){S.planSlot=select.value;ask("slot","inv-mode")}});
+    if(!d)select.appendChild(h("option",{value:""},"Choose a rule"));
+    for(var i=0;i<plan.slots;i++)select.appendChild(h("option",{value:String(i)},"Rule "+(i+1)));
+    select.value=asked==="slot"?S.planSlot:d?d.slot:"";
+    all.push(h("div",{class:"plan-head"},[select,h("span",{class:"ctrl-exp"},"Of rules that apply at the same time, the first counts.")]));
+    if(asked==="slot"){
+      all.push(confirmBox("The inverter shows one rule at a time. To see this one, the logger has to tell the inverter. No rule changes.","Show rule "+(+S.planSlot+1),[[id+"_slot",S.planSlot]]));
+      return all.concat(requestText(c.schedule_request));
+    }
+  }
+  // While the inverter has not shown the change yet, what stands here may be the rule before
+  if(d)all.push(h("fieldset",{disabled:c.schedule_request==="waiting"},plan.rows.map(function(row){return h("div",{class:"plan-row"},row.map(function(f){return planField(id,f)}))})));
+  if(d)all.push(h("div",{class:"ctrl-actions"},[button("Save in the inverter",function(){ask("plan","inv-mode")},"plan-apply")]));
+  if(asked==="plan")all.push(confirmBox("The inverter keeps this also without the logger."+(c.storage_mode===id?" It goes by it at once.":" It goes by it in the mode \u201c"+shortMode(id)+"\u201d."),
+    "Save",null,function(){return[[id,lineOfPlan(id,S.plan.draft)]]}));
+  return all.concat(requestText(c.schedule_request));
+}
+var MONTHS=["January","February","March","April","May","June","July","August","September","October","November","December"];
+function planField(id,f){
+  var k=f[0],kind=f[2],d=S.plan.draft,part=k.slice(-1)==="2"?"Discharge: ":id==="timing"?"Charge: ":"",name=kind==="on"?f[1]:part+f[1],inside;
+  function set(v){S.plan.draft[k]=v;updatePlan()}
+  function two(v){return(v.length<2?"0":"")+v}
+  if(kind==="on")inside=h("div",{class:"ctrl-toggle",role:"group","aria-label":name},[["Off","off"],["On","on"]].map(function(x){
+    return h("button",{type:"button","data-on":x[1],onclick:function(){set(x[1])}},x[0])}));
+  else if(kind==="days")inside=h("div",{class:"plan-days",role:"group","aria-label":"Weekdays"},["Mo","Tu","We","Th","Fr","Sa","Su"].map(function(x,i){
+    var n=String(i+1);
+    return h("button",{type:"button","data-day":n,onclick:function(){var v=S.plan.draft.days.replace("0","");
+      set((v.indexOf(n)<0?v+n:v.replace(n,"")).split("").sort().join(""))}},x)}));
+  else if(kind==="day"){
+    var parts=d[k].split("-"),month=h("select",{"aria-label":name+", month",onchange:both},[h("option",{value:"00"},"Month")].concat(MONTHS.map(function(m,i){return h("option",{value:two(String(i+1))},m)}))),
+      day=h("input",{type:"text",inputmode:"numeric",maxlength:"2","aria-label":name+", day",class:"num"});
+    function both(){set(month.value+"-"+two(day.value.trim()))}
+    month.value=parts[0]>12?"00":parts[0];day.value=String(+parts[1]);
+    day.addEventListener("input",both);
+    inside=h("div",{class:"in"},[day,month]);
+  }else{
+    var input=h("input",{type:kind==="time"?"time":"text",inputmode:kind==="time"?null:"numeric",maxlength:kind==="time"?null:"5",autocomplete:"off","aria-label":name,class:"num"});
+    input.value=d[k];
+    input.addEventListener("input",function(){set(input.value.trim())});
+    inside=h("div",{class:"in"},[input,kind==="time"?null:h("span",{class:"u"},kind)]);
+  }
+  return h("div",{class:"ctrl-field","data-plan":k},[h("span",{class:"name"},f[1]),inside,h("div",{class:"hint"})]);
+}
+function updatePlan(){
+  var id=S.plan.id,d=S.plan.draft,c=S.control,bad=false;
+  planFields(id).forEach(function(f){
+    var e=document.querySelector('#ctrl-plan [data-plan="'+f[0]+'"]'),error=planError(id,d,f);
+    if(!e)return;
+    bad=bad||!!error;
+    e.classList.toggle("invalid",!!error);
+    e.querySelector(".hint").textContent=error;
+    e.querySelectorAll("[data-on]").forEach(function(b){b.setAttribute("aria-pressed",String(b.getAttribute("data-on")===d[f[0]]))});
+    e.querySelectorAll("[data-day]").forEach(function(b){b.setAttribute("aria-pressed",String(d.days.indexOf(b.getAttribute("data-day"))>=0))});
+  });
+  var apply=document.querySelector("#ctrl-plan .plan-apply");
+  if(apply)apply.disabled=bad||lineOfPlan(id,d)===S.plan.line&&!/refused|no_answer|not_shown/.test(c.schedule_request)||S.controlBusy||c.schedule_request==="waiting";
 }
 function exportPart(c,asked){
   return[h("div",{class:"ctrl-set"},[h("div",{class:"ctrl-field"},[h("span",{class:"name"},"Selling to the grid"),
@@ -1383,7 +1510,8 @@ function updateFields(){
   if(!mode)return;
   if(mode.value!==draft.storage_mode)mode.value=draft.storage_mode;
   setText("inv-exp",(inverterMode(draft.storage_mode)||{exp:"The inverter is in a mode that the logger does not offer."}).exp);
-  document.querySelector("#ctrl-inv .mode-apply").disabled=!draft.storage_mode||draft.storage_mode===c.storage_mode||S.controlBusy||c.storage_request==="waiting";
+  document.querySelector("#ctrl-inv .mode-apply").disabled=!draft.storage_mode||draft.storage_mode===c.storage_mode||S.controlBusy||c.storage_request==="waiting"
+    ||draft.storage_mode==="peak_shaving"&&!planErrorFree("peak_shaving",c.peak_shaving);
   document.querySelectorAll("#ctrl-export [data-export]").forEach(function(b){b.setAttribute("aria-pressed",String(b.getAttribute("data-export")===String(draft.export_limit_on)))});
   document.querySelectorAll("#ctrl-export [data-field]").forEach(function(e){e.style.display=draft.export_limit_on?"":"none"});
   apply=document.querySelector("#ctrl-export .export-apply");
@@ -1409,7 +1537,7 @@ function ctrlSend(sends){
     fetch("/solar/control?key="+encodeURIComponent(k)+"&value="+encodeURIComponent(sends[i][1]),{method:"POST",headers:{"X-Requested-With":"solar"},body:""}).then(function(r){
       if(!r.ok)throw 0;
       return r.json();
-    }).then(function(d){if(!d.ok)throw 0}).then(function(){sendOne(i+1)},function(){done("The logger refused: "+(FIELDS[k]?FIELDS[k].name:k.replace("_"," "))+".")});
+    }).then(function(d){if(!d.ok)throw 0}).then(function(){sendOne(i+1)},function(){done("The logger refused: "+(FIELDS[k]?FIELDS[k].name:k.replace(/_/g," "))+".")});
   }
   sendOne(0);
 }

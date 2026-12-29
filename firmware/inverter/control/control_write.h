@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../types.h"
+#include "schedule.h"
 
 namespace inverter {
 
@@ -20,7 +21,7 @@ public:
 	static constexpr int32_t MostWatts = 20000;
 	static constexpr uint16_t ShortestTimeout = 300, LongestTimeout = 21600;	// seconds
 	static constexpr int32_t ExportLimitStep = 100;	// W
-	static constexpr size_t MaxRegisters = 6;
+	static constexpr size_t MaxRegisters = 16;
 
 	// Each returns false, and changes nothing, when a value is out of range.
 
@@ -31,20 +32,33 @@ public:
 	static bool passiveTimeout(uint16_t seconds, TimeoutAction action, ControlWrite& write);
 	static bool exportLimit(bool enabled, int32_t watts, ControlWrite& write);
 
+	// Limits and rules for the inverter's own modes. A rule goes to the slot it names.
+	static bool peakShaving(const PeakShaving& limits, ControlWrite& write);
+	static bool timingRule(const TimingRule& rule, ControlWrite& write);
+	static bool timeOfUseRule(const TimeOfUseRule& rule, ControlWrite& write);
+	// Which of its rules the inverter shows in its registers
+	static bool timingSlot(uint8_t slot, ControlWrite& write);
+	static bool timeOfUseSlot(uint8_t slot, ControlWrite& write);
+
 	ControlWrite() = default;	// empty, and refused everywhere
 
 	bool isEmpty() const { return !count; }
 	uint16_t start() const { return first; }
 	uint8_t size() const { return count; }
+	// The registers that then hold what was written. A rule has one more, which starts saving and then tells how that went.
+	uint8_t kept() const { return static_cast<uint8_t>(count - saves); }
+	bool hasResult() const { return saves; }
 	uint16_t value(size_t index) const { return values[index]; }
 	bool operator==(const ControlWrite& other) const;
 
 private:
 	ControlWrite(uint16_t first, uint8_t count) : first(first), count(count) {}
 	void put32(size_t index, int32_t value);
+	void save();
 
 	uint16_t first = 0;
 	uint8_t count = 0;
+	bool saves = false;
 	uint16_t values[MaxRegisters] = {};
 };
 

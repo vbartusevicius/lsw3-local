@@ -12,7 +12,8 @@ REPO="$(cd "$HERE/../.." && pwd)"
 SRC="$REPO/build/openbeken-src"
 IMAGE="openbeken-rda5981"
 GCC="/opt/gcc-arm-none-eabi-6-2017-q2-update"
-WRAPS="HAL_Run_WDT HAL_UART_SendByte http_fn_empty_url HTTP_ProcessPacket"
+WRAPS="HAL_Run_WDT HAL_UART_SendByte http_fn_empty_url HTTP_ProcessPacket error mbed_die HAL_RebootModule rtos_create_thread
+	rtos_delete_thread LOG_SetCommandHTTPRedirectReply"
 
 # shellcheck source=upstream.env
 . "$HERE/upstream.env"
@@ -80,6 +81,7 @@ if [ "$MODE" = lsw3 ]; then
 	for name in $WRAPS; do
 		case "$SYMBOLS" in *" T __wrap_$name"*) ;; *) fail "__wrap_$name is not in the firmware" ;; esac
 	done
+	case "$SYMBOLS" in *" t LSW3_TakeBoth"*) ;; *) fail "OpenBeken's MQTT does not use lwIP's lock" ;; esac
 	# Upstream's own files would break this board: only the packed one may leave here
 	rm -rf "$TREE/output"
 	cp "$BUILT/OpenBeken.bin" app.bin

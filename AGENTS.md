@@ -29,6 +29,10 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
   | keep other commands off the inverter line | linker `--wrap` on `HAL_UART_SendByte` |
   | keep other websites out | linker `--wrap` on `HTTP_ProcessPacket`, and `HTTP_COMMON_HEADERS` |
   | our page at `/` | linker `--wrap` on `http_fn_empty_url` |
+  | know why it restarted | `mbed_main()`, linker `--wrap` on `HAL_RebootModule`, `error` and `mbed_die`, own fault and tick handlers, and a `.kept` part of the memory, `lsw3_watch.c` |
+  | threads that end, or are too many | linker `--wrap` on `rtos_create_thread` and `rtos_delete_thread`, `lsw3_threads.c` |
+  | lwIP's lock for OpenBeken's MQTT | `-include` of `lsw3_mqtt_lock.h` for `new_mqtt.c`, in `board.mk` |
+  | no log lines into a connection while that lock is held | linker `--wrap` on `LOG_SetCommandHTTPRedirectReply` |
   | inverter and MQTT features | an OpenBeken driver, `firmware/openbeken/driver/` |
 
 - Seven patches remain in `firmware/openbeken/patches/`, all general and meant for upstream: load a board file, another code
@@ -67,7 +71,7 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
    minutes.
 4. Never write below `0x1800C000`, except the update request in the boot settings at `0x18004000`.
 5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 512 KB. On
-   2026-12-27: 774 KB and 403 KB.
+   2026-12-28: 784 KB and 410 KB.
 6. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
 
 ## Commands

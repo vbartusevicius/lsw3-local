@@ -147,8 +147,14 @@ async function own(context, name, base) {
 	const step = async (what, run, expected) => {
 		await seen(page);
 		await run();
-		await wait(400);
-		requests = (await seen(page)).filter(r => r[1] !== '/favicon.ico');
+		// At least 400 ms, so that a request that should not come is seen too; longer while an expected one is missing,
+		// because a new window can take seconds on a busy computer
+		requests = [];
+		const missing = () => expected.some(target => !requests.some(r => r[0] + ' ' + r[1] === target));
+		for(let i = 0; i < 25 && (!i || missing()); i++) {
+			await wait(400);
+			requests.push(...(await seen(page)).filter(r => r[1] !== '/favicon.ico'));
+		}
 		for(const target of expected)
 			check(requests.some(r => r[0] + ' ' + r[1] === target && r[2]), name + ' ' + base + ' ' + what + ' ' + target + ': ' + JSON.stringify(requests));
 		check(requests.every(r => r[2]), name + ' ' + base + ' ' + what + ' refused: ' + JSON.stringify(requests));

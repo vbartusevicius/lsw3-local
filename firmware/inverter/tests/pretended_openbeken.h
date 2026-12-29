@@ -112,7 +112,7 @@ void* CMD_RegisterCommand(const char* name, commandHandler_t handler, void*)
 	return nullptr;
 }
 
-const char httpMimeTypeJson[] = "json", httpMimeTypeHTML[] = "html";
+const char httpMimeTypeJson[] = "json", httpMimeTypeHTML[] = "html", httpMimeTypeText[] = "text";
 static std::string answer;
 int HTTP_RegisterCallback(const char* url, int method, http_callback_fn callback, int withPassword)
 {
@@ -142,8 +142,15 @@ int http_getArg(const char* url, const char* name, char* value, int size)
 {
 	const char* found = strstr(url, (std::string(name) + "=").c_str());
 	const size_t length = found ? strcspn(found + strlen(name) + 1, "&") : 0;
-	snprintf(value, static_cast<size_t>(size), "%.*s", static_cast<int>(length), found ? found + strlen(name) + 1 : "");
-	return static_cast<int>(length);
+	std::string text;
+	for(size_t i = 0; i < length; i++)
+	{
+		const char* c = found + strlen(name) + 1 + i;
+		text += *c == '%' ? static_cast<char>(std::stoi(std::string(c + 1, 2), nullptr, 16)) : *c;
+		i += *c == '%' ? 2 : 0;
+	}
+	snprintf(value, static_cast<size_t>(size), "%s", text.c_str());
+	return static_cast<int>(text.length());
 }
 int __real_http_fn_empty_url(http_request_t*) { return 0; }
 

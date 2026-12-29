@@ -33,7 +33,7 @@ static SimulatedInverter deye()
 struct Bench
 {
 	explicit Bench(SimulatedInverter& inverter, Millis start = 0, ProfileList profiles = detectableProfiles())
-		: inverter(inverter), now(start), monitor(inverter, profiles), control(monitor), storage(control, monitor), exportLimit(control, monitor)
+		: inverter(inverter), now(start), monitor(inverter, profiles), control(monitor), storage(control, monitor), exportLimit(control, monitor), schedule(control, monitor)
 	{
 		monitor.start(now);
 	}
@@ -47,6 +47,7 @@ struct Bench
 			{
 				storage.tick(now);
 				exportLimit.tick(now);
+				schedule.tick(now);
 				control.tick(now);
 			}
 		}
@@ -62,6 +63,7 @@ struct Bench
 	BatteryControl control;
 	StorageModeControl storage;
 	ExportLimitControl exportLimit;
+	ScheduleControl schedule;
 };
 
 static ControlSettings settingsFor(BatteryMode mode)
@@ -1337,9 +1339,9 @@ static void storedSettingsAreStrict()
 
 static std::string reportOf(const Bench& bench)
 {
-	char buffer[1024];
+	char buffer[1280];	// of sendControl() in drv_inverter_web.cpp
 	Text text(buffer, sizeof(buffer));
-	writeControl(bench.control, bench.storage, bench.exportLimit, bench.monitor, text);
+	writeControl(bench.control, bench.storage, bench.exportLimit, bench.schedule, bench.monitor, text);
 	CHECK(text.fits());
 	if(getenv("SHOW_JSON"))
 		printf("JSON %s\n", buffer);
@@ -1443,6 +1445,7 @@ static bool isModeWrite(const RecordedWrite& write, StorageMode mode)
 static void storageModeOnRequest()
 {
 	SimulatedInverter inverter = sofar();
+	inverter.set(0x1130, { 0, 5000, 0, 3000 });
 	Bench bench(inverter);
 	bench.control.apply(settingsFor(BatteryMode::Standby));
 	bench.run(Minute);
@@ -1764,6 +1767,220 @@ static void exportLimitWithLostMessages()
 	exportWritesAllowed = false;
 }
 
+// ---- The inverter's own schedules
+
+static const char* const Timing = "0 on 00:01-23:00 1000 on 23:01-23:59 1000";
+static const char* const TimeOfUse = "0 off 00:00-02:00 90 4000 10-01 02-28 1234567";
+
+template <typename Rule>
+static void ruleIsStrict(const std::string& good)
+{
+	Rule rule = {};
+	CHECK(parseRule(good.c_str(), rule));
+	char buffer[80];
+	Text text(buffer, sizeof(buffer));
+	writeRule(rule, text);
+	CHECK(good == buffer);
+	for(size_t length = 0; length < good.length(); length++)	// cut off, or a character too many
+	{
+		Rule cut;
+		const std::string part = good.substr(0, length);
+		CHECK(!parseRule(part.c_str(), cut) || part.find_last_not_of("0123456789") == good.find_last_not_of("0123456789"));
+		for(const char* extra : { " ", "x", "-", ":", "99999" })
+		{
+			const std::string more = good.substr(0, length) + extra + good.substr(length);
+			CHECK(!parseRule(more.c_str(), cut) || *extra == '9');
+		}
+	}
+	CHECK(!parseRule((good + " ").c_str(), rule) && !parseRule((good + "\n").c_str(), rule) && !parseRule("", rule));
+}
+
+static void rulesAreExact()
+{
+	ruleIsStrict<PeakShaving>("5000 3000");
+	ruleIsStrict<TimingRule>(Timing);
+	ruleIsStrict<TimeOfUseRule>(TimeOfUse);
+	PeakShaving limits;
+	for(const char* bad : { "99 100", "100 99", "50001 100", "100 50001", "0 0", "-100 100", "0100 100", "100", "100 100 100" })
+		CHECK(!parseRule(bad, limits));
+	CHECK(parseRule("100 50000", limits) && limits.buy == 100 && limits.sell == 50000);
+	TimingRule timing;
+	for(const char* bad : { "4 on 00:01-23:00 1000 on 23:01-23:59 1000", "0 on 24:00-23:00 1000 on 23:01-23:59 1000", "0 on 00:60-23:00 1000 on 23:01-23:59 1000",
+		"0 on 00:01-00:01 1000 on 23:01-23:59 1000", "0 on 00:01-23:00 99 on 23:01-23:59 1000", "0 on 00:01-23:00 20001 on 23:01-23:59 1000",
+		"0 yes 00:01-23:00 1000 on 23:01-23:59 1000", "0 on 0:01-23:00 1000 on 23:01-23:59 1000", "0 on 00:01-23:00 1000 on 23:01-23:59 -500" })
+		CHECK(!parseRule(bad, timing));
+	CHECK(parseRule("3 off 00:00-00:00 0 off 00:00-00:00 0", timing) && parseRule("1 on 22:00-06:00 100 off 00:00-00:00 0", timing));
+	TimeOfUseRule use;
+	for(const char* bad : { "8 on 00:00-02:00 90 4000 10-01 02-28 1", "0 on 00:00-02:00 29 4000 10-01 02-28 1", "0 on 00:00-02:00 101 4000 10-01 02-28 1",
+		"0 on 00:00-02:00 90 4000 13-01 02-28 1", "0 on 00:00-02:00 90 4000 00-01 02-28 1", "0 on 00:00-02:00 90 4000 10-01 02-30 1",
+		"0 on 00:00-02:00 90 4000 10-01 02-28 0", "0 on 00:00-02:00 90 4000 10-01 02-28 8", "0 on 00:00-02:00 90 4000 10-01 02-28 21",
+		"0 on 00:00-02:00 90 4000 10-01 02-28 11", "0 on 00:00-02:00 90 4000 10-01 02-28 ", "0 on 02:00-02:00 90 4000 10-01 02-28 1",
+		"0 on 00:00-02:00 90 99 10-01 02-28 1", "0 on 00:00-02:00 300 4000 10-01 02-28 1" })
+		CHECK(!parseRule(bad, use));
+	CHECK(parseRule("7 on 22:30-05:15 30 100 02-29 12-31 67", use) && use.weekdays == 0x60);
+
+	ControlWrite order;
+	CHECK(!ControlWrite::timingSlot(4, order) && !ControlWrite::timeOfUseSlot(8, order) && !ControlWrite::peakShaving({ 0, 0 }, order) && order.isEmpty());
+	CHECK(ControlWrite::peakShaving({ 5000, 70 * 100 }, order) && order.start() == 0x1130 && order.size() == 4 && order.kept() == 4 && !order.hasResult());
+	// The checksum was calculated with another program
+	CHECK(parseRule(Timing, timing) && ControlWrite::timingRule(timing, order));
+	CHECK(frameOf(order) == withCrc({ 0x01, 0x10, 0x11, 0x11, 0x00, 0x0F, 0x1E, 0, 0, 0, 3, 0x00, 0x01, 0x17, 0x00, 0x17, 0x01, 0x17, 0x3B, 0, 0, 0x03, 0xE8,
+		0, 0, 0x03, 0xE8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }));
+	CHECK(parseRule(TimeOfUse, use) && ControlWrite::timeOfUseRule(use, order));
+	CHECK(frameOf(order) == withCrc({ 0x01, 0x10, 0x11, 0x20, 0x00, 0x10, 0x20, 0, 0, 0, 0, 0, 0, 0x02, 0x00, 0, 90, 0, 0, 0x0F, 0xA0, 0x0A, 0x01, 0x02, 0x1C,
+		0, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }));
+}
+
+static void schedulesOnRequest()
+{
+	scheduleWritesAllowed = true;
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	const auto command = [&bench](const char* key, const std::string& value) { return commandSchedule(key, value.c_str(), bench.schedule); };
+	const auto has = [&bench](const std::string& part) { return reportOf(bench).find(part) != std::string::npos; };
+	bench.run(Minute);
+	CHECK(has("\"peak_shaving\":\"0 0\"") && has(std::string("\"timing\":\"") + Timing + "\"") && has(std::string("\"time_of_use\":\"") + TimeOfUse + "\""));
+	CHECK(!command("peak_shaving", "5000 3000") && !command("timing_slot", "1"));	// off
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	CHECK(!bench.storage.request(StorageMode::PeakShaving));	// without limits
+	bench.run(Hour);
+	CHECK(bench.writes() == 0);
+
+	CHECK(!command("peak_shaving", "0 0") && command("peak_shaving", "5000 70") == false && command("peak_shaving", "5000 3000"));
+	CHECK(!command("timing_slot", "1"));	// one after the other
+	bench.run(Minute);
+	CHECK(bench.writes() == 1 && bench.last().start == 0x1130 && bench.last().values == std::vector<uint16_t>({ 0, 5000, 0, 3000 }));
+	CHECK(bench.schedule.result() == ChangeResult::Done && has("\"peak_shaving\":\"5000 3000\"") && has("\"schedule_request\":\"done\""));
+
+	CHECK(command("timing", Timing) && bench.writes() == 1);	// it has that
+	bench.run(Minute);
+	CHECK(bench.writes() == 1);
+	const char* const evening = "0 on 22:00-06:00 3000 off 18:00-21:30 2500";
+	CHECK(!command("timing", "1 on 22:00-06:00 3000 off 18:00-21:30 2500"));	// it does not show that one
+	CHECK(command("timing", evening) && bench.schedule.result() == ChangeResult::Waiting);
+	bench.run(2 * Minute);
+	CHECK(bench.writes() == 2 && bench.schedule.result() == ChangeResult::Done && has(evening));
+
+	CHECK(command("timing_slot", "2"));
+	bench.run(Minute);
+	CHECK(bench.writes() == 3 && has("\"timing\":\"2 off 00:00-00:00 0 off 00:00-00:00 0\""));	// nobody filled it in
+	CHECK(command("timing", "2 on 01:00-02:00 500 off 00:00-00:00 0"));
+	bench.run(2 * Minute);
+	CHECK(command("timing_slot", "0"));
+	bench.run(Minute);
+	CHECK(bench.writes() == 5 && has(evening));
+
+	CHECK(command("time_of_use", "0 on 22:30-05:15 80 3500 11-01 03-31 67"));
+	bench.run(2 * Minute);
+	CHECK(bench.writes() == 6 && bench.last().values == std::vector<uint16_t>({ 0, 1, 0x161E, 0x050F, 80, 0, 3500, 0x0B01, 0x031F, 0x60, 0, 0, 0, 0, 0, 1 }));
+	CHECK(command("time_of_use_slot", "7") && !command("time_of_use_slot", "8") && !command("time_of_use_slot", "") && !command("time_of_use_slotX", "1"));
+	bench.run(Minute);
+	CHECK(bench.writes() == 7 && has("\"time_of_use\":\"7 off 00:00-00:00 0 0 00-00 00-00 0\""));
+	bench.run(5 * Hour);
+	CHECK(bench.writes() == 7);		// never by itself
+
+	// The ninth is its self-use mode, and there may be things in a rule that nobody here knows: hands off
+	inverter.set(0x1120, { 8, 1 });
+	inverter.set(0x111C, { 5 });
+	bench.run(Minute);
+	CHECK(!has("\"time_of_use\":") && !has("\"timing\":") && !command("timing", Timing) && !command("time_of_use", TimeOfUse) && bench.writes() == 7);
+	scheduleWritesAllowed = false;
+}
+
+static void schedulesNotTakenOver()
+{
+	scheduleWritesAllowed = true;
+	const char* const wanted = "0 on 22:00-06:00 3000 off 18:00-21:30 2500";
+	for(const uint16_t code : std::vector<uint16_t>{ 0xFFFB, 0xFFFD, 0xFFFF }) for(const bool shown : { false, true })
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.showsUnsaved = shown;
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		inverter.saveResult = code;
+		CHECK(commandSchedule("timing", wanted, bench.schedule));
+		bench.run(10 * Minute);
+		CHECK(bench.writes() == 1 && bench.schedule.result() == (shown ? ChangeResult::Refused : ChangeResult::NotShown));
+		CHECK(reportOf(bench).find(shown ? wanted : Timing) != std::string::npos);
+		inverter.saveResult = 0;	// and nothing is stuck: the same again is a new try
+		CHECK(commandSchedule("timing", wanted, bench.schedule));
+		bench.run(2 * Minute);
+		CHECK(bench.writes() == 2 && bench.schedule.result() == ChangeResult::Done);
+	}
+	for(const bool carriedOut : { false, true })	// lost messages
+	{
+		SimulatedInverter inverter = sofar();
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		(carriedOut ? inverter.loseReplies : inverter.loseRequests) = 1;
+		CHECK(commandSchedule("timing", wanted, bench.schedule));
+		bench.run(20 * Minute);
+		CHECK(bench.writes() == (carriedOut ? 1u : 2u) && bench.schedule.result() == ChangeResult::Done && reportOf(bench).find(wanted) != std::string::npos);
+	}
+	// Carried out without an answer, and control is turned off before that was cleared up. The registers still show the old
+	// rule, which is wanted back: that needs a write.
+	{
+		SimulatedInverter inverter = sofar();
+		Bench bench(inverter);
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		bench.run(Minute);
+		inverter.loseReplies = 1;
+		CHECK(commandSchedule("timing", wanted, bench.schedule));
+		uint16_t start = 0;
+		while(bench.schedule.result() == ChangeResult::Waiting && bench.now < 2 * Minute)
+		{
+			bench.run(Second);
+			if(bench.writes() && !start++)
+				bench.run(3 * Second);
+			if(start)
+			{
+				bench.control.apply(ControlSettings());
+				bench.schedule.cancel();
+			}
+		}
+		bench.control.apply(settingsFor(BatteryMode::Monitor));
+		CHECK(bench.writes() == 1 && commandSchedule("timing", Timing, bench.schedule));
+		bench.run(5 * Minute);
+		CHECK(bench.writes() == 2 && bench.schedule.result() == ChangeResult::Done && reportOf(bench).find(Timing) != std::string::npos);
+	}
+	SimulatedInverter inverter = sofar();	// the inverter goes away
+	Bench bench(inverter);
+	bench.control.apply(charging(500));
+	bench.run(Minute);
+	CHECK(commandSchedule("timing", wanted, bench.schedule));
+	while(bench.writes() < 2)
+		bench.run(25);
+	inverter.on = false;
+	bench.run(30 * Minute);
+	CHECK(bench.writes() == 2 && bench.schedule.result() != ChangeResult::Waiting);
+	inverter.on = true;
+	bench.run(5 * Minute);
+	CHECK(bench.condition() == Condition::Active);
+	scheduleWritesAllowed = false;
+}
+
+// The longest report there can be
+static void reportFitsItsBuffer()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.set(0x1023, { 1, 200 });
+	inverter.set(0x1130, { 0x7FFF, 0xFFFF, 0x7FFF, 0xFFFF });
+	inverter.set(0x1111, { 3, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0x8000, 0, 0x8000, 0 });
+	inverter.set(0x1120, { 7, 0, 0xFFFF, 0xFFFF, 100, 0x8000, 0, 0xFFFF, 0xFFFF, 0x7F });
+	inverter.set(0x1184, { 21600, 1 });
+	Bench bench(inverter);
+	ControlSettings settings = settingsFor(BatteryMode::BatterySaver);
+	settings.chargePower = settings.saverMaxPower = 20000;
+	settings.chargePower = -20000;
+	bench.control.apply(settings);
+	bench.run(Minute);
+	const size_t length = reportOf(bench).length();
+	printf("longest control report: about %zu bytes, buffer 1280\n", length);
+	CHECK(length < 1050);	// what is left is for longer names of the condition and the results
+}
+
 int main()
 {
 	framesAreExact();
@@ -1822,6 +2039,10 @@ int main()
 	exportLimitOnRequest();
 	exportLimitTwiceInARow();
 	exportLimitWithLostMessages();
+	rulesAreExact();
+	schedulesOnRequest();
+	schedulesNotTakenOver();
+	reportFitsItsBuffer();
 	modeWritesAllowed = false;
 	CHECK(allModeWrites > 10);
 	wholeDays();

@@ -282,8 +282,68 @@ const behaviours = {
     expect(!/off_grid|generator/.test(offered), 'offers what can cut off the house', offered);
   }],
 
+  // The limits come first, then the mode that goes by them
+  'peak-shaving': ['control-active-saver', async (page, posts) => {
+    await page.selectOption('#inv-select', 'peak_shaving');
+    expect(!await page.isEnabled('.mode-apply') && !await page.isEnabled('.plan-apply'), 'at first');
+    const buy = field(page, 'Most from the grid'), sell = page.locator('#ctrl-plan input[aria-label="Most to the grid"]');
+    await sell.fill('3000');
+    for (const bad of ['', '99', '50001', '-500', 'x']) {
+      await buy.fill(bad);
+      expect(!await page.isEnabled('.plan-apply'), 'can save', bad);
+    }
+    await buy.fill('5000');
+    await page.waitForTimeout(6000);
+    expect(await buy.inputValue() === '5000' && await buy.evaluate(e => e === document.activeElement), 'lost in a poll');
+    await page.click('.plan-apply');
+    expect(!posts.length, 'sent too early', values(posts));
+    await page.click('#ctrl-plan .ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'peak_shaving=5000 3000' && await page.isEnabled('.mode-apply'), 'sent', values(posts));
+  }],
+
+  timing: ['control-active-saver', async (page, posts) => {
+    await page.selectOption('#inv-select', 'timing');
+    expect(await field(page, 'Charge: From').inputValue() === '00:01' && !await page.isEnabled('.plan-apply'), 'at first');
+    await field(page, 'Charge: From').fill('22:30');
+    await field(page, 'Charge: Until').fill('22:30');
+    expect(!await page.isEnabled('.plan-apply'), 'same time');
+    await field(page, 'Charge: Until').fill('06:00');
+    await page.locator('[data-plan="on2"]').getByRole('button', { name: 'Off', exact: true }).click();
+    await page.click('.plan-apply');
+    await page.click('#ctrl-plan .ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'timing=0 on 22:30-06:00 1000 off 23:01-23:59 1000', 'sent', values(posts));
+    await page.selectOption('#plan-slot', '2');	// asks before it tells the inverter
+    expect(posts.length === 1, 'slot sent too early');
+    await button(page, 'Cancel').click();
+    expect(await page.inputValue('#plan-slot') === '0', 'cancelled');
+    await page.selectOption('#plan-slot', '2');
+    await page.click('#ctrl-plan .ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(posts.length === 2 && values(posts).endsWith('timing_slot=2') && await field(page, 'Charge: From').inputValue() === '00:00', 'other rule', values(posts));
+  }],
+
+  'time-of-use': ['control-active-saver', async (page, posts) => {
+    await page.selectOption('#inv-select', 'time_of_use');
+    const rule = page.locator('#ctrl-plan');
+    await rule.getByRole('button', { name: 'On', exact: true }).click();
+    await field(page, 'Up to').last().fill('29');
+    expect(!await page.isEnabled('.plan-apply'), 'too low');
+    await rule.locator('input[aria-label="Up to"]').fill('80');
+    await page.selectOption('select[aria-label="Last day, month"]', '04');
+    await field(page, 'Last day, day').fill('31');
+    expect(!await page.isEnabled('.plan-apply'), '31 April');
+    await field(page, 'Last day, day').fill('5');
+    for (const day of ['Sa', 'Su']) await rule.getByRole('button', { name: day, exact: true }).click();
+    await page.click('.plan-apply');
+    await page.click('#ctrl-plan .ctrl-confirm button.primary');
+    await page.waitForTimeout(1500);
+    expect(values(posts) === 'time_of_use=0 on 00:00-02:00 80 4000 10-01 04-05 12345', 'sent', values(posts));
+  }],
+
   'export-limit': ['control-active-saver', async (page, posts) => {
-    const limit = field(page, 'Most to the grid');
+    const limit = page.locator('#in-export_limit');
     expect(!await limit.isVisible() && !await page.isEnabled('.export-apply'), 'at first');
     await button(page, 'Limited').click();
     for (const bad of ['', '150', '20100', '-100', 'x']) {

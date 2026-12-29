@@ -43,6 +43,7 @@ struct RecordedWrite
 static uint64_t allRequests = 0, allWrites = 0, allModeWrites = 0, forbiddenRequests = 0;
 static bool modeWritesAllowed = false;	// only while the owner asks for another storage mode
 static bool exportWritesAllowed = false;	// or for another export limit
+static bool scheduleWritesAllowed = false;	// or for a schedule or the limits of peak shaving
 
 class SimulatedInverter : public SerialPort
 {
@@ -56,6 +57,9 @@ public:
 	int loseReplies = 0, loseRequests = 0, answerLate = 0;
 	Millis lateness = 0;
 	Millis mirrorDelay = 0;			// until the registers show what was written
+	uint16_t saveResult = 0;		// what it says after a rule: 0 = saved
+	bool showsUnsaved = false;		// it shows a rule also when it could not save it
+	std::map<std::pair<int, int>, std::vector<uint16_t>> rules;	// those not shown just now
 	std::vector<RecordedWrite> writes;
 
 	// The house and the battery
@@ -128,7 +132,8 @@ public:
 			&& withCrc(Bytes(request.begin(), request.end() - 2)) == request;
 		if(!whole)
 			return {};
-		static const std::set<std::pair<int, size_t>> allowed = { { 0x1187, 6 }, { 0x1110, 1 }, { 0x1184, 2 }, { 0x1023, 2 } };
+		static const std::set<std::pair<int, size_t>> allowed = { { 0x1187, 6 }, { 0x1110, 1 }, { 0x1184, 2 }, { 0x1023, 2 },
+			{ 0x1130, 4 }, { 0x1111, 15 }, { 0x1120, 16 }, { 0x1111, 1 }, { 0x1120, 1 } };
 		RecordedWrite record = { elapsed, static_cast<uint16_t>(start), {}, false };
 		for(size_t i = 0; i < count; i++)
 			record.values.push_back(static_cast<uint16_t>(request[7 + 2 * i] << 8 | request[8 + 2 * i]));
@@ -160,10 +165,19 @@ private:
 			const bool mode = request.size() == 11 && request[2] == 0x11 && request[3] == 0x10 && request[4] == 0 && request[5] == 1;
 			allModeWrites += mode;
 			const bool limit = request.size() == 13 && request[2] == 0x10 && request[3] == 0x23 && request[4] == 0 && request[5] == 2;
-			forbiddenRequests += !(window || (mode && modeWritesAllowed) || (limit && exportWritesAllowed));
+			forbiddenRequests += !(window || (mode && modeWritesAllowed) || (limit && exportWritesAllowed) || (isSchedule(request) && scheduleWritesAllowed));
 		}
 		else
 			forbiddenRequests += !(request.size() == 8 && (request[1] == 3 || request[1] == 4));
+	}
+	static bool isSchedule(const Bytes& request)
+	{
+		const int start = request[2] << 8 | request[3], count = request[5];
+		const size_t last = request.size() - 4;
+		const bool saves = !request[last] && request[last + 1] == 1;
+		return request[4] == 0 && request.size() == 9u + 2u * static_cast<size_t>(count) && ((start == 0x1130 && count == 4)
+			|| (start == 0x1111 && request[7] == 0 && request[8] < 4 && (count == 1 || (count == 15 && saves)))
+			|| (start == 0x1120 && request[7] == 0 && request[8] < 8 && (count == 1 || (count == 16 && saves))));
 	}
 	void takeWrite(const Bytes& request)
 	{
@@ -174,6 +188,20 @@ private:
 	}
 	void carryOut(const RecordedWrite& record)
 	{
+		const size_t length = record.start == 0x1111 ? 15 : 16;
+		if(record.start == 0x1111 || record.start == 0x1120)	// it shows one rule, and keeps the others
+		{
+			const int slot = record.values[0];
+			std::vector<uint16_t>& rule = rules[{ record.start, slot }];
+			if(record.values.size() == length && (!saveResult || showsUnsaved))
+				rule = record.values;
+			if(rule.empty())
+				rule.assign(length, 0);
+			rule[0] = static_cast<uint16_t>(slot);
+			rule[length - 1] = record.values.size() == length ? saveResult : 0;
+			set(record.start, rule);
+			return;
+		}
 		if(record.start != 0x1187)
 		{
 			set(record.start, record.values);
@@ -246,6 +274,12 @@ static SimulatedInverter sofar()
 	i.set(0x0604, { 5120, 0, 0, 25, 75, 99, 12 });
 	i.set(0x1110, { 3, 0 });
 	i.set(0x1184, { 0, 0 });
+	// Its own schedules, as read from a real one, and no limits for peak shaving
+	i.set(0x1111, { 0, 3, 0x0001, 0x1700, 0x1701, 0x173B, 0, 1000, 0, 1000, 0, 0, 0, 0, 0 });
+	i.set(0x1120, { 0, 0, 0x0000, 0x0200, 90, 0, 4000, 0x0A01, 0x021C, 0x7F, 0, 0, 0, 0, 0, 0 });
+	i.set(0x1130, { 0, 0, 0, 0 });
+	i.rules[{ 0x1111, 0 }] = { 0, 3, 0x0001, 0x1700, 0x1701, 0x173B, 0, 1000, 0, 1000, 0, 0, 0, 0, 0 };
+	i.rules[{ 0x1120, 0 }] = { 0, 0, 0x0000, 0x0200, 90, 0, 4000, 0x0A01, 0x021C, 0x7F, 0, 0, 0, 0, 0, 0 };
 	i.setWindow(-1234, 1234);	// what no test asks for
 	return i;
 }

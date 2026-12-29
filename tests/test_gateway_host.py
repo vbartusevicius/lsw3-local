@@ -66,7 +66,7 @@ class NetworkServerTest(unittest.TestCase):
         self.assertEqual(other_units, [])
 
     def connect(self, port=None):
-        s = socket.create_connection(("127.0.0.1", port or self.host.modbus), timeout=6)
+        s = socket.create_connection(("127.0.0.1", port or self.host.modbus), timeout=30)     # a busy computer is slow
         self.addCleanup(s.close)
         return s
 

@@ -47,8 +47,26 @@ waits.
 | `peak_shaving` | keeps buying and selling within limits that are stored in it |
 | `export_first` | sells before it charges the battery. Probably only newer inverter software |
 
-The rules, times and limits cannot be set here yet: use the inverter's screen or its app. **Off-grid and generator are not
+The rules, times and limits are set in the same place: see [below](#limits-and-schedules). **Off-grid and generator are not
 offered:** they can disconnect the house from the grid.
+
+## Limits and schedules
+What `peak_shaving`, `timing` and `time_of_use` go by. The inverter keeps it, also without the logger. **Reading was tried on a real
+inverter, and writing the limits of peak shaving. Writing timing and time of use was not, nor the peak shaving mode itself.**
+
+| | What | Limits here |
+|---|---|---|
+| Peak shaving | most bought, most sold | 100 to 50000 W each. The mode is refused until both are set |
+| Timing | 4 rules: charge and discharge, each with times and power, every day | 100 to 20000 W |
+| Time of use | 8 rules: charge up to a level, with times, power, first and last day, weekdays | 30 to 100 %, 100 to 20000 W |
+
+- Of rules that apply at the same time, the first counts. Times can go past midnight.
+- **The inverter shows one rule of each kind at a time**, and only that one can be changed. Choosing another is a write too.
+- If the inverter is in that mode, it follows a change at once.
+- A rule is written whole, with a last register that starts saving. What the inverter then says there decides whether it is "done"
+  or "refused". That is read again after up to 30 seconds. If the rule does not show up in 100 seconds, the page says that instead.
+- **Time of use has a ninth rule, which is really its self-use mode.** It is never shown, chosen or written. The same goes for a rule with
+  something in its reserved registers.
 
 ## Export limit
 The most that is sold to the grid, in steps of 100 W; 0 sells nothing. It works in every mode, and the inverter keeps it
@@ -68,11 +86,11 @@ without the logger. Not tried on a real inverter:
    With a timeout under about 15 minutes, these repeats alone reach the limits in rule 5. Control then stops, and the inverter
    does what `0x1185` says.
 3. **Only for a recognised Sofar G3 that answers.** A model chosen by hand is not enough. The battery window also needs passive
-   mode; the inverter's mode and the export limit can be changed from any mode.
-4. **The inverter's mode and the export limit change only when the owner asks**, once. Neither is repeated by itself later.
+   mode; everything else can be changed from any mode.
+4. **The inverter's mode, its limits and its schedules change only when the owner asks**, once. None is repeated by itself later.
 5. **More than 20 writes in an hour, or 200 in a day, stops control.** So do 3 refusals, or 5 tries without an answer,
    but battery saver first tries another way after refusals. "Start again", or any control command, goes on. **A restart of the
-   logger also goes on, and counts from zero.** The inverter's mode and the export limit may use only half of this, so that
+   logger also goes on, and counts from zero.** These may use only half of this, so that
    charging can always be ended.
 6. Failed writes are tried again after 5 seconds, then twice as long each time.
 7. Nothing is decided from a charge that has not been read since the start.
@@ -92,6 +110,22 @@ From sofarsolar-mqtt, unless marked **measured**. High word first.
 |---|---|---|
 | `0x1023` | export limit: `0` = off, `1` = on; `2` is another kind, left alone | 0 |
 | `0x1024` | the limit, in 100 W (see [above](#export-limit)) | 0 |
+| `0x1111` | timing: the rule shown, 0 to 3. Written alone, it only chooses | 0 |
+| `0x1112` | bit 0 = charging on, bit 1 = discharging on | 3 |
+| `0x1113`-`0x1116` | charge from, until, discharge from, until: hour × 256 + minute | 00:01, 23:00, 23:01, 23:59 |
+| `0x1117`-`0x111A` | power of charging and discharging, 32-bit W | 1000 each |
+| `0x111B`-`0x111E` | reserved, 0 | 0 |
+| `0x111F` | written as 1 to save; then 0 = saved, 1 = still saving, `FFFB` and above = failed | 0 |
+| `0x1120` | time of use: the rule shown, 0 to 7. **8 is self use: never write it** | 0 |
+| `0x1121` | on or off | 0 |
+| `0x1122`-`0x1123` | from, until | 00:00, 02:00 |
+| `0x1124` | charge up to, % | 90 |
+| `0x1125`-`0x1126` | power, 32-bit W | 4000 |
+| `0x1127`-`0x1128` | first and last day: month × 256 + day | 1 October, 28 February |
+| `0x1129` | weekdays, bit 0 = Monday | all |
+| `0x112A`-`0x112E` | reserved, 0 | 0 |
+| `0x112F` | like `0x111F` | 0 |
+| `0x1130`-`0x1133` | peak shaving: most bought, most sold, 32-bit W | 0, 0. Written as 5000, 5000, and read back |
 | `0x1110` | storage mode: `0` self use, `1` time of use, `2` timing, `3` passive, `4` peak shaving, `7` export first | 3 |
 | `0x1184` | passive timeout in seconds, `0` = never, otherwise 300 or more. Our code allows up to 21600 | 0 |
 | `0x1185` | after a timeout: `0` = standby, `1` = previous mode | |
@@ -99,7 +133,8 @@ From sofarsolar-mqtt, unless marked **measured**. High word first.
 | `0x1189`-`0x118A` | lowest battery power, signed 32-bit W, positive charges | 0 |
 | `0x118B`-`0x118C` | highest battery power | 0 |
 
-`0x1187` to `0x118C` are written together with function `0x10`, and so are `0x1023` and `0x1024`. Only `ControlWrite` can make
+`0x1187` to `0x118C` are written together with function `0x10`, and so are `0x1023` and `0x1024`, `0x1111` to
+`0x111F`, `0x1120` to `0x112F`, and `0x1130` to `0x1133`. Only `ControlWrite` can make
 a write, and no command uses its function for the passive timeout yet.
 
 ## Code and licence

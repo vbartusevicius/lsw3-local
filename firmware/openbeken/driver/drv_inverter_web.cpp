@@ -16,6 +16,7 @@ int __wrap_http_fn_empty_url(http_request_t* request);
 #include "drv_inverter.h"
 #include "drv_inverter_control.h"
 #include "drv_inverter_net.h"
+#include "drv_inverter_restart.h"
 #include "drv_inverter_storage.h"
 #include "drv_inverter_web.h"
 #include "solar_page.h"
@@ -91,7 +92,8 @@ int sendOverview(http_request_t* request)
 	const char* mqtt = !CFG_GetMQTTHost()[0] ? "off" : Main_HasMQTTConnected() ? "connected" : "disconnected";
 	const LoggerFacts logger = { CFG_GetShortDeviceName(), USER_SW_VER, mqtt, static_cast<uint32_t>(g_secondsElapsed),
 		HAL_GetWifiStrength(), InverterNetwork_ClientCount(), InverterNetwork_ReadCount(), static_cast<unsigned>(xPortGetFreeHeapSize()),
-		InverterStorage_State(), InverterStorage_IsBehind(), InverterStorage_Time() };
+		InverterStorage_State(), InverterStorage_IsBehind(), InverterStorage_Time(),
+		InverterRestart_Name() };
 	http_setup(request, httpMimeTypeJson);
 	sendPart<2688>(request, [&](Text& out) { writeOverview(Inverter_Monitor(), logger, g_timeMs, out); });
 	return finish(request);
@@ -169,16 +171,23 @@ int chooseModel(http_request_t* request)
 	return finish(request);
 }
 
+int sendRestarts(http_request_t* request)
+{
+	http_setup(request, httpMimeTypeText);
+	poststr(request, InverterRestart_Log());
+	return finish(request);
+}
+
 int sendControl(http_request_t* request)
 {
 	http_setup(request, httpMimeTypeJson);
-	sendPart<1024>(request, [](Text& out) { InverterControl_WriteState(out); });
+	sendPart<1280>(request, [](Text& out) { InverterControl_WriteState(out); });
 	return finish(request);
 }
 
 int changeControl(http_request_t* request)
 {
-	char key[24], value[24];
+	char key[24], value[72];
 	const bool good = isOurs(request) && http_getArg(request->url, "key", key, sizeof(key))
 		&& http_getArg(request->url, "value", value, sizeof(value)) && InverterControl_Command(key, value);
 	if(!good)
@@ -209,6 +218,7 @@ void InverterWeb_Init(void)
 	HTTP_RegisterCallback("/solar/model", HTTP_POST, chooseModel, 1);
 	HTTP_RegisterCallback("/solar/control.json", HTTP_GET, sendControl, 1);
 	HTTP_RegisterCallback("/solar/control", HTTP_POST, changeControl, 1);
+	HTTP_RegisterCallback("/solar/restarts", HTTP_GET, sendRestarts, 1);
 	HTTP_RegisterCallback("/solar", HTTP_GET, sendPage, 1);
 }
 

@@ -22,6 +22,9 @@ bool InverterFlash_IsBusy(void);
 uint32_t InverterClock_Read(void);
 uint32_t InverterClock_PerSecond(void);
 
+// Seconds since 1970, 0 while unknown
+uint32_t InverterStorage_Time(void);
+
 #ifdef __cplusplus
 }
 
@@ -36,8 +39,6 @@ bool InverterStorage_MqttHasRoom(size_t length);
 // One word for the web page
 const char* InverterStorage_State(void);
 bool InverterStorage_IsBehind(void);
-// Seconds since 1970, 0 while unknown
-uint32_t InverterStorage_Time(void);
 #endif
 
 #endif

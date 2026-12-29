@@ -553,7 +553,7 @@ static void ratedCycles()
 		bench.run(20000);
 		char buffer[2560];
 		Text text(buffer, sizeof(buffer));
-		writeOverview(bench.monitor, { "a", "b", "off", 0, 0, 0, 0, 0, "working", false, 0 }, bench.now, text);
+		writeOverview(bench.monitor, { "a", "b", "off", 0, 0, 0, 0, 0, "working", false, 0, "power" }, bench.now, text);
 		CHECK(bench.monitor.link() == Link::Online && text.fits() && !bench.has("rated_cycles"));	// not in MQTT
 		const std::string json = buffer;
 		const bool found = json.find("\"battery_rated_cycles\":8000,") != std::string::npos;
@@ -576,7 +576,7 @@ static void overviewFitsItsBuffer()
 	const char* const frame = "{\"inverter\":{\"link\":\"unknown\",\"model\":\"\",\"serial\":\"\",\"software\":\"\",\"battery_rated_cycles\":65535,"
 		"\"state\":\"\",\"mode\":\"\",\"fault\":false,\"faults\":[\"\"],\"silent_s\":4294967295},\"values\":{},\"logger\":{\"uptime_s\":4294967295,"
 		"\"rssi\":-2147483648,\"clients\":4294967295,\"client_reads\":4294967295,\"answers\":4294967295,\"failed\":4294967295,"
-		"\"baud\":4294967295,\"free_memory\":4294967295,\"name\":\"\",\"version\":\"\",\"mqtt\":\"disconnected\",\"storage\":\"clearing\",\"behind\":false,\"time\":4294967295}}";
+		"\"baud\":4294967295,\"free_memory\":4294967295,\"name\":\"\",\"version\":\"\",\"mqtt\":\"disconnected\",\"storage\":\"clearing\",\"restart\":\"unexplained\",\"behind\":false,\"time\":4294967295}}";
 	size_t longest = 0, longestSeen = 0;
 	for(const Profile* profile : allProfiles())
 	{
@@ -608,7 +608,7 @@ static void overviewFitsItsBuffer()
 			char buffer[BufferSize];
 			Text text(buffer, sizeof(buffer));
 			writeOverview(bench.monitor, { name.c_str(), name.c_str(), "disconnected", UINT32_MAX, INT32_MIN, UINT32_MAX, UINT32_MAX, UINT32_MAX,
-				"clearing", false, UINT32_MAX },
+				"clearing", false, UINT32_MAX, "unexplained" },
 				bench.now, text);
 			CHECK(bench.monitor.link() == Link::Online && text.fits() && text.length() <= length);
 			longestSeen = text.length() > longestSeen ? text.length() : longestSeen;
@@ -624,7 +624,7 @@ static void webDocuments()
 	inverter.refuseUnknown = false;
 	inverter.set(0x0405, { 0x0002 });
 	Bench bench(inverter);
-	const LoggerFacts logger = { "My \"solar\"", "1.2.3", "off", 1000, -61, 1, 120, 122000, "working", false, 1800000000 };
+	const LoggerFacts logger = { "My \"solar\"", "1.2.3", "off", 1000, -61, 1, 120, 122000, "working", false, 1800000000, "stuck" };
 	const auto overview = [&]
 	{
 		char buffer[2560];
