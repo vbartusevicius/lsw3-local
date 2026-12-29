@@ -12,7 +12,7 @@ Read `AGENTS.md` first, then the change (`git diff`, or what you were told), the
 
 Check what applies:
 - **Flash:** every address that is written or erased, at its limits, before and after `rda5981_set_flash_size`. Nothing below `0x1800C000` but the update request. Power loss between any two steps.
-- **Start and watchdog:** GPIO24 keeps changing in every path that waits, also in safe mode. The four linker wraps are still in the firmware.
+- **Start and watchdog:** GPIO24 keeps changing in every path that waits, also in safe mode. Every wrap in `WRAPS` of `build.sh` is still in the firmware.
 - **Inverter writes:** our own only through `ControlWrite` and `WriteTurn`; those of other programs only through `Monitor::seatGuest`, and only while `GuestAccess` allows it. Off by default. Nothing decided from a value that was not read. Clock wrap, late replies, lost link, restart while active, write counting.
 - **Threads:** what the web, MQTT, network and quick tick share, and the mutex around it.
 - **Input:** lengths and numbers from HTTP, MQTT, Modbus and the serial line; `lsw3_guard.c` for new pages.

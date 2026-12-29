@@ -11,7 +11,7 @@ The owner started this, which covers **one** update of **this** logger with **th
 1. **Which logger?** If no address was given, ask. Read `http://LOGGER/solar.json`: note version, model, whether the inverter answers. If it is a sealed logger that has never run our firmware, stop and say what `docs/plan.md` still leaves open.
 2. **All gates on exactly this file:** `tools/check.sh`, then `tools/check.sh install FILE`. Write down its SHA-256. Any failure ends this.
 3. If the change touches what `safety-reviewer` covers and it has not been reviewed, review it now.
-4. **Battery control on?** Say so: it goes on after the restart and can write. Let the owner decide to turn it off first.
+4. **Battery control on, or may other apps write** (`logger.access` in `/solar.json`)? Say so: both go on after the restart. Let the owner decide to turn them off first.
 5. Show address, file, SHA-256, old and new version, and ask once more. Then:
    ```sh
    curl --fail --data-binary @FILE http://LOGGER/api/ota

@@ -40,9 +40,9 @@ version.
 
 | Word | Meaning |
 |---|---|
-| `power` | the power was off, or another firmware ran before |
+| `power` | the power was off, another firmware ran before, or the button was held for about 5 s |
 | `asked` | the web page, a command or an update asked for it |
-| `button` | the button |
+| `button` | the button, held for about 1 s, or for 10 s or more |
 | `crash` | the processor reported a fault |
 | `halted` | the operating system or a library gave up |
 | `stuck` | the main program stood still for 2 seconds or more, until the watchdog came |
@@ -87,7 +87,7 @@ a slow connection fewer: live values go first. Each snapshot is one message like
   same `timestamp`.
 - While no broker is set, snapshots are kept but not sent later.
 
-Keys of `control`:
+### Keys of `control`
 
 | Key | Values |
 |---|---|
@@ -159,7 +159,9 @@ Ports **502** and **8899**, read only unless the owner allows more, **without a 
 - Unit 0 and 255 mean the inverter. Others are passed on.
 - After a write without an answer, nothing is asked for a second, so that a late answer cannot be taken for another one.
 - The setting cannot be changed during an update.
-- Writes are not limited. The last one and their number are in `logger` of `/solar.json`, until the restart.
+- Writes are not limited. `logger` of `/solar.json` has `access`, the words of the setting. After the first write, until the restart, it also has
+  `outside`: `writes` in all, `writes_hour` (counts up to 20), and of the last one `age_s`, `function`, `start`, `count`, `from` and `result`:
+  `waiting`, `confirmed`, `refused` or `unconfirmed`.
 - At most 3 clients, closed after 5 minutes without a request. A fourth replaces the one idle longest.
 - Solarman V5: an answer has the sequence and the serial number of the request. For serial number 0 it has the logger's own:
   `0x80000000` plus the last four bytes of the MAC address, because ha-solarman needs a number above 2^31.

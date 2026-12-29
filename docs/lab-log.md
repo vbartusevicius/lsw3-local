@@ -177,3 +177,21 @@
 - **Installed `2026.12.29.0757` over the web** on the same logger, after all tests, the page checks and the installation in the emulator. The
   inverter was read again 56 s after the restart command. At 635 s, past the watchdog's limit: inverter online, MQTT connected, 107 KB free, battery
   saver active, 0 writes. "Other apps" stood on "Can read and change settings" from the first minutes on; no app had written anything.
+- Measured on the Nuvoton's pin 20: 0 V after a press of about 1 s; a shorter press leaves it at 3.3 V.
+- Held the button for 20 s, with `2026.12.29.0757`: pin 20 went to 0 V when the button was let go, and the logger restarted. Our record says "button", after
+  7523 s, so our firmware did it, and the line was low for 0.5 to 5 s. The settings stayed: **the reset after 12 s cannot be reached this way.**
+- Found by checking the documents against the code: resetting with the button kept what other apps may do. Fixed, not on a logger yet.
+- **Recorded the button's line** in steps of 1 ms, with a test build (`2026.12.29.1027-button`, not kept) on the closed logger at the real inverter:
+  997 ms low after a press of 1 s, 4983 and 4984 ms low after 10 s and 20 s, a restart by the Nuvoton after 5 s, when the button was let go. Repeated the
+  5 s once: the same. So the Nuvoton times the press and sends fixed signals, and our reset could never be reached. Changed to these signals in
+  software; not on a logger yet.
+- The first upload after that, begun about 15 s after a start, broke off after 134 KB. The second one worked.
+- Installed `2026.12.29.0958`. **Its first start hung after 4 s** while connecting to Wi-Fi, in `osSemaphoreWait` under `rda59xx_sta_connect`, and the
+  chip's watchdog restarted it after 10 s. The second start worked: inverter online, MQTT connected, 107 KB free, settings kept.
+- Read why it hung: one connection may take about 2 minutes (4 tries, each up to 6 s to join and 20 s for an address), OpenBeken's main program waits for it
+  without a limit, and the watchdog allows 10 s. It came right after several hard restarts by the button, which may have made the router slow: not proven.
+  Now the watchdog is fed while the Wi-Fi part works, for at most 140 s. Tested in software only.
+- **Installed `2026.12.29.1130`**, with the button's measured signals and the longer wait for Wi-Fi. The inverter was read again 58 s after the restart
+  command; settings kept, 0 writes. The router was not switched off yet, and the settings reset was not tried.
+- `tests/test_wifi_reconnect.py` runs the board code against a simulated router: slow, without addresses, gone for a day, or hanging the SDK. Without
+  the fix the slow router restarts the logger, as seen; with it, only the hang does. The radio and the SDK itself are not in it.

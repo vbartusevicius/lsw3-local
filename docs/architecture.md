@@ -26,7 +26,7 @@ small library of its own, and one inverter family is one class in it.
 | `Details` | the values from that table that this inverter really has |
 | `PollPlan` | turns the needed registers into as few reads as possible, and splits a read the inverter refuses |
 | `Poller` | keeps the values of the detected inverter fresh, and drops them when they get old |
-| `Monitor` | switches between detecting and polling; gives one seat each to network reads and to a write |
+| `Monitor` | switches between detecting and polling; gives one seat to a request of another program, and one to the logger's own write |
 | `ModbusClient` | one request at a time, never blocking; checks address, function, length and checksum |
 | `RegisterStore` | the latest registers. What was not read is unknown, never zero |
 | `Metric` | the list of things we publish, the same for every inverter |
@@ -160,8 +160,10 @@ all this with real browsers.
 2. To recognise it by itself, add a profile with a fingerprint, as in `profiles/sofar_hyd_es.*`, and list it in
    `profiles.cpp`.
 3. To give it common values, add blocks and sensors, as in `profiles/deye.cpp`.
-4. Add a simulated inverter to `firmware/inverter/tests/test_inverter.cpp`.
-5. Say "untested" in its name until someone has compared it with a real inverter.
+4. If the logger may control it (`takesControl`), also say in `steersBattery` which registers decide over the battery. Without that, the
+   logger does not notice when another program takes over.
+5. Add a simulated inverter to `firmware/inverter/tests/test_inverter.cpp`.
+6. Say "untested" in its name until someone has compared it with a real inverter.
 
 ## What LSW-3 loggers are used with
 From public sources, not tested here:

@@ -8,9 +8,11 @@ was done, and when, in the [lab log](lab-log.md).
 ## Must
 **Each write to a real inverter, and each step on a logger, needs the owner's go-ahead.**
 
-1. **Run for days.** `2026.12.28.1445` ran 15 hours without a restart, through one night. Before the fix it lasted about an hour at
+1. **Run for days.** `2026.12.28.1445` ran 60110 s, more than 16 hours, without a restart, through one night. Before the fix it lasted about an hour at
    most. Wanted: a week.
-2. **Survive lost Wi-Fi.** Switch the router off and on, several times. Known gaps, never seen to fail: the SDK's Wi-Fi thread changes
+2. **Survive lost Wi-Fi.** Switch the router off and on, several times. **Seen once:** the SDK took more than 10 s to connect,
+   OpenBeken's main program waited for it, and the chip's watchdog restarted the logger. The watchdog is now fed for up to 140 s of such waiting: built,
+   **not tried on a logger**. The main program still stands still for that time, and with it reading the inverter and battery control. Known gaps, never seen to fail: the SDK's Wi-Fi thread changes
    addresses and DHCP without lwIP's lock (`rda59xx_daemon.c`), the SDK unlinks timers outside it (`lwip_timeouts.c`), and OpenBeken
    starts its ping watchdog without it. A crash right after a loss of Wi-Fi would point there. Wraps that take the lock would close
    them, but they run while connecting: spare first.
@@ -21,11 +23,11 @@ was done, and when, in the [lab log](lab-log.md).
    - another mode, for example `self_use`, and back to `passive`
    - one rule of timing, changed by a minute and back, in passive mode; then the same with time of use
    - a day of `battery_saver` with sun, counting the writes. A night took none
-5. **The button, on the spare first.** Does 1 s restart it? Do all LEDs light after 12 s, or does the Nuvoton restart the module
-   before that? Does GPIO25 stay at 3.3 V when nobody touches it?
+5. **Try the settings reset** with a press of 10 s, on a logger whose settings may go. The signals of the button are measured.
 6. **A way to rescue a sealed logger that does not start.** The bootloader's menu did not open over USB in 15 minutes of trying (the
-   script for that, `tools/usb_menu_test.py`, is in commit `f4ed69d`). First check: does Nuvoton pin 20 drop to 0 V while the
-   button is held, and stay there through the restart? If there is no way, the README has to keep saying so.
+   script for that, `tools/usb_menu_test.py`, is in commit `f4ed69d`). The menu needs the button's line low when the
+   module starts. The Nuvoton keeps it low for 5 s after a press of 10 s or more is let go. First see whether the menu opens at all: a test build that
+   restarts as soon as the line goes low. Then without firmware: let go just before the Nuvoton's watchdog restarts the module. If there is no way, the README has to keep saying so.
 7. **Going back leaves nothing behind.** Does the stock firmware mind that the second flash chip is not empty any more? Until this is
    known, `inverterStorage clear` before going back. What is the stock data at `0xF4000`-`0xFDFFF` for, which OpenBeken overwrites?
    After going back, stock started and accepted an update; its cloud connection was not tried.

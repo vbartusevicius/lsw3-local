@@ -1,0 +1,65 @@
+name: Test report
+description: You tried this firmware on your logger. Tell us how it went, also when everything worked.
+title: "Test report: "
+labels: ["test report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. **Please leave out** serial numbers, MAC addresses, Wi-Fi names and passwords, also in pictures.
+  - type: input
+    id: inverter
+    attributes:
+      label: Inverter
+      description: Make and model, as on its label.
+      placeholder: Sofar HYD 10KTL-3PH
+    validations:
+      required: true
+  - type: input
+    id: stock
+    attributes:
+      label: Original firmware of the logger
+      description: The version on the stick's own status page, before you installed this.
+      placeholder: LSW3_15_270A_1.53
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version you installed
+      placeholder: 2026.12.29.0820
+    validations:
+      required: true
+  - type: dropdown
+    id: logger
+    attributes:
+      label: The logger was
+      options:
+        - sealed, never opened
+        - opened before
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - It works and shows the values of the inverter
+        - It runs, but something is wrong or missing
+        - It does not start any more
+        - I went back to the original firmware
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened
+      description: What worked, what did not, and how long it has been running. Do the values match the inverter's screen?
+    validations:
+      required: true
+  - type: textarea
+    id: restarts
+    attributes:
+      label: Restarts
+      description: If it restarted by itself, the text from `http://LOGGER/solar/restarts`.
+      render: text

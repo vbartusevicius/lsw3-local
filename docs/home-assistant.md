@@ -229,7 +229,8 @@ simulated inverter this way; a real one was not tried.
 To rename safely, do it in Home Assistant, not in the logger.
 
 ## Control
-For Sofar G3 only. **Only charging with a fixed power was tried on a real inverter:** read [Battery control](battery-control.md) first. Turn on **Inverter control** under
+For Sofar G3 only. **Only part of this was tried on a real inverter:** see [what was tried](../README.md#what-was-tried-and-what-was-not),
+and read [Battery control](battery-control.md) first. Turn on **Inverter control** under
 **Logger** on the logger's own page. These entities then appear, and disappear when it is turned off:
 
 | Entity | Values |
@@ -244,5 +245,8 @@ For Sofar G3 only. **Only charging with a fixed power was tried on a real invert
 | Limit grid export | on, off |
 | Grid export limit | 0 to 20000 W in steps of 100. A new value also turns the limit on. **Written to the inverter at once** |
 | Battery control, Battery saver strategy, Passive timeout | what it is doing now |
+
+When another app changes the battery through ports 502 or 8899, **Battery mode** goes to `monitor`. Only the logger's own page says that another app
+did it.
 
 Do not change the mode often from automations: more than 20 writes in an hour, or 200 in a day, stops control.

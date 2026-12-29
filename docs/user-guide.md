@@ -12,15 +12,15 @@
 **The web page has no password by default**, so anyone on your network can open it.
 
 ## The button
-| Hold it for | What happens when you let go |
+| Hold it for about | What happens when you let go |
 |---|---|
 | 1 second | the logger restarts. Not in the first 5 minutes after a start |
-| 12 seconds, until all three lights are on | the settings are reset, and the logger restarts with its own setup Wi-Fi |
+| 5 seconds | the logger restarts, always |
+| 10 seconds or more | **the settings are reset**, and the logger restarts with its own setup Wi-Fi. All three lights come on just before |
 
-- The reset clears Wi-Fi, MQTT, the web password, the chosen inverter and battery control. The history stays.
+- The reset clears Wi-Fi, MQTT, the web password, the chosen inverter, battery control and what other apps may do. The history stays.
 - **The inverter keeps its last battery limits and its export limit.** Undo them first if you no longer want them.
-- Letting go between 5 and 12 seconds does nothing.
-- **Tested in software only, not yet on a logger.**
+- The reset is in versions after `2026.12.29.0820`, and was **not yet tried on a logger**. The two restarts were.
 
 ## Read the values
 
@@ -32,8 +32,8 @@
 | `http://LOGGER/inverter` | the common values as JSON; more for programs in [Interfaces](interfaces.md) |
 
 - Battery power is positive while charging. Grid power is positive while **exporting**.
-- The inverter is recognised about 20 seconds after start. If it is not, choose the model on `/inverter_all`. The choice
-  is kept after a restart, also when nothing answers. **Recognise it automatically** goes back.
+- The inverter is recognised about 20 seconds after start. If it is not, choose the model on `/inverter_all`, or on the overview
+  page under **Logger**, **Inverter model**, **Change**. The choice is kept after a restart, also when nothing answers. **Recognise it automatically** goes back.
 - Someone who put `inverterProfile NAME` in the startup command can remove it. While it is there, it goes before the choice
   on the page at every start.
 - In Home Assistant a new device appears by itself. It takes about 6 minutes until all values are there. The ones from
@@ -96,25 +96,28 @@ The logger also serves the inverter's registers over the network. Two ports, bot
 - **These ports have no password**, also when the web page has one.
 - The logger keeps reading by itself in between.
 
-What these programs may do is on the overview page, under **Logger**, **Other apps (Modbus)**. It is kept over a restart:
+What these programs may do is on the overview page, under **Logger**, **Other apps (Modbus)**. Press **Change**, choose, and press **Apply**.
+It is kept over a restart:
 
 | Choice | Meaning |
 |---|---|
 | Blocked | the ports are closed |
 | **Can only read**, the default | they can read. A write gets an error and never reaches the inverter |
-| Can read and change settings | they can also change **every** setting of **any** inverter, as with the original firmware |
+| Can read and change settings | they can also change **every** setting of the inverter, of any make, as with the original firmware. The logger must have recognised it, or you have chosen its model |
 
 - **Letting them change settings is powerful.** The logger checks nothing: a wrong value can change the grid protection or switch the inverter off. Allow it only for
   a program you trust, and enter its IP address so that no other one writes by mistake.
 - The page shows the last change by another app. It warns at 20 in an hour, because many writes can wear out the inverter's memory.
-- When such a program changes the battery or the inverter's mode, the logger's own **Battery mode** goes to **Watch only**. Choose a mode to take it back.
+- **While Inverter control is on**, a write by such a program to the battery's limits or the inverter's mode puts the logger's own **Battery mode** to
+  **Watch only**. Choose a mode to take it back. For Sofar G3 only.
+- **While it is off**, the logger keeps your last battery mode. **Turn on** goes on with it, also over what the other program has set.
 - **Inverter control**, beside it, is about this page and Home Assistant over MQTT. Turning it off does not stop other apps.
 - Writing was tried with a simulated inverter only.
 
 ## Settings of the inverter
 For Sofar G3, below the chart on the overview page: **Battery mode**, **Inverter mode** and **Export limit**. Closed, each
-shows what the inverter has now. **The logger only reads until you turn on Inverter control**, in one of them or under **Logger**. On a
-real inverter, only charging with a fixed power was tried: see [Battery control](battery-control.md).
+shows what is set now. **The logger only reads until you turn on Inverter control**, in one of them or under **Logger**. Only
+part of this was tried on a real inverter: see [what was tried](../README.md#what-was-tried-and-what-was-not).
 
 - **Turning it on** goes on with the battery mode you used last, so it can send at once. So does a restart of the logger while
   it is on.
@@ -122,12 +125,12 @@ real inverter, only charging with a fixed power was tried: see [Battery control]
   press **Apply**.
 - **Inverter mode** lets the inverter follow its own rules, such as time of use. The battery mode pauses until the inverter is
   back in passive mode. **Time of use**, **Timing** and **Peak shaving** show what the inverter goes by, and **Save in the
-  inverter** changes it. Peak shaving needs its limits first. Not tried on a real inverter:
+  inverter** changes it. Peak shaving needs its limits first:
   [details](battery-control.md#limits-and-schedules).
 - **Export limit** is the most that is sold to the grid. The inverter keeps it, also without the logger. Compare the first
   one with the inverter's screen: [why](battery-control.md#export-limit).
 - **Turn off**, under **Logger**, **Inverter control**, locks all three again. It sends nothing: the inverter keeps its mode and its
-  last limits.
+  last limits. The page hides these settings while the inverter does not answer. `inverterControl control off` in OpenBeken's console works then, too.
 
 The battery's own section names the mode that decides over it, and leads to that setting. It turns red when the logger stopped.
 
@@ -137,6 +140,6 @@ The battery's own section names the mode that decides over it, and leads to that
 | Saver strategy: Logger adjusts | the inverter ignores the limits, so the logger changes the power as the sun changes: more writes |
 | Saver strategy: Topping up | charge fell to "Top up from"; it charges up to "Up to", also from the grid |
 | Passive timeout | how long the inverter keeps limits that are not repeated. None = for good |
-| Writes to the inverter, under Logger | orders sent since the logger started. More than 20 in an hour, or 200 in a day, stops control |
+| Changes by this logger, under Logger | orders sent since the logger started. More than 20 in an hour, or 200 in a day, stops control |
 
 When the battery saver is set to top up, a bracket above the battery bar shows the two levels.

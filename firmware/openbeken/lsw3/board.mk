@@ -15,6 +15,7 @@ SRC_C += $(LSW3_DIR)/lsw3_guard_http.c
 SRC_C += $(LSW3_DIR)/lsw3_restart.c
 SRC_C += $(LSW3_DIR)/lsw3_watch.c
 SRC_C += $(LSW3_DIR)/lsw3_threads.c
+SRC_C += $(LSW3_DIR)/lsw3_wifi_wait.c
 SRC_C += $(LSW3_DIR)/lsw3_log.c
 
 # lwIP's lock for OpenBeken's MQTT, see the header
@@ -53,6 +54,7 @@ CC_FLAGS += -DHTTP_COMMON_HEADERS='"X-Frame-Options: SAMEORIGIN"'
 LD_FLAGS += -Wl,--wrap,HAL_Run_WDT -Wl,--wrap,HAL_UART_SendByte -Wl,--wrap,http_fn_empty_url -Wl,--wrap,HTTP_ProcessPacket -Wl,-Map,OpenBeken.map
 LD_FLAGS += -Wl,--wrap,LOG_SetCommandHTTPRedirectReply
 LD_FLAGS += -Wl,--wrap,error -Wl,--wrap,mbed_die -Wl,--wrap,HAL_RebootModule -Wl,--wrap,rtos_create_thread -Wl,--wrap,rtos_delete_thread
+LD_FLAGS += -Wl,--wrap,HAL_ConnectToWiFi -Wl,--wrap,HAL_DisconnectFromWifi -Wl,--wrap,HAL_SetupWiFiOpenAccessPoint
 
 # The SDK's own linker script with the flash region changed, and a place in memory that a restart does not clear: 128 bytes
 # right in front of the stack for interrupts, so that it is the same in every version

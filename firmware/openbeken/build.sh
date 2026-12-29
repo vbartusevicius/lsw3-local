@@ -13,7 +13,7 @@ SRC="$REPO/build/openbeken-src"
 IMAGE="openbeken-rda5981"
 GCC="/opt/gcc-arm-none-eabi-6-2017-q2-update"
 WRAPS="HAL_Run_WDT HAL_UART_SendByte http_fn_empty_url HTTP_ProcessPacket error mbed_die HAL_RebootModule rtos_create_thread
-	rtos_delete_thread LOG_SetCommandHTTPRedirectReply"
+	rtos_delete_thread LOG_SetCommandHTTPRedirectReply HAL_ConnectToWiFi HAL_DisconnectFromWifi HAL_SetupWiFiOpenAccessPoint"
 
 # shellcheck source=upstream.env
 . "$HERE/upstream.env"

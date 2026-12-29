@@ -79,8 +79,9 @@ Works from the web page, without wires. It was done on the test logger, which st
 seconds.
 
 1. **If you used battery control, undo it first.** The inverter keeps the last limits, also when the logger is gone.
-   Choose **Automatic**, press **Apply**, wait for **Active**, then press **Turn off** under **Logger**, **Inverter control**. If the logger switched your inverter to
-   passive mode, set the mode you had before on the inverter as well. Then erase the saved history with `inverterStorage clear` in
+   Do it while the inverter answers: at night the page may hide these settings. Choose **Automatic**, press **Apply** and wait for **Active**. Set the
+   export limit and the schedules back if you changed them. Then press **Turn off** under **Logger**, **Inverter control**, and confirm. If the logger
+   switched your inverter to passive mode, set the mode you had before on the inverter as well. Then erase the saved history with `inverterStorage clear` in
    OpenBeken's console and wait 5 minutes: nobody has tried yet whether the original firmware minds it.
 2. Get [`LSW3_15_270A_1.53.bin`](firmware/original/LSW3_15_270A_1.53.bin) and check that it is complete:
    ```sh
@@ -160,17 +161,19 @@ and why the original can come back.
 | Rescue a sealed logger that does not start | **not possible yet** |
 | Read a real Sofar HYD three-phase | works; the owner compared the values |
 | Home Assistant finds the device | works |
-| Longest run without a restart | more than 15 hours, on a real Sofar. Days were **not tried** |
+| Longest run without a restart | more than 16 hours, on a real Sofar. Days were **not tried** |
+| Slow or lost Wi-Fi | with a simulated router only |
 | Saved history | works on the logger's memory chip |
 | Sending what MQTT missed | with a simulated broker only |
 | Other inverters | tables checked against ha-solarman's code, none on real hardware |
 | Battery control | charging with 2 kW worked on a real Sofar, and battery saver ran for a night without a write; the rest with a simulated inverter only |
 | Settings the inverter keeps | peak shaving limits were written on a real Sofar and read back; mode, export limit, timing and time of use with a simulated inverter only |
-| Reading through ports 502 and 8899 | one program read a real Sofar for 15 hours, over one of the two; the other with a simulated inverter only |
+| Reading through ports 502 and 8899 | both worked on a real Sofar; one program read it for 15 hours |
 | Writing through ports 502 and 8899 | with a simulated inverter only |
-| Restart and reset with the button | **not tried** on a logger |
+| Restart and reset with the button | both restarts work; the settings reset was **not tried** on a logger |
 
-The [lab log](docs/lab-log.md) says what was done, and when.
+The [lab log](docs/lab-log.md) says what was done, and when. Did you try it on your logger?
+[Tell us how it went](https://github.com/vbartusevicius/lsw3-local/issues/new?template=test-report.yml), also when everything worked.
 
 ## Build it yourself
 Needs Docker, git and Python 3.

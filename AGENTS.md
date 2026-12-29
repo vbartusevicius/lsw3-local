@@ -32,6 +32,7 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
   | keep other websites out | linker `--wrap` on `HTTP_ProcessPacket`, and `HTTP_COMMON_HEADERS` |
   | our page at `/` | linker `--wrap` on `http_fn_empty_url` |
   | know why it restarted | `mbed_main()`, linker `--wrap` on `HAL_RebootModule`, `error` and `mbed_die`, own fault and tick handlers, and a `.kept` part of the memory, `lsw3_watch.c` |
+  | no restart while a slow router answers | linker `--wrap` on `HAL_ConnectToWiFi`, `HAL_DisconnectFromWifi` and `HAL_SetupWiFiOpenAccessPoint`, `lsw3_wifi_wait.c` |
   | threads that end, or are too many | linker `--wrap` on `rtos_create_thread` and `rtos_delete_thread`, `lsw3_threads.c` |
   | lwIP's lock for OpenBeken's MQTT | `-include` of `lsw3_mqtt_lock.h` for `new_mqtt.c`, in `board.mk` |
   | no log lines into a connection while that lock is held | linker `--wrap` on `LOG_SetCommandHTTPRedirectReply` |

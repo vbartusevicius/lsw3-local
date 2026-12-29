@@ -79,7 +79,7 @@ GPIO23 is also the serial `RTS` pin in some Hi-Flying pin tables. Leave `RTS` of
 | 9 | 3.3 V | supply |
 | 16 (P0.0) | module 11 | keep-alive input |
 | 19 (P0.3) | module 10 | can reset the module |
-| 20 (P0.4) | module 12 | probably passes the button on (**guess**) |
+| 20 (P0.4) | module 12 | reports the button: 3.3 V when idle, 0 V for a while after a press of about 1 s or more, nothing after a shorter one (**measured**) |
 
 The rest are not traced.
 
@@ -106,27 +106,19 @@ The stock firmware flips the same pin once a second. The Nuvoton is the likely s
 watches GPIO24 and is wired to reset. The reset pulse itself has not been captured.
 
 ## Reset button
+**The Nuvoton times the press.** When the button is let go, it sends one fixed signal. Recorded in steps of 1 ms, with the case closed:
 
-| Press | This unit (**measured**) | Official manual | Stock firmware (**code**) |
-|---|---|---|---|
-| quick | nothing | - | ignored below about 0.2 s |
-| 1 s | restarts; D1 then blinks fast | Wi-Fi pairing | 0.2 to 4 s: reboots into Wi-Fi pairing |
-| 5 s | restarts | reboot | over about 4 s: resets settings, reboots |
-| 10 s or more | tried for 15 s, effect not recorded | factory reset | same as above |
+| Press | What the module gets (**measured**) | Official manual | Stock firmware (**code**) | This firmware (**code**) |
+|---|---|---|---|---|
+| quick | nothing | - | ignored below about 0.2 s | nothing |
+| about 1 s | line low for 997 ms | Wi-Fi pairing | 0.2 to 4 s: reboots into Wi-Fi pairing | restarts |
+| about 5 s | a restart of the whole module, twice in two tries. The line stays high | reboot | not in the code | not involved |
+| 10 s and 20 s | line low for 4983 and 4984 ms | factory reset | over about 4 s: resets settings, reboots | all three LEDs light up for a second, then resets the settings and restarts |
 
-The stock firmware acts when the button is **released**. The manual's separate 5 s reboot is not in that code, so the
-Nuvoton may do it (**guess**). Treat any press over 4 s as a settings reset.
-
-This firmware reads GPIO25 too, and also acts when the button is released. **Not tried on a logger yet:** if the Nuvoton
-restarts the module by itself after 5 s, the settings reset cannot be reached.
-
-| Press | This firmware (**code**) |
-|---|---|
-| under 0.5 s | nothing |
-| 0.5 to 5 s | restarts |
-| 5 to 12 s | nothing, so there is time to change one's mind |
-| 12 to 60 s | all three LEDs light up; letting go resets the settings and restarts |
-| over 60 s | nothing: a stuck button or a broken line |
+- A press of 3 s was made once and left no trace that could be told apart.
+- After a restart by the Nuvoton nothing is left in the module's memory, so our record says "power".
+- This firmware takes 0.5 to 3 s of low as "restart", and 4 to 8 s as "reset the settings". Anything else does nothing. **The reset was not tried
+  on a logger yet.** Up to `2026.12.29.0820` it waited for 12 s, which never come.
 
 A press counts only after 2 s without one, and only when the line is steady: the SDK cannot give the pin a pull-up. In the first
 5 minutes after a start, a restart is not done, and a reset only if a Wi-Fi network is set. So a faulty line always leaves

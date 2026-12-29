@@ -60,7 +60,7 @@ size_t LSW3_Restart_Line(const RestartRecord* record, const char* version, char*
 	line[0] = 0;
 #define ADD(...) do { if(length < size) length += (size_t)snprintf(line + length, size - length, __VA_ARGS__); } while(0)
 	if(cause == RESTART_POWER)
-		ADD("power was off, or new firmware");
+		ADD("power was off, new firmware, or the button held for 5 s");
 	else
 	{
 		if(record->time && length < size)

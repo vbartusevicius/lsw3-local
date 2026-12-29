@@ -17,10 +17,12 @@ So a healthy logger flashes NET and READY together every 3 seconds, and COM in i
 2. NET and READY stop flashing at once. After 10 seconds READY blinks fast, and the external watchdog restarts the logger after
    3 to 4 minutes.
 
-COM also flickers when another program reads through the logger, and more in the first minutes, while everything is read once.
+COM flickers more in the first minutes, while everything is read once. Reads by other programs do not show.
 An inverter chosen by hand makes it flash as soon as anything replies, even if the choice was wrong.
 
-**All three lit while you hold the button:** let go now, and the [settings are reset](user-guide.md#the-button).
+**All three lit for a second after a long press of the button:** the [settings are being reset](user-guide.md#the-button).
+
+While the logger waits for a slow router, READY flashes as if the main program were running, for up to 140 seconds.
 
 All three stay dark for the first moments after power-on.
 

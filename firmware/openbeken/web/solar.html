@@ -1133,7 +1133,7 @@ function renderLogger(d){
    ["Clock",lg.storage&&!lg.time?"Not set: no time server":null,"warn"],["Other apps connected",lg.clients],["Reads by other apps",lg.client_reads],["Changes by other apps",lg.outside?lg.outside.writes:null],
    ["Failed reads",lg.failed==null?null:lg.failed+" ("+(100*lg.failed/Math.max(1,lg.answers+lg.failed)).toFixed(1)+"%)"],
    ["Changes by this logger",S.control&&S.control.enabled?S.control.writes+(S.control.writes_hour?" ("+S.control.writes_hour+" this hour)":""):null],
-   ["Uptime",lg.uptime_s==null?null:fmtMin(lg.uptime_s/60)],["Last restart",{power:"Power was off, or new firmware",asked:"Asked for",button:"Button",crash:"Crashed",halted:"Crashed",stuck:"Got stuck",unexplained:"Unknown"}[lg.restart],/crash|halt|stuck|unex/.test(lg.restart)?"warn":""],
+   ["Uptime",lg.uptime_s==null?null:fmtMin(lg.uptime_s/60)],["Last restart",{power:"Power was off, new firmware, or button held 5 s",asked:"Asked for",button:"Button",crash:"Crashed",halted:"Crashed",stuck:"Got stuck",unexplained:"Unknown"}[lg.restart],/crash|halt|stuck|unex/.test(lg.restart)?"warn":""],
    ["Free memory",lg.free_memory==null?null:Math.round(lg.free_memory/1024)+" KB"],
    ["Speed",lg.baud==null?null:lg.baud+" baud"],["Version",lg.version],["Name",lg.name]].forEach(function(x){
     if(x[1]==null)return;

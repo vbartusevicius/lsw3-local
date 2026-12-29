@@ -87,7 +87,7 @@ static ButtonAction press(ButtonState& state, int tenths, int idle = 30, bool ed
 	for(int i = 1; i <= tenths; i++)
 	{
 		CHECK(LSW3_Button_Step(&state, BUTTON_DOWN) == BUTTON_NOTHING);
-		if(idle >= BUTTON_IDLE) CHECK(LSW3_Button_WillReset(&state) == (i >= 120 && i < 600));
+		if(idle >= BUTTON_IDLE) CHECK(LSW3_Button_WillReset(&state) == (i >= BUTTON_RESET && i < BUTTON_STUCK));
 	}
 	if(edges) CHECK(LSW3_Button_Step(&state, BUTTON_UNCLEAR) == BUTTON_NOTHING);
 	for(int i = 1; i < BUTTON_LET_GO; i++) CHECK(LSW3_Button_Step(&state, BUTTON_UP) == BUTTON_NOTHING);
@@ -99,15 +99,17 @@ int main()
 {
 	ButtonState state = {};
 	const struct { int tenths; ButtonAction action; } presses[] = { { 1, BUTTON_NOTHING }, { 4, BUTTON_NOTHING }, { 5, BUTTON_DO_RESTART },
-		{ 10, BUTTON_DO_RESTART }, { 49, BUTTON_DO_RESTART }, { 50, BUTTON_NOTHING }, { 119, BUTTON_NOTHING }, { 120, BUTTON_DO_RESET },
-		{ 300, BUTTON_DO_RESET }, { 599, BUTTON_DO_RESET }, { 600, BUTTON_NOTHING }, { 100000, BUTTON_NOTHING }, { 10, BUTTON_DO_RESTART } };
+		{ 29, BUTTON_DO_RESTART }, { 30, BUTTON_NOTHING }, { 39, BUTTON_NOTHING }, { 40, BUTTON_DO_RESET }, { 79, BUTTON_DO_RESET },
+		{ 80, BUTTON_NOTHING }, { 100000, BUTTON_NOTHING },
+		// What the Nuvoton sends after a press of 1 s, and of 10 s or more: 997 and 4984 ms, seen in steps of a tenth of a second or a bit more
+		{ 8, BUTTON_DO_RESTART }, { 9, BUTTON_DO_RESTART }, { 10, BUTTON_DO_RESTART }, { 45, BUTTON_DO_RESET }, { 49, BUTTON_DO_RESET }, { 50, BUTTON_DO_RESET } };
 	for(const bool edges : { false, true }) for(const auto& p : presses) CHECK(press(state, p.tenths, 30, edges) == p.action);
 	// Pressed since the start, or right after it: not a press of ours
 	for(const int idle : { 0, 1, 19 })
 	{
 		ButtonState early = {};
-		CHECK(press(early, 150, idle) == BUTTON_NOTHING);
-		CHECK(press(early, 150) == BUTTON_DO_RESET);
+		CHECK(press(early, 50, idle) == BUTTON_NOTHING);
+		CHECK(press(early, 50) == BUTTON_DO_RESET);
 	}
 	// A line that flickers does nothing
 	ButtonState noisy = {};
@@ -121,8 +123,41 @@ int main()
 	// It bounces when let go: better nothing than something nobody wanted
 	ButtonState bounce = {};
 	for(int i = 0; i < 30; i++) LSW3_Button_Step(&bounce, BUTTON_UP);
-	for(int i = 0; i < 130; i++) LSW3_Button_Step(&bounce, BUTTON_DOWN);
+	for(int i = 0; i < 50; i++) LSW3_Button_Step(&bounce, BUTTON_DOWN);
 	for(const ButtonLine line : { BUTTON_UP, BUTTON_DOWN, BUTTON_UP, BUTTON_UP, BUTTON_UP, BUTTON_UP }) CHECK(LSW3_Button_Step(&bounce, line) == BUTTON_NOTHING);
+	return bad;
+}
+"""
+
+
+WIFI_WAIT_TEST = """
+extern "C" {
+#include "lsw3_wifi_wait.h"
+}
+#include <cstdio>
+static int bad;
+#define CHECK(c) do { if(!(c)) { bad++; printf("FAIL line %d: %s\\n", __LINE__, #c); } } while(0)
+int main()
+{
+	const int chipWatchdog = 100, externalWatchdog = 1800;	// tenths of a second
+	WifiWait state = {};
+	for(int i = 0; i < 1000; i++) CHECK(!LSW3_WifiWait_Step(&state, false));	// the main program feeds it itself
+	// A slow router: 4 tries of 26 s and 10 scans of 1.5 s. Again and again, and never a gap that the watchdog would notice
+	for(int round = 0; round < 3; round++)
+	{
+		int since = 0, longest = 0;
+		for(int i = 0; i < 4 * 260 + 150; i++)
+		{
+			since = LSW3_WifiWait_Step(&state, true) ? 0 : since + 1;
+			longest = since > longest ? since : longest;
+		}
+		CHECK(longest <= chipWatchdog / 5);
+		CHECK(!LSW3_WifiWait_Step(&state, false));
+	}
+	// The Wi-Fi part hangs: the chip's watchdog restarts the logger, and before the external one does
+	int last = 0;
+	for(int i = 1; i <= 100000; i++) if(LSW3_WifiWait_Step(&state, true)) last = i;
+	CHECK(last > 1190 && last * 1.08 + chipWatchdog < externalWatchdog);	// a step can take up to 108 ms
 	return bad;
 }
 """
@@ -240,7 +275,7 @@ int main()
 		memset(&record, fill, sizeof(record));
 		CHECK(LSW3_Restart_Cause(&record) == RESTART_POWER);
 	}
-	CHECK(line(record) == "power was off, or new firmware [started 2026.12.28.0200]\\n");
+	CHECK(line(record) == "power was off, new firmware, or the button held for 5 s [started 2026.12.28.0200]\\n");
 
 	record = {};
 	record.seconds = 350;
@@ -352,6 +387,12 @@ class InverterLibraryTest(unittest.TestCase):
         shutil.copy(ROOT / "firmware/openbeken/lsw3/lsw3_button.h", self.folder)
         source = self.folder / "button.cpp"
         source.write_text(BUTTON_TEST + "\n" + 'extern "C" {\n' + (ROOT / "firmware/openbeken/lsw3/lsw3_button.c").read_text() + "}\n")
+        self.run_program([source], "-std=gnu++14", *STRICT, "-I", str(self.folder))
+
+    def test_wifi_wait(self):
+        shutil.copy(ROOT / "firmware/openbeken/lsw3/lsw3_wifi_wait.h", self.folder)
+        source = self.folder / "wifi_wait.cpp"
+        source.write_text(WIFI_WAIT_TEST + "\n" + 'extern "C" {\n' + (ROOT / "firmware/openbeken/lsw3/lsw3_wifi_wait.c").read_text() + "}\n")
         self.run_program([source], "-std=gnu++14", *STRICT, "-I", str(self.folder))
 
     def test_threads(self):

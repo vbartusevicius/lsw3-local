@@ -1,8 +1,7 @@
 # Battery control
 
-**Off by default. On a real inverter, one order was seen to work:** charging with 2 kW, on a Sofar HYD three-phase, over the
-logger's USB port. Everything else here was tested only against a simulated Sofar G3. The
-[plan](plan.md#must) has the next steps.
+**Off by default. Only part of it was tried on a real inverter**, a Sofar HYD three-phase: see [what was tried](../README.md#what-was-tried-and-what-was-not).
+The rest was tested against a simulated Sofar G3. The [plan](plan.md#must) has the next steps.
 
 The model is [sofarsolar-mqtt](https://github.com/vbartusevicius/sofarsolar-mqtt), which does this from an ESP8266 on the
 inverter's RS485 port. Settings, topics and commands: [Interfaces](interfaces.md#control-keys).
@@ -89,16 +88,16 @@ without the logger. Not tried on a real inverter:
    mode; everything else can be changed from any mode.
 4. **The inverter's mode, its limits and its schedules change only when the owner asks**, once. None is repeated by itself later.
 5. **More than 20 writes in an hour, or 200 in a day, stops control.** So do 3 refusals, or 5 tries without an answer,
-   but battery saver first tries another way after refusals. "Start again", or any control command, goes on. **A restart of the
-   logger also goes on, and counts from zero.** These may use only half of this, so that
-   charging can always be ended.
+   but battery saver first tries another way after refusals. "Start again", or any battery control setting, goes on. **A restart of the
+   logger also goes on, and counts from zero.** What the battery saver's loop and the owner's other settings write stops at 10 in an hour and
+   150 in a day, so that charging can always be ended.
 6. Failed writes are tried again after 5 seconds, then twice as long each time.
 7. Nothing is decided from a charge that has not been read since the start.
 8. **One place writes** for the logger. Web, MQTT and console all go through it.
 9. **The latest order wins.** Other programs can write through ports 502 and 8899 only if the owner
    [allows it](user-guide.md#read-from-another-tool-modbus-tcp-and-solarman-v5). When one writes the inverter's mode (`0x1110`) or the battery
    window (`0x1187`-`0x118C`), the battery mode goes to `monitor`, and the page says why. The logger does not write a battery window again until
-   the owner chooses a mode. An order for the inverter's mode, limits or schedules that is still waiting is cancelled when another program
+   the owner chooses a mode. **While control is off, the mode stays**, and turning control on goes on with it. An order for the inverter's mode, limits or schedules that is still waiting is cancelled when another program
    writes the same registers. Tested with a simulated inverter only.
 
 After a write, the inverter's reply is trusted. `0x1187` is not read back at once: the readable copy can lag by minutes.

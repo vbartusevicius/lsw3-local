@@ -7,6 +7,7 @@
 #include "src/driver/drv_public.h"
 #include "src/hal/hal_ota.h"
 #include "src/hal/hal_generic.h"
+#include "src/hal/hal_wifi.h"
 #include "src/driver/drv_inverter_storage.h"
 #include "gpio_api.h"
 #include "rda_sys_wrapper.h"
@@ -14,6 +15,7 @@
 #include "lsw3_leds.h"
 #include "lsw3_button.h"
 #include "lsw3_threads.h"
+#include "lsw3_wifi_wait.h"
 #include "lsw3_watch.h"
 #include "src/littlefs/our_lfs.h"
 
@@ -23,7 +25,7 @@ size_t xPortGetFreeHeapSize();	// OpenBeken has no header for it
 #define NET_PIN			GPIO_PIN8
 #define COM_PIN			GPIO_PIN22
 #define READY_PIN		GPIO_PIN3
-#define BUTTON_PIN		GPIO_PIN25	// low while it is pressed. The SDK cannot give it a pull-up.
+#define BUTTON_PIN		GPIO_PIN25	// low after a press. The SDK cannot give it a pull-up.
 #define BUTTON_QUIET	300			// seconds after the start
 
 static gpio_t g_watchdog;
@@ -32,6 +34,9 @@ static int g_flash = LSW3_OK;
 static bool g_started;
 static volatile unsigned int g_mainLoops;
 static volatile ButtonAction g_buttonAction;
+static volatile bool g_waitsForWifi;
+
+void __real_HAL_Run_WDT(void);
 
 // mbed calls this before main(), for board code
 void mbed_main(void)
@@ -65,11 +70,18 @@ static void LedThread(void* unused)
 	gpio_init_in(&button, BUTTON_PIN);
 	ButtonState buttonState = { 0 };
 	LedState state = { 0 };
+	WifiWait wifiWait = { 0 };
+	unsigned int waits = 0;
 	for(;;)
 	{
 		const ButtonAction action = LSW3_Button_Step(&buttonState, ReadButton(&button));
 		if(action != BUTTON_NOTHING)
 			g_buttonAction = action;	// done by the main thread, which is the one that writes settings
+		if(LSW3_WifiWait_Step(&wifiWait, g_waitsForWifi))
+		{
+			__real_HAL_Run_WDT();
+			waits++;
+		}
 		const LedInputs in = {
 			.ownNetwork = Main_IsOpenAccessPointMode(),
 			.wifi = Main_HasWiFiConnected(),
@@ -79,7 +91,7 @@ static void LedThread(void* unused)
 			.inverterFault = Inverter_HasFault(),
 			.deviceProblem = bSafeMode || g_flash != LSW3_OK,
 			.willReset = LSW3_Button_WillReset(&buttonState),
-			.rounds = g_mainLoops,
+			.rounds = g_mainLoops + waits,
 			.answers = Inverter_AnswerCount(),
 		};
 		const LedLights lights = LSW3_Leds_Step(&state, &in);
@@ -90,15 +102,21 @@ static void LedThread(void* unused)
 	}
 }
 
-// Everything the owner set goes, also the web password and battery control. The recorded history stays.
+// Everything the owner set goes, also the web password, battery control and what other programs may do. The recorded history stays.
 static void ResetSettings(void)
 {
 	init_lfs(0);	// not done yet in safe mode
 	if(lfs_present())
 	{
-		// Battery control must not come back on by itself, without the password
-		const int battery = lfs_remove(&lfs, "/battery.cfg"), inverter = lfs_remove(&lfs, "/inverter.cfg");
-		if((battery && battery != LFS_ERR_NOENT) || (inverter && inverter != LFS_ERR_NOENT))
+		// Nobody may change the inverter after this without being allowed again: the password is gone, too
+		static const char* const files[] = { "/battery.cfg", "/inverter.cfg", "/network.cfg" };
+		bool failed = false;
+		for(size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+		{
+			const int result = lfs_remove(&lfs, files[i]);
+			failed |= result && result != LFS_ERR_NOENT;
+		}
+		if(failed)
 			CMD_ExecuteCommand("lfs_format", 0);
 	}
 	CFG_SetDefaultConfig();
@@ -126,8 +144,6 @@ static void FollowButton(void)
 
 // OpenBeken feeds the watchdog once a second, from the end of its main loop and also in safe mode. This logger has a
 // second one: an external chip that restarts it after 3 to 4 minutes unless the pin keeps changing.
-void __real_HAL_Run_WDT(void);
-
 void __wrap_HAL_Run_WDT(void)
 {
 	__real_HAL_Run_WDT();
@@ -151,6 +167,33 @@ void __wrap_HAL_Run_WDT(void)
 		DRV_StartDriver("Inverter");
 		DRV_StartDriver("NTP");		// what is recorded needs the time
 	}
+}
+
+// The SDK answers these only when it is done, and a slow router takes longer than the chip's watchdog allows
+void __real_HAL_ConnectToWiFi(const char* ssid, const char* key, obkStaticIP_t* ip);
+void __real_HAL_DisconnectFromWifi(void);
+int __real_HAL_SetupWiFiOpenAccessPoint(const char* ssid);
+
+void __wrap_HAL_ConnectToWiFi(const char* ssid, const char* key, obkStaticIP_t* ip)
+{
+	g_waitsForWifi = true;
+	__real_HAL_ConnectToWiFi(ssid, key, ip);
+	g_waitsForWifi = false;
+}
+
+void __wrap_HAL_DisconnectFromWifi(void)
+{
+	g_waitsForWifi = true;
+	__real_HAL_DisconnectFromWifi();
+	g_waitsForWifi = false;
+}
+
+int __wrap_HAL_SetupWiFiOpenAccessPoint(const char* ssid)
+{
+	g_waitsForWifi = true;
+	const int result = __real_HAL_SetupWiFiOpenAccessPoint(ssid);
+	g_waitsForWifi = false;
+	return result;
 }
 
 // The system timer, which also wakes up the threads. Starts over after half a minute.

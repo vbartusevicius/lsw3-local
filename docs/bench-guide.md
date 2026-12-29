@@ -117,4 +117,4 @@ Try other speeds first: 115200 and 9600 are tried automatically, others are not.
 
 ## Update the inverter tables
 Change the version in `tools/update_definitions.sh` and run it. It must report "0 differences", and then that ha-solarman's own
-code can read through the logger's network server.
+code can read and write through the logger's network server, with a simulated inverter.

@@ -85,14 +85,16 @@ The 1.53 file is also in [`firmware/original`](../firmware/original/README.md), 
 
 ### Chip loader: works
 Sending newlines at 921600 baud on the 3-pin header during power-up gives a `Boot >` prompt. It loads a program into
-RAM and runs it. The backup and the keep-alive test use this.
+RAM and runs it. The backup and the restore use this.
 
 ### Hi-Flying menu: not opened yet
 From this unit's bootloader (**code**, never seen working):
 
 - At start-up it listens briefly at 230400 baud for a **space**, on the 3-pin header *and* on the lines leading to the
   USB plug.
-- It only listens if `nReload` (GPIO25) is low at that moment, so the button probably has to be held.
+- It only listens if `nReload` (GPIO25) is low at that moment, but **holding the button does not keep it low**: the Nuvoton pulls it low
+  [only after the button is let go](hardware.md#reset-button), for 5 s after a press of 10 s or more. The module would have to start within these 5 s.
+  Not tried yet.
 - The menu offers `B` clean settings, `S` program an app by XMODEM, `G` run the app.
 - Firmware can also ask the bootloader to wait for an app over USB by setting byte `0x1A` of the boot settings to
   `0xA5`. That needs working firmware, so it is no rescue for one that fails to start.

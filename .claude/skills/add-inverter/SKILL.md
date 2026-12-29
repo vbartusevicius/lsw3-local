@@ -12,6 +12,6 @@ Inverter: $ARGUMENTS
    - Exactly one fingerprint may match. A serial number alone is not enough.
    - Battery power is positive while charging, grid power while exporting. A value that was not read stays unknown.
    - Keys in `metric.cpp` and `tests/home_assistant_ids.json` never change.
-5. **Writing** is a separate decision of the owner. It needs a new kind in `ControlWrite` with limits, and a test that no other address can be written.
+5. **Writing** is a separate decision of the owner. It needs a new kind in `ControlWrite` with limits, and a test that no other address can be written. The profile must also override `steersBattery`, or a takeover by another program goes unnoticed.
 6. Put "untested" in its name until someone has compared it with a real inverter.
 7. Run `verify`, watch the app size, and update the tables in `docs/architecture.md` and "Does it fit my logger?" in `README.md`.

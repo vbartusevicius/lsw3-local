@@ -13,7 +13,7 @@ typedef enum
 	RESTART_CRASH,		// the processor reported a fault
 	RESTART_HALTED,		// the operating system or a library gave up
 	RESTART_STUCK,		// the main program stood still until the watchdog came
-	RESTART_POWER,		// nothing was kept: the power was off, or this is another firmware
+	RESTART_POWER,		// nothing was kept: the power was off, this is another firmware, or the button was held for 5 s
 } RestartCause;
 
 #define RESTART_TRACE	12
