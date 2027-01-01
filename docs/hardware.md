@@ -44,6 +44,21 @@ for the inverter. The host also sets the speed: see [Inverter protocol](inverter
 | 2 | module 5: data to the inverter |
 | 6 | Nuvoton 5: reset button |
 
+## COM (DB9) plug
+We have not seen such a logger. Other projects read Deye inverters through the port it plugs into, all **reported**, not measured:
+
+| Pin | Seen from the logger |
+|---|---|
+| 2 | data from the inverter |
+| 3 | data to the inverter |
+| 5 | ground |
+| 9 | power from the inverter, often 12 V |
+
+- Modbus RTU at RS232 levels, not 3.3 V or RS485 ([Sunsynk guide](https://kellerza.github.io/sunsynk/guide/wiring)). An ordinary USB-to-RS232
+  cable fits the inverter directly ([Solar Assistant](https://solar-assistant.io/help/inverters/deye/SG05LP3/rs232)).
+- 9600 baud, 8N1 ([ESP32 reader](https://github.com/eunomiasolar/ESP32-Deye-RS232-Modbus-Reader)), as in the [Deye logger's own firmware](stock-firmware.md#versions).
+- A computer that plays the inverter needs pins 2 and 3 crossed, because logger and USB cable both send on pin 3.
+
 ## Wi-Fi module pins
 Connections were traced with a meter, power off. GPIO numbers and uses come from **code**.
 Pin 1 is by the white dot. The numbering skips the two `RX`/`TX` pads on the short side.

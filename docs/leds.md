@@ -6,7 +6,7 @@ Each healthy flash comes from work that was really done, so a logger that hangs 
 
 | LED | Short flashes | Slow blink (1 s on, 1 s off) | Fast blink | Dark |
 |---|---|---|---|---|
-| **NET** | one every 3 s: connected. **Two:** Wi-Fi works, MQTT does not | looking for your Wi-Fi | its own setup network is open | the main program hangs |
+| **NET** | one every 3 s: connected. **Two:** Wi-Fi works, MQTT does not | looking for your Wi-Fi | its own setup network is on | the main program hangs |
 | **COM** | one for each answer of the inverter, so a flicker every 5 to 10 s | - | something answers, but it is not recognised: an unsupported model, or a bad connection | no answer. Normal while the inverter is off, for example at night |
 | **READY** | one every 3 s: the main program is running | the inverter reports a fault (1) | the logger has a problem: safe mode, unexpected flash layout, or the main program hangs (2) | no power, or stuck |
 

@@ -11,6 +11,7 @@
 #include "src/driver/drv_inverter_storage.h"
 #include "gpio_api.h"
 #include "rda_sys_wrapper.h"
+#include "rda59xx_daemon.h"
 #include "lsw3.h"
 #include "lsw3_leds.h"
 #include "lsw3_rescue.h"
@@ -40,6 +41,9 @@ static volatile bool g_waitsForWifi;
 void __real_HAL_Run_WDT(void);
 
 // mbed calls this before main(), for board code
+// OpenBeken only knows that it asked for it, not whether the SDK could start it
+static bool IsOwnNetworkOn(void) { return rda59xx_get_wifi_state_ap() == EVENT_AP_STARTED; }
+
 void mbed_main(void)
 {
 	LSW3_Watch_Begin();
@@ -85,7 +89,7 @@ static void LedThread(void* unused)
 			waits++;
 		}
 		const LedInputs in = {
-			.ownNetwork = Main_IsOpenAccessPointMode(),
+			.ownNetwork = IsOwnNetworkOn(),
 			.wifi = Main_HasWiFiConnected(),
 			.mqttWanted = CFG_GetMQTTHost()[0],
 			.mqtt = Main_HasMQTTConnected(),
@@ -140,7 +144,7 @@ static void FollowButton(void)
 		ResetSettings();
 	else
 		CFG_Save_IfThereArePendingChanges();
-	LSW3_Watch_ButtonPressed();
+	LSW3_Watch_NextRestart(RESTART_BUTTON);
 	HAL_RebootModule();
 }
 
@@ -148,7 +152,7 @@ static void FollowButton(void)
 static void FollowRescue(void)
 {
 	static int reachable;
-	reachable = Main_HasWiFiConnected() || Main_IsOpenAccessPointMode() ? reachable + 1 : 0;
+	reachable = Main_HasWiFiConnected() || IsOwnNetworkOn() ? reachable + 1 : 0;
 	if(reachable < RESCUE_PROVEN || reachable % 10)
 		return;
 	const int ret = LSW3_Rescue_Proven();
@@ -210,6 +214,12 @@ int __wrap_HAL_SetupWiFiOpenAccessPoint(const char* ssid)
 	g_waitsForWifi = true;
 	const int result = __real_HAL_SetupWiFiOpenAccessPoint(ssid);
 	g_waitsForWifi = false;
+	// Once only: every restart counts as a failed start of a new version, see lsw3_rescue.h
+	if(!IsOwnNetworkOn() && LSW3_Watch_LastRestart() != RESTART_NETWORK)
+	{
+		LSW3_Watch_NextRestart(RESTART_NETWORK);
+		HAL_RebootModule();
+	}
 	return result;
 }
 

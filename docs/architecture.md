@@ -148,7 +148,7 @@ place where the number is found matters more.
 A closed logger whose new firmware does not start should be repairable over its USB plug. `lsw3_rescue.c` counts the starts of each
 version, before OpenBeken starts:
 
-1. A version is **proven** once it has had Wi-Fi or its own network for 90 s without a break: long enough to update it over the web. After that
+1. A version is **proven** once it has had Wi-Fi or its own network (if the SDK says that it is on) for 90 s without a break: long enough to update it over the web. After that
    nothing is written any more.
 2. After 6 starts that did not get that far, the 7th sets a [marker](stock-firmware.md#hi-flying-menu-opens-over-usb) in the boot settings. OpenBeken's safe
    mode comes earlier, but only for a start that fails within 5 s.

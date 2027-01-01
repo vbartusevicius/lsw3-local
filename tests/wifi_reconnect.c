@@ -9,6 +9,7 @@
 #include <ucontext.h>
 #include "lsw3_button.h"
 #include "lsw3_leds.h"
+#include "lsw3_restart.h"
 #include "lsw3_wifi_wait.h"
 
 typedef uint8_t byte;
@@ -75,7 +76,10 @@ static const char* CFG_GetWiFiSSID(void) { return "net"; }
 static const char* CFG_GetMQTTHost(void) { return ""; }
 static int OTA_GetProgress(void) { return -1; }
 static void HAL_RebootModule(void) { restartsAsked++; }
-static bool ownNetwork;
+static bool ownNetwork;	// what OpenBeken believes
+enum { EVENT_AP_STARTED = 0x10, EVENT_AP_START_FAIL };
+static uint32_t apState = EVENT_AP_START_FAIL;	// what the SDK knows
+static uint32_t rda59xx_get_wifi_state_ap(void) { return apState; }
 static int Main_IsOpenAccessPointMode(void) { return ownNetwork; }
 static int Main_HasWiFiConnected(void) { return hasWifi; }
 static int Main_HasMQTTConnected(void) { return 0; }
@@ -95,7 +99,9 @@ static void LSW3_SpiFlash_Init(void) { }
 static void LSW3_Threads_Clean(void) { }
 static void LSW3_Watch_Begin(void) { }
 static void LSW3_Watch_Start(void) { }
-static void LSW3_Watch_ButtonPressed(void) { }
+static RestartCause lastRestart = RESTART_POWER, nextRestart = RESTART_ASKED;
+static void LSW3_Watch_NextRestart(RestartCause cause) { nextRestart = cause; }
+static RestartCause LSW3_Watch_LastRestart(void) { return lastRestart; }
 static void LSW3_Watch_Report(const char* version) { (void)version; }
 static void LSW3_Watch_Beat(uint32_t seconds, uint32_t time, uint32_t heap) { (void)seconds; (void)time; (void)heap; }
 static void DRV_StartDriver(const char* name) { (void)name; }
@@ -140,7 +146,14 @@ void __real_HAL_ConnectToWiFi(const char* ssid, const char* key, obkStaticIP_t* 
 	}
 }
 void __real_HAL_DisconnectFromWifi(void) { if(router.hangs) pass(Never); hasWifi = false; }
-int __real_HAL_SetupWiFiOpenAccessPoint(const char* ssid) { (void)ssid; pass(6000); return 7; }
+static bool apWorks = true;
+int __real_HAL_SetupWiFiOpenAccessPoint(const char* ssid)
+{
+	(void)ssid;
+	pass(6000);
+	apState = apWorks ? EVENT_AP_STARTED : EVENT_AP_START_FAIL;
+	return 7;
+}
 
 // OpenBeken: a round each second, and another try 60 s after one that failed
 static void run(Router with, uint32_t seconds, bool wrapped)
@@ -188,7 +201,9 @@ int main(void)
 	run(good, 85, true); CHECK(!provenAt);
 	run(good, 130, true); CHECK(provenAt >= 90000);
 	run(gone, 3600, true); CHECK(!provenAt);
-	ownNetwork = true; run(gone, 3600, true); CHECK(provenAt >= 90000); ownNetwork = false;
+	ownNetwork = true; run(gone, 3600, true); CHECK(!provenAt);	// OpenBeken believes it is on, the SDK could not start it
+	apState = EVENT_AP_STARTED; run(gone, 3600, true); CHECK(provenAt >= 90000);
+	ownNetwork = false; apState = EVENT_AP_START_FAIL;
 	// The SDK hangs for good: still a restart, by the chip's own watchdog
 	run(hangs, 3600, true); CHECK(restartedAt > 120000 && restartedAt - flipped < ExternalLimit);
 	// The other calls that wait
@@ -196,5 +211,10 @@ int main(void)
 	CHECK(__wrap_HAL_SetupWiFiOpenAccessPoint("own") == 7 && !g_waitsForWifi);
 	router = hangs; __wrap_HAL_DisconnectFromWifi(); CHECK(restartedAt - flipped > 120000);
 	CHECK(!restartsAsked);	// nobody touched the button
+	// Its own network does not start: one restart, and no second one if that did not help
+	apWorks = false; run(good, 10, true);
+	CHECK(__wrap_HAL_SetupWiFiOpenAccessPoint("own") == 7 && restartsAsked == 1 && nextRestart == RESTART_NETWORK);
+	lastRestart = RESTART_NETWORK;
+	CHECK(__wrap_HAL_SetupWiFiOpenAccessPoint("own") == 7 && restartsAsked == 1);
 	return bad;
 }

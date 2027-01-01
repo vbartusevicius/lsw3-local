@@ -35,6 +35,7 @@ const char* LSW3_Restart_Name(RestartCause cause)
 	{
 		case RESTART_ASKED: return "asked";
 		case RESTART_BUTTON: return "button";
+		case RESTART_NETWORK: return "network";
 		case RESTART_CRASH: return "crash";
 		case RESTART_HALTED: return "halted";
 		case RESTART_STUCK: return "stuck";
@@ -73,7 +74,7 @@ size_t LSW3_Restart_Line(const RestartRecord* record, const char* version, char*
 		if(cause == RESTART_NOTHING || cause == RESTART_STUCK)
 			ADD(" after %u ms, last at %x from %x thread %x", (unsigned)record->late, (unsigned)record->lastAt,
 				(unsigned)record->lastFrom, (unsigned)record->lastThread);
-		if(cause > RESTART_BUTTON)
+		if(cause > RESTART_NETWORK)
 		{
 			ADD(" thread %x code %x %x %x trace", (unsigned)record->thread, (unsigned)record->code[0], (unsigned)record->code[1],
 				(unsigned)record->code[2]);

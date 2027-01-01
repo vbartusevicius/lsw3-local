@@ -38,6 +38,10 @@ was done, and when, in the [lab log](lab-log.md).
 9. **First install on an `LSW3_15_FFFF` logger with a USB plug**, a spare one whose owner is ready to open it. Ask for the exact version and a photo of the plug
    first. One with a COM plug needs photos of its board before anything else.
 
+10. **The setup network may not start.** Seen once on the first start of a sealed `LSW3_32U_5406_1.0B` logger ([issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)); the cause is not known. The SDK can give up after 6 s,
+    which OpenBeken does not notice. The logger now restarts once then. Only tested with a simulated SDK. Worth offering upstream: `HAL_SetupWiFiOpenAccessPoint` should report it.
+11. **`LSW3_32U_5406` and the DB9 plug:** the serial port, an inverter, going back, and whether the bootloader's rescue works through that plug.
+
 ## Optional, best first
 1. **Try network writes on a real inverter.** The setting is built and tested with a simulated one. Each step needs the owner's go-ahead: write a
    value the inverter already has, then make one real change from Home Assistant, then see that the battery mode goes to "Watch only".

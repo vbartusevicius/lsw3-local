@@ -10,6 +10,7 @@ typedef enum
 	RESTART_NOTHING,	// still running, or it ended without a trace
 	RESTART_ASKED,		// from the web page, a command, or after an update
 	RESTART_BUTTON,
+	RESTART_NETWORK,	// the logger's own network did not start
 	RESTART_CRASH,		// the processor reported a fault
 	RESTART_HALTED,		// the operating system or a library gave up
 	RESTART_STUCK,		// the main program stood still until the watchdog came

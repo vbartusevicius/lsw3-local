@@ -301,6 +301,9 @@ int main()
 		CHECK(line(record).find(t.text) == 0);
 	}
 	CHECK(line(record).find(": asked at 18012345 from 0 [") != std::string::npos);
+	record.cause = RESTART_NETWORK;
+	LSW3_Restart_Seal(&record);
+	CHECK(line(record).find(": network at 18012345 from 0 [") != std::string::npos);
 
 	// The longest there can be
 	memset(&record, 0xFF, sizeof(record));

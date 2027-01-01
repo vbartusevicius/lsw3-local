@@ -23,7 +23,7 @@
 static RestartRecord g_kept __attribute__((section(".kept"), used));
 static RestartRecord g_last;
 typedef char KeptFits[sizeof(RestartRecord) <= 128 ? 1 : -1];	// the place board.mk leaves for it
-static bool g_button;
+static RestartCause g_next = RESTART_ASKED;
 static volatile uint32_t g_ticks, g_beat;
 static P_TCB volatile g_main;
 static char* g_log;
@@ -163,7 +163,8 @@ void LSW3_Watch_Beat(uint32_t seconds, uint32_t time, uint32_t freeMemory)
 	LSW3_Restart_Seal(&g_kept);
 }
 
-void LSW3_Watch_ButtonPressed(void) { g_button = true; }
+void LSW3_Watch_NextRestart(RestartCause cause) { g_next = cause; }
+RestartCause LSW3_Watch_LastRestart(void) { return LSW3_Restart_Cause(&g_last); }
 
 void LSW3_Watch_Report(const char* version)
 {
@@ -223,7 +224,7 @@ void __real_HAL_RebootModule(void);
 
 void __wrap_HAL_RebootModule(void)
 {
-	g_kept.cause = g_button ? RESTART_BUTTON : RESTART_ASKED;
+	g_kept.cause = g_next;
 	g_kept.at = (uint32_t)__builtin_return_address(0);
 	g_kept.from = 0;
 	LSW3_Restart_Seal(&g_kept);

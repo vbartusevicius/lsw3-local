@@ -81,6 +81,9 @@ over TCP, but then the cloud got nothing
   error codes and logging. None has the `AT+YUMV` check. The bootloader of our 1.53 logger installs 1.0.65 in the emulator; whether it starts is not tested.
   A bootloader and a board of such a logger were not seen. An owner on [Elektroda](https://www.elektroda.pl/rtvforum/topic3913618.html) says that 1.0.96 is
   for a logger with a COM (DB9) plug, so the name does not tell which plug it has.
+- **`LSW3_32U_5406_1.0B`**, with a COM (DB9) plug: our `2026.12.29.1909` was installed on a sealed one from its web page, and runs (reported by its owner, [issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)).
+  Its published file, and that of 1.07, have the same format, update address and pin table as 1.53, and use the same serial port, UART1 (**code**).
+  They set 9600 baud for normal work, and 115200 only while they update the inverter itself (**code**). Our firmware tries both. Not yet tried with an inverter.
 - **`AT+YUMV`** exists only in the MQTT line. If it is on, the web page of 1.10 wants the MD5 of everything after the header at byte `0x68` of the
   header, and a version at `0x64` that is not older than its own. If they are wrong, it restarts without installing. Default settings turn it
   off (**code**). Our files have no MD5, and neither has the published 1.22 file.

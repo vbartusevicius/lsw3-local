@@ -29,7 +29,7 @@
 
 > [!WARNING]
 > **Early days: do not install this on a logger you need.** It runs on one opened test logger and has read one real
-> inverter, a Sofar HYD three-phase. It has never been tried on a sealed logger. If a build does not start, a
+> inverter, a Sofar HYD three-phase. One owner installed it on a sealed logger, where it runs. If a build does not start, a
 > [rescue over USB](docs/user-guide.md#rescue-over-usb) may help. It worked twice. Otherwise the box has to be opened.
 
 ## Why
@@ -48,14 +48,15 @@ is an ordinary Wi-Fi module that can run other software.
 ## Does it fit my logger?
 All of these must be true:
 
-- It is an **LSW-3 with a USB plug**. The LSW-5 is different hardware.
+- It is an **LSW-3**, best with a USB plug. With a COM (DB9) plug the serial port was not tried yet. The LSW-5 is different hardware.
 - Its status page shows one of these firmware versions:
 
   | Version starts with | Does it fit? |
   |---|---|
   | **`LSW3_15_270A`** | Yes. It runs on a logger that came with 1.53. |
   | **`LSW3_15_MQTT_270A`** | It should, **but nobody has tried it yet**. Its code for updates matches 1.53's; its bootloader was not seen. |
-  | **`LSW3_15_FFFF`** | The software matches, **but nobody has tried it yet**. Only with a USB plug: the board with a COM (DB9) plug was never seen. |
+  | **`LSW3_15_FFFF`** | The software matches, **but nobody has tried it yet**. Only with a USB plug: nobody has tried it with this version and a COM (DB9) plug. |
+  | **`LSW3_32U_5406`** | It installs and runs on one sealed logger with a COM (DB9) plug that came with 1.0B. **No inverter was connected yet.** |
   | anything else | Not checked. Do not install. |
 
 - For the full page and Home Assistant values: a **Sofar G3 / HYD**. Deye three-phase 48 V hybrids should get them too. For
@@ -118,6 +119,8 @@ The `LSW3_15_MQTT_270A_1.10.bin` published there **is not an update file**, and 
 For **`LSW3_15_FFFF`**, take the file with your own version number. Solarman's update server had them in December 2026; the addresses are in
 [this list](https://github.com/dasrecht/deye-firmware/issues/35). The five we looked at are valid update files.
 
+For **`LSW3_32U_5406`**, an owner got `LSW3_32U_5406_1.0B.bin` from Solarman's update server. We do not have it and have not checked it.
+
 <details>
 <summary><strong>The web page does not open any more</strong></summary>
 
@@ -127,7 +130,7 @@ For **`LSW3_15_FFFF`**, take the file with your own version number. Solarman's u
 3. Look at the [lights](docs/leds.md). Fast blinking READY means a problem that the firmware itself has noticed.
 4. If there is no Wi-Fi network and no light flashes within 10 seconds, the firmware does not start. The box has to be opened, and the flash written
    over the [serial header](docs/bench-guide.md#serial-header-needs-the-board-exposed). That needs a backup of the same
-   logger, made before. First try the [rescue over USB](docs/user-guide.md#rescue-over-usb): it worked twice on our test logger. The firmware that fails has to be a version that includes it.
+   logger, made before. First try the [rescue over USB](docs/user-guide.md#rescue-over-usb): it worked twice on our test logger. The firmware that fails has to be a version that includes it. With a COM (DB9) plug this rescue was never tried.
 
 A power cut while installing should not do harm: the bootloader starts again. This was tested for every step, but in an
 emulator only.
@@ -180,7 +183,7 @@ and why the original can come back.
 | | Status |
 |---|---|
 | Install, update and go back over the web | works, on one opened logger |
-| The same on a **sealed** logger | **not tried** |
+| The same on a **sealed** logger | installing worked on one, `LSW3_32U_5406_1.0B` with a COM (DB9) plug. Update and going back **not tried** |
 | Rescue a logger that does not start [over USB](docs/user-guide.md#rescue-over-usb) | worked twice, on the opened logger. On a sealed one **not tried** |
 | Read a real Sofar HYD three-phase | works; the owner compared the values |
 | Home Assistant finds the device | works |
