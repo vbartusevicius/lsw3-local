@@ -11,6 +11,8 @@ from pathlib import Path
 import yaml
 
 OUT = Path(__file__).resolve().parent.parent / "firmware" / "inverter" / "definitions"
+# What we add to a definition, in the same format
+OWN = Path(__file__).resolve().parent / "own_definitions"
 # The second file only adds what the first does not have
 MERGED = {"sofar_g3hyd": "sofar_g3"}
 # ha-solarman reads these as hour * 100 + minute. A real inverter had 0x1700 for 23:00.
@@ -59,6 +61,7 @@ class Pool:
 class Generator:
     def __init__(self):
         self.registers, self.terms, self.choices = Pool(), Pool(), Pool()
+        self.rules, self.kinds = Pool(), Pool()
         self.scales, self.units, self.classes, self.limits = Pool(), Pool(), Pool(), Pool()
         self.scales.add(1.0)
         self.units.add("")
@@ -164,12 +167,16 @@ class Generator:
             known = {r for i, _ in items for r in used_registers(i, 0)}
             extra = yaml.safe_load((path.parent / (MERGED[name] + ".yaml")).read_text())
             items += [(i, extra) for i in self.items(extra) if not used_registers(i, 0) <= known]
+        own = OWN / path.name
+        ours = [(i, data) for i in self.items(yaml.safe_load(own.read_text()))] if own.exists() else []
+        theirs, items = len(items), items + ours
         lists = [i.get("scale") for i, _ in items if isinstance(i.get("scale"), list)]
         lists += [i["registers"] for i, _ in items if i.get("registers") and isinstance(i["registers"][0], list)]
         count = max([len(l) for l in lists], default=1)
         fields, names, needed = [], set(), [set() for _ in range(count)]
-        for item, source in items:
-            field = self.describe(name, item, source, count, needed)
+        added = [set() for _ in range(count)]
+        for n, (item, source) in enumerate(items):
+            field = self.describe(name, item, source, count, needed if n < theirs else added)
             if not field:
                 continue
             if not slug(field["name"]):
@@ -188,7 +195,7 @@ class Generator:
                 title += f", variant {variant + 1}"
             self.definitions.append({
                 "id": re.sub(r"[^a-z0-9]+", "-", name.lower()) + (f"-v{variant + 1}" if variant else ""), "name": title,
-                "fields": fields, "table": name, "terms": [f["terms"][variant] for f in fields], "runs": runs(sorted(needed[variant])),
+                "fields": fields, "table": name, "terms": [f["terms"][variant] for f in fields], "runs": separate_runs(needed[variant], added[variant]),
                 "gap": default.get("min_span", 25), "longest": min(default.get("max_size", 125), 60), "variant": variant, "file": name})
 
     def describe(self, name, item, source, count, needed):
@@ -221,6 +228,11 @@ class Generator:
             needed[variant] |= {(code, r) for r in registers}
         return field and {**field, "terms": terms}
 
+    @staticmethod
+    def kind(f):
+        return ("ReadInput" if f["code"] == 4 else "ReadHolding", f["format"], f["state"], max(len(t) for t in f["terms"] if t),
+                f["unit"], f["class"], f["digits"], f["flags"], f["choices"][1], f["choices"][0], f["divider"])
+
     def write(self, commit):
         c, h = [], []
         text = lambda s: json.dumps(s, ensure_ascii=True).replace("\\u00b0", '\\302\\260').replace("\\u03a9", '\\316\\251')
@@ -240,26 +252,28 @@ class Generator:
         table("char* const", "Classes", [text(r) for r in self.classes.rows], 10)
         table("Limits", "AllLimits", ["{ %s, %s }" % (number(a), number(b)) for a, b in self.limits.rows], 6)
         table("Choice", "Choices", ["{ %du, %s }" % (k & 0xFFFFFFFF, text(v)) for k, v in self.choices.rows], 4)
-        table("Term", "Terms", ["{ %d, %d, Operation::%s, %d, %d, %d, %d, %d, %d, %d }" % (a, b, o, s, f, m & 0xFFFFFFFF, off, d, low, high)
-                                for a, b, o, s, f, m, off, d, low, high in self.terms.rows], 3)
+        table("Term", "Terms", ["{ %d, %d, %d }" % (registers, count, self.rules.add(tuple(rule))) for registers, count, *rule in self.terms.rows], 8)
+        if len(self.rules.rows) > 256:
+            raise SystemExit("more term rules than Term::rule can count")
+        table("TermRule", "TermRules", ["{ Operation::%s, %d, %d, %d, %d, %d, %d, %d }" % (o, s, f, m & 0xFFFFFFFF, off, d, low, high)
+                                        for o, s, f, m, off, d, low, high in self.rules.rows], 3)
         tables = {}
         for n, d in enumerate(self.definitions):
             if d["table"] not in tables:
                 tables[d["table"]] = f"Fields{len(tables)}"
                 c.append(f"// {d['table']}")
-                table("Field", tables[d["table"]], [
-                    "{ %s, FunctionCode::%s, Format::%s, StateClass::%s, %d, %d, %d, %d, %d, %d, %d, %d, %d }" % (
-                        text(f["name"]), "ReadInput" if f["code"] == 4 else "ReadHolding", f["format"], f["state"],
-                        max(len(t) for t in f["terms"] if t), f["unit"], f["class"], f["digits"], f["group"], f["flags"], f["choices"][1],
-                        f["choices"][0], f["divider"]) for f in d["fields"]])
+                table("Field", tables[d["table"]], ["{ %s, %d, %d }" % (text(f["name"]), self.kinds.add(self.kind(f)), f["group"])
+                                                    for f in d["fields"]], 4)
             table("uint16_t", f"Start{n}", [str(self.terms.add_run(t)) if t else "Definition::Missing" for t in d["terms"]], 20)
             table("RegisterRange", f"Runs{n}", ["{ FunctionCode::%s, %d, %d }" % ("ReadInput" if k == 4 else "ReadHolding", a, b)
                                                 for k, a, b in d["runs"]], 4)
+        table("FieldKind", "FieldKinds", ["{ FunctionCode::%s, Format::%s, StateClass::%s, %d, %d, %d, %d, %d, %d, %d, %d }" % k for k in self.kinds.rows], 2)
         table("Definition", "Definitions", ["{ %s, %s, %s, Start%d, Runs%d, %d, %d }" % (text(d["id"]), text(d["name"]), tables[d["table"]], n, n, d["gap"], d["longest"])
                                             for n, d in enumerate(self.definitions)])
         c += ["}", "", "Span<Definition> allDefinitions() { return Definitions; }",
               "const DefinitionTables& definitionTables()", "{",
-              "\tstatic constexpr DefinitionTables tables = { Registers, Scales, Units, Classes, AllLimits, Choices, Terms };",
+              "\tstatic constexpr DefinitionTables tables = {",
+              "\t\tRegisters, Scales, Units, Classes, AllLimits, Choices, Terms, TermRules, FieldKinds", "\t};",
               "\treturn tables;", "}", "", "}"]
         (OUT / "definitions.cpp").write_text("\n".join(c) + "\n")
 
@@ -282,6 +296,11 @@ def runs(needed):
         else:
             joined.append([code, register, 1])
     return joined
+
+
+def separate_runs(needed, added):
+    """Ours stay apart, so that an inverter which refuses them still gives the others."""
+    return sorted(runs(sorted(needed)) + runs(sorted(added - needed)))
 
 
 def main():

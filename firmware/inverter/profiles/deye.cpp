@@ -5,6 +5,7 @@ namespace inverter {
 namespace {
 
 constexpr uint16_t DeviceType = 0;
+constexpr uint16_t Protocol = 2;
 constexpr uint16_t SerialNumber = 3;
 constexpr uint16_t State = 500;
 
@@ -26,7 +27,9 @@ constexpr RegisterRange Fingerprint[] = {
 constexpr Block Blocks[] = {
 	{ { FunctionCode::ReadHolding, 586, 15 }, Period::Fast, 0 },
 	{ { FunctionCode::ReadHolding, 609, 17 }, Period::Fast, 0 },
+	{ { FunctionCode::ReadHolding, 690, 5 }, Period::Fast, 0 },		// high words of the powers, may not exist
 	{ { FunctionCode::ReadHolding, 636, 18 }, Period::Fast, 0 },
+	{ { FunctionCode::ReadHolding, 659, 1 }, Period::Fast, 0 },
 	{ { FunctionCode::ReadHolding, 672, 8 }, Period::Fast, 0 },
 	{ { FunctionCode::ReadHolding, State, 1 }, Period::Slow, 0 },
 	{ { FunctionCode::ReadHolding, 514, 28 }, Period::Slow, 0 },
@@ -51,14 +54,31 @@ bool withNext(const RegisterStore& registers, Register source, int32_t& value)
 	return true;
 }
 
+// Protocol 1.04 added the high words of the powers, far from the low ones. Before that, the low word is the whole number.
+template <uint16_t High>
+bool power32(const RegisterStore& registers, Register source, int32_t& value)
+{
+	constexpr uint16_t FirstWithHighWords = 0x0104;
+	// shortcut: 48 V inverters stay far below this, raise it for a family that does not
+	constexpr int32_t MostWatts = 50000;
+	uint16_t protocol, high, low;
+	if(!registers.get(holding(Protocol), protocol) || protocol < FirstWithHighWords || !registers.get(holding(High), high))
+		return signed16(registers, source, value);
+	if(!registers.get(source, low))
+		return false;
+	value = static_cast<int32_t>(static_cast<uint32_t>(high) << 16 | low);
+	// The words are read one after the other. If the sign changed in between, they do not belong together and are 65,536 off.
+	return (value >= -MostWatts && value <= MostWatts) || signed16(registers, source, value);
+}
+
 // Deye counts discharging and importing as positive, so those get a negative factor
 constexpr Sensor Sensors[] = {
 	{ Metric::PvPower, holding(672), withNext, 1, 0 },
-	{ Metric::LoadPower, holding(653), signed16, 1, 0 },
-	{ Metric::GridPower, holding(625), signed16, -1, 0 },
+	{ Metric::LoadPower, holding(653), power32<659>, 1, 0 },
+	{ Metric::GridPower, holding(625), power32<690>, -1, 0 },
 	{ Metric::BatteryPower, holding(590), signed16, -1, 0 },
 	{ Metric::BatteryCharge, holding(588), unsigned16, 1, 0 },
-	{ Metric::InverterPower, holding(636), signed16, 1, 0 },
+	{ Metric::InverterPower, holding(636), power32<694>, 1, 0 },
 	{ Metric::SolarToday, holding(529), unsigned16, 1, 1 },
 	{ Metric::SolarTotal, holding(534), unsigned32LowFirst, 1, 1 },
 	{ Metric::LoadToday, holding(526), unsigned16, 1, 1 },

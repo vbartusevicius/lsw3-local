@@ -22,10 +22,9 @@ struct Choice
 };
 
 
-struct Term
+// How the words of a term become a number. Few different ones exist, so each is stored once.
+struct TermRule
 {
-	uint16_t registers;		// where they start in the register table, lowest word first
-	uint8_t count;
 	Operation operation;
 	uint8_t scale;
 	uint8_t flags;
@@ -38,9 +37,16 @@ struct Term
 	static constexpr uint8_t Signed = 1, Magnitude = 2, Bit = 4;
 };
 
-struct Field
+struct Term
 {
-	const char* name;
+	uint16_t registers;		// where they start in the register table, lowest word first
+	uint8_t count;
+	uint8_t rule;
+};
+
+// Everything about a field that many others share
+struct FieldKind
+{
 	FunctionCode function;
 	Format format;
 	StateClass stateClass;
@@ -48,13 +54,19 @@ struct Field
 	uint8_t unit;
 	uint8_t deviceClass;
 	uint8_t decimals;
-	uint8_t group;			// solar input or battery pack that may be missing; 0 for none
 	uint8_t flags;
 	uint8_t choiceCount;
 	uint16_t choices;
 	uint16_t divider;		// between hours and minutes
 
 	static constexpr uint8_t NeverNegative = 1, Inverted = 2;
+};
+
+struct Field
+{
+	const char* name;
+	uint16_t kind;
+	uint8_t group;			// solar input or battery pack that may be missing; 0 for none
 };
 
 struct Definition
@@ -79,10 +91,14 @@ struct DefinitionTables
 	const Limits* limits;
 	const Choice* choices;
 	const Term* terms;
+	const TermRule* termRules;
+	const FieldKind* fieldKinds;
 };
 
 Span<Definition> allDefinitions();
 const Definition* findDefinition(const char* id);
 const DefinitionTables& definitionTables();
+inline const TermRule& ruleOf(const Term& term) { return definitionTables().termRules[term.rule]; }
+inline const FieldKind& kindOf(const Field& field) { return definitionTables().fieldKinds[field.kind]; }
 
 }

@@ -43,7 +43,7 @@ version.
 | `power` | the power was off, another firmware ran before, or the button was held for about 5 s |
 | `asked` | the web page, a command or an update asked for it |
 | `button` | the button, held for about 1 s, or for 10 s or more |
-| `network` | its own setup network did not start, so it tried once more with a restart |
+| `network` | its own setup network did not start, so it tried once more with a restart. Only on the first start of a version |
 | `crash` | the processor reported a fault |
 | `halted` | the operating system or a library gave up |
 | `stuck` | the main program stood still for 2 seconds or more, until the watchdog came |

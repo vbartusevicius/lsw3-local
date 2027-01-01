@@ -9,7 +9,7 @@ struct PlannedRead
 	RegisterRange range;
 	Period period;
 	uint8_t shorterCount;
-	bool joined;	// covers gaps with registers nobody asked for
+	bool joined;	// of several runs, and the gaps between them
 };
 
 // Which ranges to read for a profile: its own blocks first, then what its definition needs beyond them

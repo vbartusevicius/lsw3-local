@@ -18,6 +18,7 @@
 typedef struct { uint32_t magic, version, check; } Header;
 
 static bool g_open;		// this version is not proven yet
+static bool g_first;	// and never started before
 
 static uint32_t Address(int page) { return RESCUE_RECORD + page * PAGE; }
 
@@ -56,7 +57,11 @@ static int CountStart(const Header* header)
 		if(ret)
 			return ret;
 		if(!used)
-			return Write(page, header);
+		{
+			const int written = Write(page, header);
+			g_first = !written && page == FIRST_START;
+			return written;
+		}
 	}
 	// In this order: if the power fails in between, it only starts counting again
 	const int ret = Write(ASKED, header);
@@ -68,7 +73,7 @@ int LSW3_Rescue_Begin(const char* version)
 	Header wanted = { MAGIC, LSW3_Crc(0, (const uint8_t*)version, strlen(version)), 0 }, found;
 	wanted.check = LSW3_Crc(0, (const uint8_t*)&wanted, sizeof(wanted) - sizeof(wanted.check));
 	bool asked = false, proven = false, waits = false;
-	g_open = false;
+	g_open = g_first = false;
 	int ret = Read(HEADER, &found);
 	if(ret || (ret = Happened(ASKED, &asked)) || (ret = Happened(PROVEN, &proven)) || (ret = LSW3_BootWaits(&waits)))
 		return ret;
@@ -81,6 +86,8 @@ int LSW3_Rescue_Begin(const char* version)
 		ret = StartOver(&wanted);
 	return ret ? ret : CountStart(&wanted);
 }
+
+bool LSW3_Rescue_IsFirstStart(void) { return g_first; }
 
 int LSW3_Rescue_Proven(void)
 {

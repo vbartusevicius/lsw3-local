@@ -1,0 +1,7 @@
+# Found by the owner of a SUN-5K-SG03LP1, not in a document: https://github.com/eunomiasolar/ESP32-Deye-RS232-Modbus-Reader
+parameters:
+  - group: Live values
+    state_class: measurement
+    items:
+      - {"name": "Battery Voltage From BMS", "rule": 1, "registers": [126], "uom": "V", "class": "voltage", "scale": 0.01}
+      - {"name": "Grid Input Voltage", "rule": 1, "registers": [140], "uom": "V", "class": "voltage", "scale": 0.1}

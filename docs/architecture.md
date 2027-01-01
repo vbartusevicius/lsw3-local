@@ -133,6 +133,9 @@ On the logger's second flash chip, 8 MB, which the bootloader does not know. A d
 | Sofar HYD-ES | serial number at input register `0x2002` starting with `SM1E` or `ZM1E` |
 | Deye string, micro, single-phase and three-phase hybrid, low and high voltage | known device type at `0`, serial number at `3` |
 
+**Deye three-phase** also has 217 values from Deye's own document, V105.4, that ha-solarman does not have: `tools/own_definitions/deye_p3.yaml`, which also says
+what was left out. Registers from 1000 up are not read: V104 and V105 of the document give them different meanings. Nothing was compared with a real Deye yet.
+
 Inverter firmware differs inside a family too. If the inverter refuses a read for details, it is split into smaller ones, and
 only the values of a refused part disappear. A block of common values gets one shorter try, and is dropped after 3 refusals.
 
@@ -148,7 +151,7 @@ place where the number is found matters more.
 A closed logger whose new firmware does not start should be repairable over its USB plug. `lsw3_rescue.c` counts the starts of each
 version, before OpenBeken starts:
 
-1. A version is **proven** once it has had Wi-Fi or its own network (if the SDK says that it is on) for 90 s without a break: long enough to update it over the web. After that
+1. A version is **proven** once it has had Wi-Fi or, as far as OpenBeken knows, its own network for 90 s without a break: long enough to update it over the web. After that
    nothing is written any more.
 2. After 6 starts that did not get that far, the 7th sets a [marker](stock-firmware.md#hi-flying-menu-opens-over-usb) in the boot settings. OpenBeken's safe
    mode comes earlier, but only for a start that fails within 5 s.
@@ -157,8 +160,9 @@ version, before OpenBeken starts:
 A good update never touches the boot settings for this. The record is in the last sector of the staging area, `0x1817F000`, one page for each event.
 
 **It does not help** if the app fails before `mbed_main()`, if it runs well for 90 s and fails later, or for firmware that was not made with this.
-Cutting the power 7 times before a new version is proven counts as failing, too. A version that runs on without any network is not proven, but
-does not restart by itself either.
+Cutting the power 7 times before a new version is proven counts as failing, too, or 6 times if it restarted itself because its own network did not start. A version that runs on without any network is not proven, but
+does not restart by itself either. If its own network does not start, a logger restarts once, and only on the first start of a version: more often could
+lead to the 7th start, which is bad for a logger whose plug no app was ever sent through.
 
 ## Who may ask the web server
 `lsw3_guard.c` judges every request before OpenBeken's web server reads it, through a linker `--wrap` on
@@ -178,7 +182,8 @@ lets `board.mk` choose the headers of every page: no other website may show ours
 all this with real browsers.
 
 ## Add an inverter
-1. Best: add it to ha-solarman, then update the pinned version here. It can then be chosen by hand.
+1. Best: add it to ha-solarman, then update the pinned version here. It can then be chosen by hand. Values that only a maker's own document has go into
+   `tools/own_definitions/`, in the same format and under the same file name.
 2. To recognise it by itself, add a profile with a fingerprint, as in `profiles/sofar_hyd_es.*`, and list it in
    `profiles.cpp`.
 3. To give it common values, add blocks and sensors, as in `profiles/deye.cpp`.

@@ -187,7 +187,7 @@ and why the original can come back.
 | Rescue a logger that does not start [over USB](docs/user-guide.md#rescue-over-usb) | worked twice, on the opened logger. On a sealed one **not tried** |
 | Read a real Sofar HYD three-phase | works; the owner compared the values |
 | Home Assistant finds the device | works |
-| Longest run without a restart | more than 16 hours, on a real Sofar. Days were **not tried** |
+| Longest run without a restart | almost 69 hours, on a real Sofar. Longer was **not tried** |
 | Slow or lost Wi-Fi | with a simulated router only |
 | Saved history | works on the logger's memory chip |
 | Sending what MQTT missed | with a simulated broker only |

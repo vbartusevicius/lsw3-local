@@ -292,6 +292,19 @@ class RescueTest(SimulatedLogger):
         self.run_once(flash)
         self.assertTrue(self.waits(flash))
 
+    def test_only_the_first_start_of_a_version_is_the_first(self):
+        """The board restarts once when its own network fails, and must not use up the starts that are counted here."""
+        flash = logger()
+        for version in ("new", "newer"):
+            self.run_once(flash, version)
+            self.assertTrue(self.updater.is_first_start())
+            for _ in range(STARTS + 2):
+                self.run_once(flash, version)
+                self.assertFalse(self.updater.is_first_start())
+        self.run_once(flash, "good", proven=True)
+        self.run_once(flash, "good")
+        self.assertFalse(self.updater.is_first_start())
+
     def test_leftovers_of_a_big_file_are_no_record(self):
         flash = logger()
         flash[RECORD:RECORD + 0x1000] = bytes(0x1000)

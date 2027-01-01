@@ -40,6 +40,7 @@ public:
 	uint32_t baud = 115200;
 	int garbleNext = 0, dropNext = 0, strayBytes = 0;
 	size_t longest = 60;
+	int refuseFrom = 0x10000;
 	std::vector<Bytes> requests;
 	Bytes nextAnswerInstead;
 
@@ -95,7 +96,7 @@ public:
 		for(int i = 0; i < count; i++)
 		{
 			const auto found = registers.find({ request[1], start + i });
-			if((found == registers.end() && refuseUnknown) || count > longest)
+			if((found == registers.end() && refuseUnknown) || count > longest || start + i >= refuseFrom)
 				return withCrc({ 1, static_cast<uint8_t>(request[1] | 0x80), 2 });
 			const uint16_t value = found == registers.end() ? 0 : found->second;
 			reply.push_back(static_cast<uint8_t>(value >> 8));
@@ -210,6 +211,99 @@ static void detectsDeye()
 	CHECK(bench.has("\"profile\":\"deye-3p-lv\""));
 	CHECK(bench.has("\"battery_power\":500,") && bench.has("\"grid_power\":-700,") && bench.has("\"pv_power\":1750,"));
 	CHECK(bench.has("\"battery_temperature\":23.5") && bench.has("\"charge_total\":6554.1"));
+}
+
+// The high words came with protocol 1.04. Older inverters have something else there, or nothing.
+static void readsDeyePowerBeyond16Bits()
+{
+	SimulatedInverter inverter = deye();
+	inverter.set(625, { 40000 });
+	inverter.set(690, { 0 });
+	inverter.set(653, { 45000 });
+	inverter.set(636, { static_cast<uint16_t>(-36000 & 0xFFFF) });
+	inverter.set(694, { 0xFFFF });
+	Bench bench(inverter);
+	bench.run(60000);
+	CHECK(bench.has("\"grid_power\":-40000,") && bench.has("\"load_power\":45000,") && bench.has("\"inverter_power\":-36000"));
+
+	// The sign changed between the reads of the two words
+	SimulatedInverter turning = deye();
+	turning.set(625, { 0xFFFB });
+	turning.set(690, { 0 });
+	turning.set(636, { 5 });
+	turning.set(694, { 0xFFFF });
+	Bench turningBench(turning);
+	turningBench.run(60000);
+	CHECK(turningBench.has("\"grid_power\":5,") && turningBench.has("\"inverter_power\":5,"));
+
+	SimulatedInverter old = deye();
+	old.set(2, { 0x0103 });
+	old.set(625, { static_cast<uint16_t>(-700 & 0xFFFF) });
+	Bench oldBench(old);
+	oldBench.run(60000);
+	CHECK(oldBench.has("\"grid_power\":700,"));
+
+	SimulatedInverter refuses = deye();
+	refuses.set(653, { 420 });
+	refuses.refuseFrom = 690;
+	Bench refusing(refuses);
+	refusing.run(60000);
+	CHECK(refusing.has("\"pv_power\":1750,") && refusing.has("\"grid_power\":-700,") && refusing.has("\"load_power\":420,"));
+}
+
+static std::string detail(const Monitor& monitor, const char* name)
+{
+	char buffer[200];
+	for(size_t i = 0; i < monitor.details().count(); i++)
+	{
+		Text out(buffer, sizeof(buffer));
+		if(!strcmp(monitor.details().field(i).name, name))
+			return monitor.details().writeValue(i, monitor.registers(), out) ? buffer : "unknown";
+	}
+	return "no such value";
+}
+
+static void readsOurOwnDeyeValues()
+{
+	SimulatedInverter inverter = deye();
+	inverter.set(24, { 2 });
+	inverter.set(78, { static_cast<uint16_t>(-105 & 0xFFFF) });
+	inverter.set(228, { 0xC002 });
+	inverter.set(336, { 0x0501 | 1 << 1 });
+	inverter.set(344, { 0 });
+	inverter.set(354, { 2530 });
+	inverter.set(504, { 1, 1 });
+	inverter.set(589, { 64 });
+	inverter.set(593, { 5310, 250, static_cast<uint16_t>(-1300 & 0xFFFF), 1180 });
+	inverter.set(710, { static_cast<uint16_t>(-12 & 0xFFFF) });
+	Bench bench(inverter);
+	bench.run(200000);
+	const struct { const char* name; const char* value; } expected[] = {
+		{ "Battery Inputs", "2" }, { "Reactive Power Regulation", "-10.5" }, { "Remote Access", "Enabled" }, { "Time Sync", "Disabled" },
+		{ "Parallel Role", "Master" }, { "Parallel Phase", "B" }, { "Parallel Address", "1" }, { "Grid Measured By", "CT" },
+		{ "Overvoltage Trip 1", "253" }, { "Total Grid-side Energy", "6553.7" }, { "Battery Input 2 SOC", "64" },
+		{ "Battery Input 2 Voltage", "53.1" }, { "Battery Input 2 Current", "2.5" }, { "Battery Input 2 Power", "-1300" },
+		{ "Battery Input 2 Temperature", "18" }, { "Grid L1 Reactive Power", "-120" },
+	};
+	for(const auto& value : expected)
+	{
+		const std::string found = detail(bench.monitor, value.name);
+		if(found != value.value)
+			printf("%s is %s\n", value.name, found.c_str());
+		CHECK(found == value.value);
+	}
+	SimulatedInverter single = deye();
+	Bench one(single);
+	one.run(200000);
+	CHECK(detail(one.monitor, "Battery Input 2 SOC") == "unknown");
+
+	// An older inverter refuses our registers. The ones ha-solarman reads next to them still arrive.
+	SimulatedInverter older = deye();
+	older.set(680, { 3105 });
+	older.refuseFrom = 690;
+	Bench olderBench(older);
+	olderBench.run(200000);
+	CHECK(detail(olderBench.monitor, "PV3 Voltage") == "310.5");
 }
 
 static void unknownInverterIsNotGuessed()
@@ -464,6 +558,7 @@ static void everyFamilyCanBeRead()
 			bench.monitor.choose(profile, bench.now);
 			bench.run(150000);
 			CHECK(bench.monitor.link() == Link::Online);
+			CHECK(entityCount(bench.monitor) <= MaxEntities);
 			size_t values = 0;
 			for(size_t m = 0; m < detailMessages(bench.monitor); m++)
 			{
@@ -1081,6 +1176,8 @@ int main()
 	detectsSofarAndReadsIt();
 	onlyEverReads();
 	detectsDeye();
+	readsDeyePowerBeyond16Bits();
+	readsOurOwnDeyeValues();
 	unknownInverterIsNotGuessed();
 	ambiguousInverterIsNotGuessed();
 	ownerCanChoose();

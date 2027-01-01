@@ -9,7 +9,7 @@ namespace inverter {
 // Writes the value as people read it. False while it is unknown or outside its limits.
 bool writeField(const Definition& definition, size_t index, const RegisterStore& registers, Text& out);
 // Numbers go into JSON as they are, everything else in quotes
-inline bool isNumber(const Field& field) { return field.format == Format::Number; }
+inline bool isNumber(const Field& field) { return kindOf(field).format == Format::Number; }
 
 const char* unitOf(const Field& field);
 const char* deviceClassOf(const Field& field);

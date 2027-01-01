@@ -28,6 +28,9 @@ class Updater:
         """What the firmware does first at every start, after start()."""
         return self.lib.LSW3_Rescue_Begin(version.encode())
 
+    def is_first_start(self):
+        return bool(self.lib.LSW3_Rescue_IsFirstStart() & 0xFF)
+
     def proven(self):
         return self.lib.LSW3_Rescue_Proven()
 

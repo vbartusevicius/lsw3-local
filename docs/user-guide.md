@@ -68,7 +68,7 @@ you see the progress in %. If it stands still for up to 3 minutes, the program i
 
 **Tried so far:** twice, from a Mac, on one opened logger, once after unplugging it halfway. Linux and Windows were only tested without a logger.
 
-**To avoid all this:** after an update, leave the logger powered until its web page has been there for 2 minutes. Losing power 7 times before that looks like a firmware that does not start.
+**To avoid all this:** after an update, leave the logger powered until its web page has been there for 2 minutes. Losing power 6 or 7 times before that looks like a firmware that does not start.
 
 ## Read the values
 
@@ -99,7 +99,7 @@ The logger saves everything it reads on its own memory chip, so the chart surviv
 | the lines of the chart | every 5 minutes | about 180 days. The page shows the last 24 hours |
 | all values | every 5 minutes; every minute while MQTT is away | about 32 days, or 6 days of a broker that is away |
 
-Then the oldest is overwritten. Inverters with more values are kept for a shorter time: a Deye three-phase about 5 days.
+Then the oldest is overwritten. Inverters with more values are kept for a shorter time: a Deye three-phase about 4 days.
 
 - **When MQTT comes back, what it missed is sent with the time it was measured**, on [topics of its
   own](interfaces.md#what-mqtt-missed), a few messages a second. Home Assistant does not put these into its history by

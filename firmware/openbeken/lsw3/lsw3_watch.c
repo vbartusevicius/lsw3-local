@@ -164,7 +164,6 @@ void LSW3_Watch_Beat(uint32_t seconds, uint32_t time, uint32_t freeMemory)
 }
 
 void LSW3_Watch_NextRestart(RestartCause cause) { g_next = cause; }
-RestartCause LSW3_Watch_LastRestart(void) { return LSW3_Restart_Cause(&g_last); }
 
 void LSW3_Watch_Report(const char* version)
 {

@@ -76,7 +76,7 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 4. Never write below `0x1800C000`, except the update request and the marker to wait for an app over USB, both in the boot settings at
    `0x18004000` and only through `ChangeBootConfig`.
 5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 508 KB. On
-   2026-12-29: 789 KB and 414 KB, so only 11 KB are left for the app.
+   2027-01-01: 729 KB and 417 KB, so 71 KB are left for the app.
 6. **While an app arrives over USB, the PC must not fall silent.** With power on, the bootloader then starts the unfinished app, for good.
    Unplugging is safe. Never set the marker anywhere but in `lsw3_rescue.c`.
 7. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
@@ -104,8 +104,8 @@ battery control commands. They match text only: the rules below still count.
 Skills: `verify`, `add-inverter`, `update-openbeken`. Only the owner starts `/deploy`.
 
 ## Code
-- `firmware/inverter/definitions/definitions.cpp` is generated. Change `tools/gen_definitions.py` or the pinned version in
-  `tools/update_definitions.sh`, and run that script: it must report "0 differences".
+- `firmware/inverter/definitions/definitions.cpp` is generated. Change `tools/gen_definitions.py`, our additions in `tools/own_definitions/`, or the pinned
+  version in `tools/update_definitions.sh`, and run that script: it must report "0 differences".
 - Inverter knowledge goes into one `Profile` class. If supporting an inverter needs a change anywhere else, the design is
   wrong: fix that first.
 - The library is C++14 without exceptions, allocation or OpenBeken headers. Use `enum class` and small types, not bare

@@ -48,6 +48,8 @@ bool writeDetailNamed(const Monitor& monitor, const char* part, Text& out);
 
 // Home Assistant entities of the current inverter: its values, calculated values, texts and yes/no states, then the details
 size_t entityCount(const Monitor& monitor);
+// For which there is a place to remember that Home Assistant knows them
+constexpr size_t MaxEntities = 1024;
 // "sensor" or "binary_sensor"
 const char* entityComponent(const Monitor& monitor, size_t index);
 void writeEntityKey(const Monitor& monitor, size_t index, Text& out);

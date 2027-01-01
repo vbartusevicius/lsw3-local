@@ -20,12 +20,12 @@ const Term& termOf(const Definition& definition, size_t index, uint8_t number)
 
 uint8_t termsOf(const Definition& definition, size_t index)
 {
-	return definition.terms[index] == Definition::Missing ? 0 : definition.fields[index].termCount;
+	return definition.terms[index] == Definition::Missing ? 0 : kindOf(definition.fields[index]).termCount;
 }
 
 Register registerOf(const Field& field, const Term& term, uint8_t number)
 {
-	return { field.function, definitionTables().registers[term.registers + number] };
+	return { kindOf(field).function, definitionTables().registers[term.registers + number] };
 }
 
 bool combine(const Field& field, const Term& term, const RegisterStore& registers, uint64_t& value)
@@ -46,9 +46,9 @@ double withSign(uint64_t raw, const Term& term)
 {
 	const unsigned bits = 16u * (term.count < 4 ? term.count : 4u);
 	const uint64_t half = (1ull << (bits - 1)) - 1;
-	if(!(term.flags & Term::Signed) || raw <= half)
+	if(!(ruleOf(term).flags & TermRule::Signed) || raw <= half)
 		return static_cast<double>(raw);
-	if(term.flags & Term::Magnitude)
+	if(ruleOf(term).flags & TermRule::Magnitude)
 		return -static_cast<double>(raw & half);
 	return -static_cast<double>((half * 2 + 1) - raw) - 1;
 }
@@ -68,15 +68,15 @@ bool readTerm(const Field& field, const Term& term, const RegisterStore& registe
 	if(!combine(field, term, registers, raw))
 		return false;
 	value = withSign(raw, term);
-	if(!within(term.range, value))
+	if(!within(ruleOf(term).range, value))
 		return false;
-	if(!(term.flags & Term::Signed) && term.mask != 0xFFFF)
-		value = static_cast<double>(raw & term.mask);
-	if(term.flags & Term::Bit)
+	if(!(ruleOf(term).flags & TermRule::Signed) && ruleOf(term).mask != 0xFFFF)
+		value = static_cast<double>(raw & ruleOf(term).mask);
+	if(ruleOf(term).flags & TermRule::Bit)
 		value = value != 0;
-	value = (value - term.offset) * definitionTables().scales[term.scale];
-	if(term.divide > 1)
-		value = floor(value / term.divide);
+	value = (value - ruleOf(term).offset) * definitionTables().scales[ruleOf(term).scale];
+	if(ruleOf(term).divide > 1)
+		value = floor(value / ruleOf(term).divide);
 	return true;
 }
 
@@ -103,19 +103,19 @@ bool calculate(const Definition& definition, size_t index, const RegisterStore& 
 		double operand, factor;
 		if(!readTerm(field, term, registers, operand))
 			return false;
-		if(i + 1 < count && termOf(definition, index, static_cast<uint8_t>(i + 1)).operation == Operation::Factor)
+		if(i + 1 < count && ruleOf(termOf(definition, index, static_cast<uint8_t>(i + 1))).operation == Operation::Factor)
 		{
 			if(!readTerm(field, termOf(definition, index, ++i), registers, factor))
 				return false;
 			operand *= factor;
 		}
-		apply(term.operation, operand, total);
+		apply(ruleOf(term).operation, operand, total);
 	}
-	if(field.flags & Field::NeverNegative && total < 0)
+	if(kindOf(field).flags & FieldKind::NeverNegative && total < 0)
 		total = 0;
-	if(field.flags & Field::Inverted)
+	if(kindOf(field).flags & FieldKind::Inverted)
 		total = -total;
-	return count > 0 && within(termOf(definition, index, 0).valid, total);
+	return count > 0 && within(ruleOf(termOf(definition, index, 0)).valid, total);
 }
 
 void writeDecimal(Text& out, double value, uint8_t decimals)
@@ -150,12 +150,12 @@ void writeDecimal(Text& out, double value, uint8_t decimals)
 bool writeChoice(const Field& field, const Term& term, const RegisterStore& registers, Text& out)
 {
 	uint64_t raw;
-	if(!combine(field, term, registers, raw) || !within(term.range, static_cast<double>(raw)))
+	if(!combine(field, term, registers, raw) || !within(ruleOf(term).range, static_cast<double>(raw)))
 		return false;
-	if(term.mask != 0xFFFF)
-		raw &= term.mask;
-	const Choice* choices = definitionTables().choices + field.choices;
-	for(uint8_t i = 0; i < field.choiceCount; i++)
+	if(ruleOf(term).mask != 0xFFFF)
+		raw &= ruleOf(term).mask;
+	const Choice* choices = definitionTables().choices + kindOf(field).choices;
+	for(uint8_t i = 0; i < kindOf(field).choiceCount; i++)
 	{
 		if(raw != choices[i].key)
 			continue;
@@ -169,8 +169,8 @@ bool writeChoice(const Field& field, const Term& term, const RegisterStore& regi
 
 const char* textOf(const Field& field, uint32_t key)
 {
-	const Choice* choices = definitionTables().choices + field.choices;
-	for(uint8_t i = 0; i < field.choiceCount; i++)
+	const Choice* choices = definitionTables().choices + kindOf(field).choices;
+	for(uint8_t i = 0; i < kindOf(field).choiceCount; i++)
 		if(choices[i].key == key)
 			return choices[i].text;
 	return nullptr;
@@ -187,7 +187,7 @@ bool writeFlags(const Field& field, const Term& term, const RegisterStore& regis
 	for(unsigned bit = 0; bit < term.count * 16u; bit++)
 	{
 		registers.get(registerOf(field, term, static_cast<uint8_t>(bit / 16)), word);
-		if(!(word & term.mask) || !((word & term.mask) >> bit % 16 & 1))
+		if(!(word & ruleOf(term).mask) || !((word & ruleOf(term).mask) >> bit % 16 & 1))
 			continue;
 		out.add(out.length() > before ? ", " : "");
 		if(const char* text = textOf(field, bit))
@@ -248,8 +248,8 @@ void writeTime(const Field& field, const Words& words, bool hex, Text& out)
 {
 	if(words.count == 1)
 	{
-		out.addFormat(hex ? "%02x:%02x" : "%02u:%02u", static_cast<unsigned>(words.word[0] / field.divider),
-			static_cast<unsigned>(words.word[0] % field.divider));
+		out.addFormat(hex ? "%02x:%02x" : "%02u:%02u", static_cast<unsigned>(words.word[0] / kindOf(field).divider),
+			static_cast<unsigned>(words.word[0] % kindOf(field).divider));
 		return;
 	}
 	for(uint8_t i = 0; i < words.count; i++)
@@ -280,12 +280,12 @@ bool writeField(const Definition& definition, size_t index, const RegisterStore&
 	const Term& term = termOf(definition, index, 0);
 	Words words;
 	double number;
-	switch(field.format)
+	switch(kindOf(field).format)
 	{
 		case Format::Number:
 			if(!calculate(definition, index, registers, number))
 				return false;
-			writeDecimal(out, number, field.decimals);
+			writeDecimal(out, number, kindOf(field).decimals);
 			return true;
 		case Format::Choice:
 			return writeChoice(field, term, registers, out);
@@ -298,7 +298,7 @@ bool writeField(const Definition& definition, size_t index, const RegisterStore&
 	}
 	if(!readWords(field, term, registers, words))
 		return false;
-	switch(field.format)
+	switch(kindOf(field).format)
 	{
 		case Format::Version: writeVersion(words, false, out); break;
 		case Format::VersionHex: writeVersion(words, true, out); break;
@@ -313,13 +313,13 @@ bool writeField(const Definition& definition, size_t index, const RegisterStore&
 
 const char* unitOf(const Field& field)
 {
-	const char* unit = definitionTables().units[field.unit];
+	const char* unit = definitionTables().units[kindOf(field).unit];
 	return unit[0] ? unit : nullptr;
 }
 
 const char* deviceClassOf(const Field& field)
 {
-	const char* name = definitionTables().classes[field.deviceClass];
+	const char* name = definitionTables().classes[kindOf(field).deviceClass];
 	return name[0] ? name : nullptr;
 }
 
@@ -350,7 +350,7 @@ bool startsAt(const Definition& definition, size_t index, Register source)
 		if(address < lowest)
 			lowest = address;
 	}
-	return field.function == source.function && lowest == source.address;
+	return kindOf(field).function == source.function && lowest == source.address;
 }
 
 bool anyRegisterSet(const Definition& definition, size_t index, const RegisterStore& registers)

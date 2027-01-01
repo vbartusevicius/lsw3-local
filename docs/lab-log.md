@@ -248,3 +248,15 @@
   took the whole app in 43.8 s. It ran afterwards with its settings kept.
 - **Back on the real inverter** with `1834`. Recognised within a minute, values add up, no fault. After 6 minutes: no restart, 461 answers and 7 failures, all 7 in the first minute; free memory steady,
   another program reading through the network, battery saver on with 0 writes. This starts the long run in the [plan](plan.md).
+
+## 2027-01-01
+- **Almost 69 hours without a restart** on the real inverter with `2026.12.29.1834`: 248106 s, 303211 answers, 9 failures, 107646 bytes of memory free near the end. Ended
+  by an update, not by a fault.
+- First report from another owner: after installing on a sealed `LSW3_32U_5406_1.0B`, its setup network did not start until the power was cut
+  ([issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)). Cause not known.
+- `2027.01.01.1558` was published with a restart for that, then withdrawn the same day: a safety review found that the restart could use up the starts that
+  lead to the rescue marker. On a logger with a DB9 plug nobody knows the way back from there. It is not known that anyone installed it.
+- **Installed `2027.01.01.1643` on the opened logger**, over the web from `1834`, on the real inverter: the restart now comes only on the first start of a version, and there are more Deye values.
+  Web page back within 40 s, inverter recognised within 25 s of the start, totals as before the update. After 6 minutes: no restart,
+  425 answers and 7 failures, all 7 in the first 25 s. This logger's own network was not needed, and it is not a Deye: both
+  changes are only tested in simulation.

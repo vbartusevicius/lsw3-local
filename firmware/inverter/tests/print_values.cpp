@@ -29,7 +29,7 @@ int main()
 			char buffer[256];
 			Text text(buffer, sizeof(buffer));
 			const bool known = writeField(*definition, i, store, text);
-			printf("%s\t%d\t%s\n", definition->fields[i].name, static_cast<int>(definition->fields[i].format), known ? buffer : "<unknown>");
+			printf("%s\t%d\t%s\n", definition->fields[i].name, static_cast<int>(kindOf(definition->fields[i]).format), known ? buffer : "<unknown>");
 		}
 	}
 	return 0;

@@ -108,7 +108,6 @@ public:
 private:
 	static const int StateSeconds = 10;
 	static const int MissedAtOnce = 4;
-	static const size_t MaxEntities = 768;
 
 	void sendNow(const Monitor& monitor)
 	{

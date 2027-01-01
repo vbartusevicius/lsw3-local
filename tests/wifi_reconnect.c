@@ -93,15 +93,16 @@ static int LSW3_Flash_Init(void) { return LSW3_OK; }
 enum { RESCUE_PROVEN = 90 };
 static int LSW3_Rescue_Begin(const char* version) { (void)version; return LSW3_OK; }
 static uint32_t provenAt;	// 0 = not
+static bool firstStart = true;
+static bool LSW3_Rescue_IsFirstStart(void) { return firstStart; }
 static int LSW3_Rescue_Proven(void) { if(!provenAt) provenAt = now; return LSW3_OK; }
 static const char* LSW3_ErrorText(int error) { (void)error; return ""; }
 static void LSW3_SpiFlash_Init(void) { }
 static void LSW3_Threads_Clean(void) { }
 static void LSW3_Watch_Begin(void) { }
 static void LSW3_Watch_Start(void) { }
-static RestartCause lastRestart = RESTART_POWER, nextRestart = RESTART_ASKED;
+static RestartCause nextRestart = RESTART_ASKED;
 static void LSW3_Watch_NextRestart(RestartCause cause) { nextRestart = cause; }
-static RestartCause LSW3_Watch_LastRestart(void) { return lastRestart; }
 static void LSW3_Watch_Report(const char* version) { (void)version; }
 static void LSW3_Watch_Beat(uint32_t seconds, uint32_t time, uint32_t heap) { (void)seconds; (void)time; (void)heap; }
 static void DRV_StartDriver(const char* name) { (void)name; }
@@ -201,9 +202,9 @@ int main(void)
 	run(good, 85, true); CHECK(!provenAt);
 	run(good, 130, true); CHECK(provenAt >= 90000);
 	run(gone, 3600, true); CHECK(!provenAt);
-	ownNetwork = true; run(gone, 3600, true); CHECK(!provenAt);	// OpenBeken believes it is on, the SDK could not start it
-	apState = EVENT_AP_STARTED; run(gone, 3600, true); CHECK(provenAt >= 90000);
-	ownNetwork = false; apState = EVENT_AP_START_FAIL;
+	// Also when only OpenBeken believes that its own network is on: a logger with a DB9 plug must not end up waiting for an app
+	ownNetwork = true; run(gone, 3600, true); CHECK(provenAt >= 90000);
+	ownNetwork = false;
 	// The SDK hangs for good: still a restart, by the chip's own watchdog
 	run(hangs, 3600, true); CHECK(restartedAt > 120000 && restartedAt - flipped < ExternalLimit);
 	// The other calls that wait
@@ -211,10 +212,10 @@ int main(void)
 	CHECK(__wrap_HAL_SetupWiFiOpenAccessPoint("own") == 7 && !g_waitsForWifi);
 	router = hangs; __wrap_HAL_DisconnectFromWifi(); CHECK(restartedAt - flipped > 120000);
 	CHECK(!restartsAsked);	// nobody touched the button
-	// Its own network does not start: one restart, and no second one if that did not help
+	// Its own network does not start: one restart for each version, whatever the reason of the last one
 	apWorks = false; run(good, 10, true);
 	CHECK(__wrap_HAL_SetupWiFiOpenAccessPoint("own") == 7 && restartsAsked == 1 && nextRestart == RESTART_NETWORK);
-	lastRestart = RESTART_NETWORK;
+	firstStart = false;
 	CHECK(__wrap_HAL_SetupWiFiOpenAccessPoint("own") == 7 && restartsAsked == 1);
 	return bad;
 }

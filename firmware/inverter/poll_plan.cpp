@@ -60,7 +60,7 @@ void PollPlan::addDefinition()
 		if(current.range.count && run.function == current.range.function
 			&& (source.gap < 0 || gap <= static_cast<unsigned>(source.gap)) && endOf(run) - current.range.start <= source.longest)
 		{
-			current.joined = current.joined || gap;
+			current.joined = true;
 			current.range.count = static_cast<uint8_t>(endOf(run) - current.range.start);
 			continue;
 		}
@@ -85,7 +85,7 @@ size_t PollPlan::split(size_t index)
 		if(!added)
 			reads[index] = exact;
 		else if(!add(exact))
-			break;
+			break;	// shortcut: a Deye three-phase that refuses every joined read needs 159, raise MaxReads when one does
 		added++;
 	}
 	return added;

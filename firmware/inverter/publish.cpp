@@ -242,7 +242,7 @@ MetricInfo infoOf(const Monitor& monitor, const Entity& entity)
 		default: break;
 	}
 	const Field& field = monitor.details().field(entity.index);
-	return { nullptr, field.name, unitOf(field), deviceClassOf(field), nameOf(field.stateClass) };
+	return { nullptr, field.name, unitOf(field), deviceClassOf(field), nameOf(kindOf(field).stateClass) };
 }
 
 // As it is called in the state messages

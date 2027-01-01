@@ -8,7 +8,7 @@ was done, and when, in the [lab log](lab-log.md).
 ## Must
 **Each write to a real inverter, and each step on a logger, needs the owner's go-ahead.**
 
-1. **Run for days.** `2026.12.28.1445` ran 60110 s, more than 16 hours, without a restart, through one night. Before the fix it lasted about an hour at
+1. **Run for days.** `2026.12.29.1834` ran 248106 s, almost 69 hours, without a restart, until it was updated. Before the fix it lasted about an hour at
    most. Wanted: a week.
 2. **Survive lost Wi-Fi.** Switch the router off and on, several times. **Seen once:** the SDK took more than 10 s to connect,
    OpenBeken's main program waited for it, and the chip's watchdog restarted the logger. The watchdog is now fed for up to 140 s of such waiting: built,
@@ -39,8 +39,10 @@ was done, and when, in the [lab log](lab-log.md).
    first. One with a COM plug needs photos of its board before anything else.
 
 10. **The setup network may not start.** Seen once on the first start of a sealed `LSW3_32U_5406_1.0B` logger ([issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)); the cause is not known. The SDK can give up after 6 s,
-    which OpenBeken does not notice. The logger now restarts once then. Only tested with a simulated SDK. Worth offering upstream: `HAL_SetupWiFiOpenAccessPoint` should report it.
+    which OpenBeken does not notice. The logger now restarts once then, on the first start of a version only; after that the power has to be cut. Only tested with a simulated SDK. Worth offering upstream: `HAL_SetupWiFiOpenAccessPoint` should report it.
 11. **`LSW3_32U_5406` and the DB9 plug:** the serial port, an inverter, going back, and whether the bootloader's rescue works through that plug.
+12. **Values of a real Deye three-phase.** Do the added ones read right, does `590` include a second battery, and does a large import show above 32.7 kW? Power per phase in
+    the details can be wrong by 65,536 W for up to 30 s when it changes sign, as its two words are read apart.
 
 ## Optional, best first
 1. **Try network writes on a real inverter.** The setting is built and tested with a simulated one. Each step needs the owner's go-ahead: write a

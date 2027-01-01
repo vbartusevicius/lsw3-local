@@ -148,11 +148,12 @@ static void FollowButton(void)
 	HAL_RebootModule();
 }
 
-// An owner has to be able to reach it: a version that only runs, but has no Wi-Fi, is not proven
+// An owner has to be able to reach it: a version that only runs, but has no Wi-Fi, is not proven. For its own network this trusts
+// OpenBeken, which does not notice when it fails to start: on a logger without a USB plug, waiting for an app may be worse.
 static void FollowRescue(void)
 {
 	static int reachable;
-	reachable = Main_HasWiFiConnected() || IsOwnNetworkOn() ? reachable + 1 : 0;
+	reachable = Main_HasWiFiConnected() || Main_IsOpenAccessPointMode() ? reachable + 1 : 0;
 	if(reachable < RESCUE_PROVEN || reachable % 10)
 		return;
 	const int ret = LSW3_Rescue_Proven();
@@ -214,8 +215,8 @@ int __wrap_HAL_SetupWiFiOpenAccessPoint(const char* ssid)
 	g_waitsForWifi = true;
 	const int result = __real_HAL_SetupWiFiOpenAccessPoint(ssid);
 	g_waitsForWifi = false;
-	// Once only: every restart counts as a failed start of a new version, see lsw3_rescue.h
-	if(!IsOwnNetworkOn() && LSW3_Watch_LastRestart() != RESTART_NETWORK)
+	// Once for each version: a restart counts as a failed start, and too many make the logger wait for an app, see lsw3_rescue.h
+	if(!IsOwnNetworkOn() && LSW3_Rescue_IsFirstStart())
 	{
 		LSW3_Watch_NextRestart(RESTART_NETWORK);
 		HAL_RebootModule();

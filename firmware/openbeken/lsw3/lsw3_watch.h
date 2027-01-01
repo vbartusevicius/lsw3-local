@@ -13,8 +13,6 @@ void LSW3_Watch_Start(void);
 void LSW3_Watch_Beat(uint32_t seconds, uint32_t time, uint32_t freeMemory);
 // Why this program restarts the logger next, if it was not just asked to
 void LSW3_Watch_NextRestart(RestartCause cause);
-// Why it started this time
-RestartCause LSW3_Watch_LastRestart(void);
 // Adds the last restart to the file, and keeps the text for the web page. Once, from the main program.
 void LSW3_Watch_Report(const char* version);
 

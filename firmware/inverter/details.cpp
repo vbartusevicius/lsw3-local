@@ -26,7 +26,7 @@ bool Details::isShown(size_t index) const
 	if(field(index).group && !(present >> field(index).group & 1))
 		return false;
 	// Already published under its common name
-	if(field(index).termCount == 1 && isNumber(field(index)))
+	if(kindOf(field(index)).termCount == 1 && isNumber(field(index)))
 		for(const Sensor& sensor : profile->sensors())
 			if(startsAt(*definition, index, sensor.source))
 				return false;
