@@ -28,6 +28,17 @@ RegisterRange Poller::rangeOf(size_t index) const
 	return range;
 }
 
+Millis Poller::periodOf(size_t index) const
+{
+	switch(plan[index].period)
+	{
+		case Period::Fast: return pace.seconds * Millis(1000);
+		case Period::Medium: return MediumPeriod;
+		case Period::Slow: break;
+	}
+	return SlowPeriod;
+}
+
 uint32_t Poller::lateness(size_t index, Millis now) const
 {
 	const Progress& entry = progress[index];
@@ -35,8 +46,8 @@ uint32_t Poller::lateness(size_t index, Millis now) const
 		return 0;
 	if(!entry.asked)
 		return UINT32_MAX;
-	const Period period = plan[index].period;
-	return (now - entry.askedAt) / ((period == Period::Fast ? FastPeriod : period == Period::Medium ? MediumPeriod : SlowPeriod) / 256);
+	const Millis period = periodOf(index), passed = now - entry.askedAt;
+	return passed / period * 256 + passed % period * 256 / period;
 }
 
 // The latest one first, so a long list of details never holds up the power values, or the other way round

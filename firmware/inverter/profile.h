@@ -2,6 +2,7 @@
 
 #include "decode.h"
 #include "definitions/definitions.h"
+#include "field_value.h"
 #include "metric.h"
 #include "sections.h"
 #include "types.h"
@@ -84,6 +85,8 @@ public:
 	virtual bool steersBattery(uint16_t, uint16_t) const { return false; }
 	// False while unknown
 	virtual bool readBattery(const RegisterStore&, BatteryFacts&) const { return false; }
+	// How many it has, if it tells. The registers of others can hold anything.
+	virtual uint8_t solarInputs(const RegisterStore&) const { return MostSolarInputs; }
 
 protected:
 	~Profile() = default;

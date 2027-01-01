@@ -118,10 +118,11 @@ async function sceneChecks(page, scene) {
     await page.evaluate(() => document.querySelectorAll('details.setting').forEach(e => { e.open = true; }));
     for (const [check, what] of await page.evaluate(layoutProblems)) fail(check + ', opened', what);
     const all = await page.evaluate(() => document.getElementById('content').innerText + document.getElementById('b-pill').innerText);
-    for (const part of ['W31 Battery lost', 'Warning', 'No charging allowed', 'Discharge up to 100 A', 'Zero export to load, time of use', '00:00 to 04:00',
+    for (const part of ['W31 Battery lost', 'Warning', 'No charging allowed', 'Discharge up to 100 A', 'Zero export to load, time of use',
       'From the generator', 'Nothing is sold', 'Wind turbine', 'Released']) expect(all.includes(part), 'deye', part);
+    expect((await page.getAttribute('[data-slot="1"]', 'aria-label')).startsWith('00:00 to 04:00, 80 %'), 'deye', 'first slot');
     expect(!all.includes('All good'), 'deye', 'all good in spite of a warning');
-    expect(await page.evaluate(() => !document.getElementById('bat-mode').checkVisibility() && !document.querySelector('.cell-btn')
+    expect(await page.evaluate(() => !document.getElementById('bat-mode').checkVisibility() && !document.querySelector('.cell-btn, .toggle, .mode-card')
       && [...document.querySelectorAll('.setting .allow')].filter(e => e.checkVisibility()).length === 2), 'deye', 'the two drawers with settings offer to turn control on, nothing else');
   }
   if (scene === 'control-off') expect((await page.evaluate(() => document.getElementById('inv-mode-sections').textContent)).includes('Most from the grid5000 W'), 'sections', 'not shown while control is off');
@@ -132,6 +133,8 @@ async function sceneChecks(page, scene) {
 // ---- What the page does. Each starts with its scene freshly opened.
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const field = (page, name) => page.locator(`input[aria-label="${name}"]`);
+const chooseMode = (page, id) => page.click(`#ctrl-inv [data-pick="${id}"]`);
+const chosenMode = page => page.getAttribute('#ctrl-inv [data-pick][aria-pressed="true"]', 'data-pick');
 const apply = '.ctrl-actions .apply';
 const SETTINGS = ['bat-mode', 'inv-mode', 'export'];
 const openAll = page => page.evaluate(ids => ids.forEach(id => { document.getElementById(id).open = true; }), [...SETTINGS, 'logger-sec']);
@@ -180,6 +183,19 @@ const behaviours = {
       await page.waitForTimeout(1000);
       expect(posts.some(p => p.url.endsWith('/solar/model?use=' + id)), 'not sent', id);
     }
+  }],
+
+  pace: ['day', async (page, posts) => {
+    const pressed = () => page.locator('[data-pace][aria-pressed="true"]').textContent();
+    await page.click('#logger-sec > summary');
+    expect(await pressed() === '5 s', 'at first', await pressed());
+    await page.click('[data-pace="1"]');
+    await page.locator('[data-pace="1"][aria-pressed="true"]').waitFor({ timeout: 5000 });
+    expect((await page.textContent('#pace-note')).includes('every second'), 'note', await page.textContent('#pace-note'));
+    let asked = 0;
+    page.on('request', r => { asked += r.url().endsWith('/solar.json'); });
+    await page.waitForTimeout(7000);
+    expect(asked >= 2 && asked <= 4 && posts.length === 1, 'follows it', asked);
   }],
 
   network: ['day', async (page, posts) => {	// what other apps may do
@@ -240,36 +256,53 @@ const behaviours = {
     await page.click('#inv-mode .allow:visible');
     expect(!posts.length, 'sent too early', values(posts));
     await save.click();
-    await cell('slot2_charge').waitFor();
+    await cell('slots_days').waitFor();
     expect(values(posts) === 'control=on' && !await page.locator('#bat-mode, #bat-link').evaluateAll(all => all.some(e => e.checkVisibility())), 'on', values(posts));
     await page.evaluate(() => scrollTo(0, 0));
     for (const [check, what] of await page.evaluate(layoutProblems)) fail(check + ', changeable', what);
-    await cell('slot2_charge').click();
-    const input = page.locator('.ctrl-confirm input');
-    expect(await input.inputValue() === '20' && !await save.isEnabled(), 'at first');
+    const slot = n => page.locator(`[data-slot="${n}"]`), done = count => page.waitForFunction(n => window.posted === n && !(window.S.queue || { list: [] }).list.length
+      && !document.querySelector('.plan-apply') && window.S.control.setting_request !== 'waiting' && !document.querySelector('[data-slot]:disabled'), count, { timeout: 60000 });
+    await page.evaluate(() => { window.posted = 0; const send = window.fetch; window.fetch = (...all) => { if ((all[1] || {}).method === 'POST') window.posted++; return send(...all); }; });
+    await slot(2).click();
+    const input = field(page, 'Battery in slot 2');
+    expect(await input.inputValue() === '20' && !await save.isEnabled() && await slot(2).getAttribute('aria-pressed') === 'true', 'at first');
     await input.fill('101');
-    expect(!await save.isEnabled() && (await page.textContent('.ctrl-confirm .hint')) === '0 to 100 %', 'range');
+    expect(!await save.isEnabled() && (await page.textContent('.ctrl-confirm .invalid .hint')) === '0 to 100 %', 'range');
     await input.fill('35');
+    await field(page, 'Start of slot 2').fill('05:30');
     await page.waitForTimeout(6000);
     expect(await input.inputValue() === '35' && posts.length === 1, 'lost in a poll, or sent too early', values(posts));
+    await page.evaluate(() => scrollTo(0, 0));
+    for (const [check, what] of await page.evaluate(layoutProblems)) fail(check + ', a slot', what);
     await page.screenshot({ path: `${out}/own-settings.png`, fullPage: true });
+    await save.click();	// two settings, one after the other
+    await done(2);
+    await page.locator('[data-slot="2"][aria-label^="05:30 to 08:00, 35 %"]').waitFor({ timeout: 15000 });
+    await slot(6).click();	// the inverter refuses the power
+    await field(page, 'Battery in slot 6').fill('50');
+    await field(page, 'Power in slot 6').fill('1000');
+    expect((await page.textContent('.ctrl-confirm')).includes('Down to'), 'level of a slot that uses the battery');
+    await button(page, 'Charge from the grid').click();
+    expect((await page.textContent('.ctrl-confirm')).includes('Charge to'), 'level of a slot that charges');
     await save.click();
-    await page.getByText('35 %').waitFor({ timeout: 15000 });
+    await page.getByText('The inverter refused it.').waitFor({ timeout: 60000 });
     await cell('slots_days').click();
     await button(page, 'Sa').click();
     await save.click();
     await page.getByText('Mon Tue Wed Thu Fri Sat').waitFor({ timeout: 15000 });
-    await cell('slot2_time').click();
-    await page.locator('.ctrl-confirm input').fill('05:30');
-    await save.click();
-    await page.getByText('05:30 to 08:00').waitFor({ timeout: 15000 });
-    await cell('inverter_mode').click();
+    await cell('gen_shaving').click();	// a switch asks first, too
     await button(page, 'Cancel').click();
-    await cell('inverter_mode').click();
-    await page.selectOption('.ctrl-confirm select', 'Export first');
+    expect(await cell('gen_shaving').getAttribute('aria-checked') === 'false', 'switched without asking');
+    await cell('gen_shaving').click();
     await save.click();
-    await page.locator('#inv-mode').getByText('Export first, time of use').first().waitFor({ timeout: 15000 });
-    expect(values(posts) === 'control=on slot2_charge=35 slots_days=123456 slot2_time=05:30 inverter_mode=Export first', 'sent', values(posts));
+    await page.locator('[data-setting="gen_shaving"][aria-checked="true"]').waitFor({ timeout: 15000 });
+    const mode = name => page.locator(`#inv-mode [data-pick="${name}"]`);
+    expect((await mode('Zero export to CT').textContent()).includes('current sensor'), 'modes are not explained');
+    await page.waitForFunction(() => !document.querySelector('.mode-card:disabled'));
+    await mode('Export first').click();
+    await save.click();
+    await page.locator('#inv-mode-state').getByText('Export first, time of use').waitFor({ timeout: 15000 });
+    expect(values(posts) === 'control=on slot2_time=05:30 slot2_charge=35 slot6_source=Grid slot6_charge=50 slot6_power=1000 slots_days=123456 gen_shaving=On inverter_mode=Export first', 'sent', values(posts));
   }],
 
   stop: ['control-limited', async (page, posts) => {	// for all settings, so it is with the logger
@@ -353,27 +386,27 @@ const behaviours = {
   }],
 
   'inverter-mode': ['control-active-saver', async (page, posts) => {	// asks first; cancelling sends nothing
-    expect(await page.inputValue('#inv-select') === 'passive' && !await page.isEnabled('.mode-apply'), 'at first');
-    await page.selectOption('#inv-select', 'time_of_use');
+    expect(await chosenMode(page) === 'passive' && !await page.isEnabled('.mode-apply'), 'at first');
+    await chooseMode(page, 'time_of_use');
     await page.waitForTimeout(6000);
-    expect(await page.inputValue('#inv-select') === 'time_of_use', 'lost in a poll', await page.inputValue('#inv-select'));
+    expect(await chosenMode(page) === 'time_of_use', 'lost in a poll', await chosenMode(page));
     await page.click('.mode-apply');
     await button(page, 'Cancel').click();
-    expect(!posts.length && !await page.locator('.ctrl-confirm').count(), 'sent too early', values(posts));
+    expect(!posts.length && !await page.locator('#ctrl-inv .ctrl-confirm').count(), 'sent too early', values(posts));
     await page.click('.mode-apply');
-    await page.selectOption('#inv-select', 'timing');	// a question about another mode does not stay
-    expect(!await page.locator('.ctrl-confirm').count(), 'old question');
+    await chooseMode(page, 'timing');	// a question about another mode does not stay
+    expect(!await page.locator('#ctrl-inv .ctrl-confirm').count(), 'old question');
     await page.click('.mode-apply');
     await page.click('.ctrl-confirm button.primary');
     await page.waitForTimeout(1500);
     expect(values(posts) === 'storage_mode=timing' && !await page.isEnabled('.mode-apply'), 'sent', values(posts));
-    const offered = await page.locator('#inv-select option').evaluateAll(all => all.map(o => o.value).join());
+    const offered = await page.locator('#ctrl-inv [data-pick]').evaluateAll(all => all.map(o => o.dataset.pick).join());
     expect(!/off_grid|generator/.test(offered), 'offers what can cut off the house', offered);
   }],
 
   // The limits come first, then the mode that goes by them
   'peak-shaving': ['control-active-saver', async (page, posts) => {
-    await page.selectOption('#inv-select', 'peak_shaving');
+    await chooseMode(page, 'peak_shaving');
     expect(!await page.isEnabled('.mode-apply') && !await page.isEnabled('.plan-apply'), 'at first');
     const buy = field(page, 'Most from the grid'), sell = page.locator('#ctrl-plan input[aria-label="Most to the grid"]');
     await sell.fill('3000');
@@ -384,51 +417,69 @@ const behaviours = {
     await buy.fill('5000');
     await page.waitForTimeout(6000);
     expect(await buy.inputValue() === '5000' && await buy.evaluate(e => e === document.activeElement), 'lost in a poll');
+    expect(!posts.length && (await page.textContent('#plan-bar')).includes('Sells at most 3000 WBuys at most 5000 W'), 'picture, or sent too early', values(posts));
     await page.click('.plan-apply');
-    expect(!posts.length, 'sent too early', values(posts));
-    await page.click('#ctrl-plan .ctrl-confirm button.primary');
-    await page.waitForTimeout(1500);
-    expect(values(posts) === 'peak_shaving=5000 3000' && await page.isEnabled('.mode-apply'), 'sent', values(posts));
+    await page.waitForFunction(() => !document.querySelector('.mode-apply').disabled, null, { timeout: 15000 });
+    expect(values(posts) === 'peak_shaving=5000 3000', 'sent', values(posts));
   }],
 
   timing: ['control-active-saver', async (page, posts) => {
-    await page.selectOption('#inv-select', 'timing');
-    expect(await field(page, 'Charge: From').inputValue() === '00:01' && !await page.isEnabled('.plan-apply'), 'at first');
-    await field(page, 'Charge: From').fill('22:30');
-    await field(page, 'Charge: Until').fill('22:30');
+    const rule = n => page.locator(`#ctrl-plan [data-rule="${n}"]`), ready = () => page.waitForFunction(() => !(window.S.queue || { list: [] }).list.length
+      && !document.querySelector('.plan-apply') && window.S.control.schedule_request !== 'waiting' && !document.querySelector('[data-rule]:disabled'), null, { timeout: 60000 });
+    await chooseMode(page, 'timing');
+    expect((await page.textContent('#ctrl-plan')).includes('3 rules are not read yet') && !await page.locator('.plan-apply').count(), 'at first');
+    await rule(1).click();
+    expect(await field(page, 'Charge from').inputValue() === '00:01' && !await page.isEnabled('.plan-apply'), 'opened');
+    await field(page, 'Charge from').fill('22:30');
+    await field(page, 'Charge until').fill('22:30');
     expect(!await page.isEnabled('.plan-apply'), 'same time');
-    await field(page, 'Charge: Until').fill('06:00');
-    await page.locator('[data-plan="on2"]').getByRole('button', { name: 'Off', exact: true }).click();
+    await field(page, 'Charge until').fill('06:00');
+    await page.getByRole('switch', { name: 'Discharge' }).click();
+    const parts = await page.locator('#plan-bar .day-slot').evaluateAll(all => all.map(e => e.getAttribute('style')).join('|'));
+    expect(parts === 'left:0%;width:25%|left:93.75%;width:6.25%', 'day bar', parts);	// past midnight, and no discharging
+    await page.waitForTimeout(6000);
+    expect(await field(page, 'Charge from').inputValue() === '22:30' && !posts.length, 'lost in a poll, or sent too early', values(posts));
     await page.click('.plan-apply');
-    await page.click('#ctrl-plan .ctrl-confirm button.primary');
-    await page.waitForTimeout(1500);
-    expect(values(posts) === 'timing=0 on 22:30-06:00 1000 off 23:01-23:59 1000', 'sent', values(posts));
-    await page.selectOption('#plan-slot', '2');	// asks before it tells the inverter
-    expect(posts.length === 1, 'slot sent too early');
-    await button(page, 'Cancel').click();
-    expect(await page.inputValue('#plan-slot') === '0', 'cancelled');
-    await page.selectOption('#plan-slot', '2');
-    await page.click('#ctrl-plan .ctrl-confirm button.primary');
-    await page.waitForTimeout(1500);
-    expect(posts.length === 2 && values(posts).endsWith('timing_slot=2') && await field(page, 'Charge: From').inputValue() === '00:00', 'other rule', values(posts));
+    await ready();
+    expect(values(posts) === 'timing=0 on 22:30-06:00 1000 off 23:01-23:59 1000' && !await page.locator('.plan-apply').count(), 'sent', values(posts));
+    await page.click('.read-rules');	// one after the other
+    await page.waitForFunction(() => !document.querySelector('.read-rules') && !document.querySelector('[data-rule]:disabled'), null, { timeout: 60000 });
+    expect(values(posts).endsWith(' timing_slot=1 timing_slot=2 timing_slot=3') && await page.locator('[data-rule]').count() === 4, 'read all', values(posts));
+    await rule(2).click();	// not the one that the inverter shows now
+    await page.getByRole('switch', { name: 'Charge', exact: true }).click();
+    await field(page, 'Charge until').fill('02:00');
+    await field(page, 'Charge with').fill('1500');
+    await page.click('.plan-apply');
+    await page.locator('#ctrl-plan').getByText('Charge 00:00 to 02:00').waitFor({ timeout: 30000 });
+    await ready();
+    expect(values(posts).endsWith(' timing_slot=1 timing=1 on 00:00-02:00 1500 off 00:00-00:00 0') && posts.length === 6, 'another rule', values(posts));
   }],
 
-  'time-of-use': ['control-active-saver', async (page, posts) => {
-    await page.selectOption('#inv-select', 'time_of_use');
+  'rule-changed': ['control-timing', async (page, posts) => {	// on the inverter itself, since the logger saw it: nothing is overwritten
+    await page.locator('[data-rule="2"]').click();
+    await field(page, 'Charge with').fill('1200');
+    await page.evaluate(() => { window.S.plan.line = window.S.rules.timing[1] = window.S.rules.timing[1].replace('2000', '2100'); });
+    await page.click('.plan-apply');
+    await page.getByText('The inverter has something else there by now').waitFor({ timeout: 30000 });
+    expect(values(posts) === 'timing_slot=1', 'sent', values(posts));
+  }],
+
+  'time-of-use': ['control-time-of-use', async (page, posts) => {
     const rule = page.locator('#ctrl-plan');
-    await rule.getByRole('button', { name: 'On', exact: true }).click();
-    await field(page, 'Up to').last().fill('29');
+    expect(await rule.locator('.week .day-bar').count() === 7 && !await page.locator('.read-rules').count(), 'week');
+    expect(await rule.locator('.late').count() === (new Date().getMonth() + new Date().getDate() === 1 ? 0 : 1), 'season');
+    await rule.locator('[data-rule="3"]').click();
+    await field(page, 'Charge to').fill('29');
     expect(!await page.isEnabled('.plan-apply'), 'too low');
-    await rule.locator('input[aria-label="Up to"]').fill('80');
+    await field(page, 'Charge to').fill('90');
     await page.selectOption('select[aria-label="Last day, month"]', '04');
     await field(page, 'Last day, day').fill('31');
     expect(!await page.isEnabled('.plan-apply'), '31 April');
     await field(page, 'Last day, day').fill('5');
-    for (const day of ['Sa', 'Su']) await rule.getByRole('button', { name: day, exact: true }).click();
+    await rule.getByRole('button', { name: 'Sa', exact: true }).click();
     await page.click('.plan-apply');
-    await page.click('#ctrl-plan .ctrl-confirm button.primary');
-    await page.waitForTimeout(1500);
-    expect(values(posts) === 'time_of_use=0 on 00:00-02:00 80 4000 10-01 04-05 12345', 'sent', values(posts));
+    await rule.getByText('up to 90 %').waitFor({ timeout: 15000 });
+    expect(values(posts) === 'time_of_use=2 on 22:30-05:15 90 3500 01-01 04-05 123456', 'sent', values(posts));
   }],
 
   'export-limit': ['control-active-saver', async (page, posts) => {

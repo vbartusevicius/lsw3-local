@@ -19,6 +19,7 @@ static History history;
 Monitor& Inverter_Monitor() { return monitor; }
 History& Inverter_History() { return history; }
 bool Inverter_Choose(const char*) { return false; }
+bool Inverter_SetPace(const char*) { return false; }
 unsigned InverterNetwork_ClientCount(void) { return 0; }
 unsigned InverterNetwork_ReadCount(void) { return 0; }
 bool InverterNetwork_Allow(const char*) { return false; }
@@ -91,7 +92,9 @@ static void nothingWhileOff()
 {
 	run(3600);
 	CHECK(monitor.link() == Link::Online && monitor.writes() == 0);
-	CHECK(published.empty() && subscriptions == 0 && fileWrites == 0 && !fileSystem && !InverterControl_IsOn());
+	// What an earlier run may have left in Home Assistant goes, once
+	CHECK(count("homeassistant/", true) == 32 && published.size() == 32 && subscriptions == 0 && fileWrites == 0 && !fileSystem && !InverterControl_IsOn());
+	published.clear();
 	CHECK(stateHas("\"enabled\":false") && stateHas("\"condition\":\"off\""));
 	mqttConnected = false;
 	run(5);
@@ -105,9 +108,9 @@ static void turnedOn()
 {
 	CHECK(!command("") && !command("control") && !command("control maybe") && !command("nonsense 5") && !command("control  on"));
 	CHECK(command("control on") && InverterControl_IsOn() && !locked);
-	run(20);
+	run(40);
 	CHECK(subscriptions == 1 && subscribed == "logger1/inverter/set/+");
-	CHECK(count("homeassistant/") == 13 && count("logger1/inverter/control") == 1);
+	CHECK(count("homeassistant/") == 32 && count("logger1/inverter/control") == 1);
 	CHECK(count("homeassistant/select/Logger_1_control_battery_mode/config") == 1 && count("homeassistant/number/Logger_1_control_charge_floor/config") == 1);
 	for(const Message& message : published)
 		CHECK(message.retained == (message.topic.find("homeassistant/") == 0) && !message.text.empty());
@@ -117,8 +120,8 @@ static void turnedOn()
 	CHECK(count("logger1/inverter/control") == 10 && count("homeassistant/") == 0 && fileWrites == 1 && monitor.writes() == 0);
 	published.clear();
 	InverterControl_AnnounceAgain();
-	run(20);
-	CHECK(count("homeassistant/") == 13 && subscriptions == 1);
+	run(40);
+	CHECK(count("homeassistant/") == 32 && count("logger1/inverter/rules") == 1 && subscriptions == 1);
 }
 
 static void commandsOverMqtt()
@@ -133,6 +136,8 @@ static void commandsOverMqtt()
 		CHECK(receive("logger1/inverter/set/charge_power", payload) == 1 && stateHas("\"charge_power\":250,"));
 	CHECK(receive("logger1/1/set", "1") == 0 && receive("other/inverter/set/charge_power", "9") == 0);
 	CHECK(!locked);
+	CHECK(receive("logger1/inverter/set/reading_interval", "2") == 1 && monitor.readingPace().seconds == 2 && stateHas("\"reading_interval\":2,"));
+	CHECK(receive("logger1/inverter/set/reading_interval", "3") == 1 && monitor.readingPace().seconds == 2 && command("reading_interval 5"));
 	// In the middle of the driver's own work a command is refused, and nothing hangs
 	CHECK(DRV_Mutex_Take(0));
 	CHECK(!command("charge_power 300") && locked);
@@ -248,6 +253,8 @@ static void schedulesByCommand()
 	CHECK(receive("logger1/inverter/set/timing_slot", "1") == 1);
 	run(60);
 	CHECK(simulated.writes.size() == before + 3 && stateHas("\"timing\":\"1 "));
+	ask(HTTP_GET, "/solar/sections.json", "solar/sections.json", {});	// all rules seen so far, for the page
+	CHECK(answer.find("\"rules\":{\"timing\":[\"0 ") != std::string::npos && answer.find("\",\"1 ") != std::string::npos && answer.find("\"time_of_use\":[\"" + rule + "\",null,") != std::string::npos);
 	scheduleWritesAllowed = false;
 }
 
@@ -266,7 +273,7 @@ static void turnedOff()
 	CHECK(fileWrites == saves + 1 && files["/battery.cfg"].find("1 0 ") == 0);	// at once
 	publishFails = false;
 	run(60);
-	CHECK(count("homeassistant/", true) == 13 && count("homeassistant/") == 13 && count("inverter/control") == 1);
+	CHECK(count("homeassistant/", true) == 32 && count("homeassistant/") == 32 && count("inverter/control") == 1);
 	CHECK(published[0].text.find("\"enabled\":false") != std::string::npos);
 	for(const Message& message : published)
 		CHECK(message.retained == message.text.empty());
@@ -296,7 +303,7 @@ static void settingsOfADeye()
 	const std::vector<std::string> ours = { "Host: 192.168.1.2", "X-Requested-With: solar" };
 	CHECK(command("control off"));
 	run(60);
-	CHECK(sections().find("\"settings\":[]}") != std::string::npos && sections().find("\"state\":\"Passive\"") != std::string::npos);
+	CHECK(sections().find("\"settings\":[],\"rules\":{\"timing\":[") != std::string::npos && sections().find("\"state\":\"Passive\"") != std::string::npos);
 	simulated.registers.clear();
 	simulated.rules.clear();
 	simulated.isDeye = true;
@@ -308,14 +315,17 @@ static void settingsOfADeye()
 	run(120);
 	simulated.on = true;
 	run(180);
-	CHECK(sections().find("[\"Mode\",[\"Zero export to load, time of use\",\"inverter_mode\"]]") != std::string::npos && sections().find("\"settings\":[]}") != std::string::npos);
+	CHECK(sections().find("[\"Mode\",[\"Zero export to load, time of use\",\"inverter_mode\"]]") != std::string::npos && sections().find("\"settings\":[],\"rules\":{\"timing\":[") != std::string::npos);
 	CHECK(post("solar/control?key=slots&value=Off", ours) == 400);
 	published.clear();
 	CHECK(command("control on"));
 	run(60);
-	CHECK(!count("homeassistant/") && count("inverter/control"));
+	CHECK(count("homeassistant/", true) == 0);
+	for(const char* topic : { "number/Logger_1_control_sell_power", "switch/Logger_1_control_slots", "select/Logger_1_control_inverter_mode" })
+		CHECK(count(std::string("homeassistant/") + topic + "/config") == 1);
+	CHECK(!count("_control_battery_mode") && count("inverter/control") && count("logger1/inverter/settings"));
 	CHECK(sections().find("\"settings\":[{\"key\":\"inverter_mode\",\"name\":\"Work mode\",\"kind\":\"choice\",\"value\":\"Zero export to load\",\"options\":[\"Export first\",") != std::string::npos);
-	CHECK(answer.find("\"key\":\"gen_shaving_power\"") != std::string::npos && answer.substr(answer.size() - 3) == "}]}");
+	CHECK(answer.find("\"key\":\"gen_shaving_power\"") != std::string::npos && answer.find("}],\"rules\":{\"timing\":[null,null,null,null],") != std::string::npos && answer.substr(answer.size() - 3) == "]}}");
 	if(getenv("SHOW_JSON"))
 		printf("JSON %s\n", answer.c_str());
 	settingWritesAllowed = true;
@@ -327,6 +337,51 @@ static void settingsOfADeye()
 	CHECK(receive("logger1/inverter/set/slot2_time", "05:30") == 1);
 	run(5);
 	CHECK(simulated.registers[149] == 530 && !command("storage_mode self_use") && !command("sell_power 99999"));
+	// An automation sets a whole slot at once, and each gets its turn
+	for(const auto& item : std::vector<std::pair<std::string, std::string>>{ { "slot1_power", "1000" }, { "slot1_charge", "70" }, { "sell_power", "1" }, { "sell_power", "7000" } })
+		CHECK(receive("logger1/inverter/set/" + item.first, item.second) == 1);
+	published.clear();
+	run(60);
+	CHECK(simulated.registers[154] == 1000 && simulated.registers[166] == 70 && simulated.registers[143] == 7000);
+	bool isTold = false;
+	for(const Message& message : published)
+		isTold = isTold || (message.topic == "logger1/inverter/settings" && message.text.find("\"sell_power\":7000") != std::string::npos);
+	CHECK(isTold);
+	// What builds on a change that failed is not sent
+	simulated.refuseNext = 1;
+	CHECK(receive("logger1/inverter/set/slot3_power", "1300") == 1 && receive("logger1/inverter/set/inverter_mode", "Zero export to CT") == 1);
+	run(60);
+	CHECK(simulated.registers[156] != 1300 && simulated.registers[142] == 0);
+	// Nor when something for the logger itself came in between
+	simulated.refuseNext = 1;
+	CHECK(receive("logger1/inverter/set/slot3_power", "1300") == 1 && receive("logger1/inverter/set/inverter_mode", "Zero export to CT") == 1);
+	CHECK(receive("logger1/inverter/set/reading_interval", "5") == 1);
+	run(60);
+	CHECK(simulated.registers[156] != 1300 && simulated.registers[142] == 0);
+	// The page's order is the latest
+	CHECK(receive("logger1/inverter/set/slot3_power", "1400") == 1 && receive("logger1/inverter/set/sell_power", "5000") == 1);
+	for(int i = 0; i < 60 && !command("sell_power 0"); i++)
+		run(1);
+	run(60);
+	CHECK(simulated.registers[156] == 1400 && simulated.registers[143] == 0);
+	// Nothing comes late when the driver was stopped
+	link = INVERTER_LINK_OFF;
+	CHECK(receive("logger1/inverter/set/sell_power", "9000") == 1);
+	link = INVERTER_LINK_ONLINE;
+	run(60);
+	CHECK(simulated.registers[143] == 0);
+	CHECK(receive("logger1/inverter/set/slot1_power", "1000") == 1 && receive("logger1/inverter/set/slot2_power", "1200") == 1);
+	CHECK(command("control off") && command("control on"));	// before the next second
+	run(60);
+	CHECK(simulated.registers[155] != 1200);
+	const size_t done = simulated.writes.size();
+	CHECK(receive("logger1/inverter/set/slot1_power", "1100") == 1 && receive("logger1/inverter/set/slot2_power", "1200") == 1);
+	published.clear();
+	CHECK(command("control off"));	// what waits is forgotten, and Home Assistant loses all of them
+	run(90);
+	CHECK(simulated.writes.size() <= done + 1 && simulated.registers[155] != 1200 && count("homeassistant/", true) == 35);
+	CHECK(command("control on"));
+	run(20);
 	settingWritesAllowed = false;
 }
 

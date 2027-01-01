@@ -8,7 +8,7 @@ namespace inverter {
 
 bool parseWhole(const char* text, int32_t& number)
 {
-	constexpr size_t MostDigits = 6;
+	constexpr size_t MostDigits = 9;	// always fits the type
 	const bool negative = *text == '-';
 	const char* digits = text + negative;
 	const size_t length = strlen(digits);

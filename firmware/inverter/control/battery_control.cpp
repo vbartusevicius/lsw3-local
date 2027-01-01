@@ -89,6 +89,7 @@ void BatteryControl::adopt(const ControlSettings& settings)
 	saver.settingsChanged();
 	policy.forgetFailures();
 	reason = Reason::None;
+	ordered = !(settings == wanted);	// the same again after a stop is no new order: something may repeat it all the time
 	wanted = settings;
 }
 
@@ -200,6 +201,7 @@ bool BatteryControl::chooseWindow(Millis now)
 		return fixedWindow(wanted, window);
 	if(!policy.isRetrying())	// first the last decision has to arrive
 	{
+		saver.setReadingPeriod(monitor.readingPace().seconds * Millis(1000));
 		saver.watch(wanted, sample(), policy.isInForce(saver.window(wanted)), !turn.budget().leavesRoom(), now);
 	}
 	window = saver.window(wanted);
@@ -238,10 +240,12 @@ bool BatteryControl::findWindow(BatteryWindow& found) const
 
 void BatteryControl::writeIfNeeded(const BatteryWindow& target, Millis now)
 {
+	ordered = ordered && !policy.isInForce(target);
 	const bool idle = wanted.mode == BatteryMode::BatterySaver && saver.isIdle(wanted);
 	if(policy.next(target, idle ? 0 : renewal(), now) != WritePolicy::Step::Go || turn.isOf(WriteTurn::Writer::StorageMode))
 		return;
-	if(!turn.budget().allowsAnother())
+	const WriteTurn::Cause cause = ordered ? WriteTurn::Cause::Owner : WriteTurn::Cause::Logger;
+	if(cause == WriteTurn::Cause::Logger && !turn.budget().allowsAnother())
 	{
 		stop(Reason::TooManyWrites);
 		condition = Condition::Stopped;
@@ -250,8 +254,9 @@ void BatteryControl::writeIfNeeded(const BatteryWindow& target, Millis now)
 	ControlWrite order;
 	if(!ControlWrite::passiveWindow(target.lowest, target.highest, order))
 		return;
-	if(turn.submit(WriteTurn::Writer::Battery, order, now))
+	if(turn.submit(WriteTurn::Writer::Battery, order, cause, now))
 	{
+		ordered = false;
 		lastWrite = WriteState::Waiting;
 		policy.sent(target);
 	}
@@ -298,8 +303,8 @@ ControlReport BatteryControl::report() const
 	report.hasConfirmed = hasConfirmed;
 	report.confirmed = confirmed;
 	report.lastWrite = lastWrite;
-	report.writesLastHour = static_cast<uint32_t>(turn.budget().lastHour());
-	report.writesSinceStart = turn.budget().total();
+	report.writesLastHour = static_cast<uint32_t>(turn.writes().lastHour());
+	report.writesSinceStart = turn.writes().total();
 	return report;
 }
 

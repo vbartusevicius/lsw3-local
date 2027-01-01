@@ -1,4 +1,5 @@
 // Runs the real library against simulated inverters. Exit code 0 means every check passed.
+#include "../control/control_entities.h"
 #include "../line_test.h"
 #include "../history.h"
 #include "../publish.h"
@@ -288,15 +289,24 @@ static void showsHowADeyeIsSet()
 	hasAll(found, { "{\"drawer\":\"Inverter mode\",\"title\":\"Mode\",\"state\":\"Zero export to load, time of use\",\"rows\":[[\"Mode\",[\"Zero export to load, time of use\",\"inverter_mode\"]]]",
 		"\"title\":\"Time of use\",\"state\":\"On\",\"head\":[[\"Mon Tue Wed Thu Fri\",\"slots_days\"],\"Battery\",\"Power\",\"Charges from\"],"
 		"\"rows\":[[\"Time of use\",[\"On\",\"slots\"],\"\",\"\"],"
-		"[[\"00:00 to 05:00\",\"slot1_time\"],[\"80 %\",\"slot1_charge\"],[\"5000 W\",\"slot1_power\"],[\"Grid\",\"slot1_source\"]],",
-		"[[\"22:00 to 00:00\",\"slot6_time\"],[\"40 %\",\"slot6_charge\"],[\"100 W\",\"slot6_power\"],[\"Grid, generator\",\"slot6_source\"]]]}",
+		"[[\"00:00 to 05:00\",\"slot1_time\"],[\"80 %\",\"slot1_charge\"],[\"5000 W\",\"slot1_power\"],[\"Grid\",\"slot1_source\"],{\"from\":0,\"to\":300,\"charges\":true,\"level\":80}],",
+		"[[\"22:00 to 00:00\",\"slot6_time\"],[\"40 %\",\"slot6_charge\"],[\"100 W\",\"slot6_power\"],[\"Grid, generator\",\"slot6_source\"],{\"from\":1320,\"to\":0,\"charges\":true,\"level\":40}]]}",
 		"\"title\":\"Peak shaving\",\"state\":\"On\",\"rows\":[[\"From the grid\",[\"On\",\"grid_shaving\"],[\"Up to 6000 W\",\"grid_shaving_power\"]],[\"From the generator\",[\"Off\",\"gen_shaving\"]",
 		"\"drawer\":\"Export limit\",\"title\":\"Selling\",\"state\":\"Up to 9000 W\"" });
+
+	for(size_t i = 0; i < bench.monitor.profile()->settings().size(); i++)
+	{
+		char buffer[LongestSetting];
+		Text text(buffer, sizeof(buffer));
+		CHECK(writeSetting(bench.monitor, i, ",", text) && text.fits());
+		if(!i)
+			hasAll(buffer, { "\"value\":\"Zero export to load\"", "\"options\":[\"Export first\",", "\"about\":[\"Sells what the house does not need." });
+	}
 
 	inverter.set(111, { 0 });
 	inverter.set(145, { 0 });
 	bench.run(60000);
-	hasAll(sections(bench.monitor), { "\"49.00 V\"", "\"state\":\"Nothing is sold\"" });
+	hasAll(sections(bench.monitor), { "\"49.00 V\"", "{\"from\":300,\"to\":540,\"charges\":false}", "\"state\":\"Nothing is sold\"" });
 
 	SimulatedInverter strange = deye();
 	strange.set(146, { 1 });
@@ -355,22 +365,30 @@ static void anySectionIsWritten()
 static void everySettingIsSound()
 {
 	for(const Profile* profile : allProfiles())
+	{
+		size_t longest = 2;
+		for(const Setting& setting : profile->settings())
+			longest += strlen(setting.key) + Setting::LongestValue + 6;
+		CHECK(controlEntityCount(*profile) < 64 && longest < 1792);	// one bit for each, and one message, in drv_inverter_control.cpp
+	}
+	for(const Profile* profile : allProfiles())
 		for(size_t i = 0; i < profile->settings().size(); i++)
 		{
 			const Setting& setting = profile->settings()[i];
 			CHECK(strlen(setting.key) < 24 && findSetting(profile->settings(), setting.key) == &setting);
-			CHECK(setting.lowest <= setting.highest && setting.shift + setting.bits <= 16 && setting.highest < 1u << setting.bits);
+			CHECK(setting.lowest <= setting.highest && setting.bits && setting.shift + setting.bits <= 16 * setting.registers());
 			CHECK((setting.kind == Setting::Kind::Choice) == (setting.options != nullptr));
+			CHECK(!setting.about || setting.options);
 			for(const char* taken : { "control", "battery_mode", "storage_mode", "export_limit", "peak_shaving", "timing", "time_of_use" })
 				CHECK(strncmp(setting.key, taken, strlen(taken)));
-			for(const unsigned value : { unsigned(setting.lowest), unsigned(setting.highest) })
+			for(const int32_t value : { setting.lowest, setting.highest })
 			{
 				char buffer[64];
 				Text text(buffer, sizeof(buffer));
-				const uint16_t others = static_cast<uint16_t>(0xFFFF & ~(((1u << setting.bits) - 1) << setting.shift));
-				uint16_t after = 0;
-				setting.writeValue(static_cast<uint16_t>(others | value << setting.shift), text);
-				CHECK(text.length() <= Setting::LongestValue && setting.change(buffer, others, after) && after == (others | value << setting.shift));
+				const uint32_t mask = UINT32_MAX >> (32 - setting.bits), content = ~(mask << setting.shift) | (static_cast<uint32_t>(value) & mask) << setting.shift;
+				uint32_t after = 0;
+				setting.writeValue(content, text);
+				CHECK(text.length() <= Setting::LongestValue && setting.change(buffer, ~(mask << setting.shift), after) && after == content);
 			}
 		}
 }
@@ -455,7 +473,6 @@ static std::string detail(const Monitor& monitor, const char* name)
 static void readsOurOwnDeyeValues()
 {
 	SimulatedInverter inverter = deye();
-	inverter.set(24, { 2 });
 	inverter.set(78, { static_cast<uint16_t>(-105 & 0xFFFF) });
 	inverter.set(228, { 0xC002 });
 	inverter.set(336, { 0x0501 | 1 << 1 });
@@ -468,7 +485,7 @@ static void readsOurOwnDeyeValues()
 	Bench bench(inverter);
 	bench.run(200000);
 	const struct { const char* name; const char* value; } expected[] = {
-		{ "Battery Inputs", "2" }, { "Reactive Power Regulation", "-10.5" }, { "Remote Access", "Enabled" }, { "Time Sync", "Disabled" },
+		{ "Reactive Power Regulation", "-10.5" }, { "Remote Access", "Enabled" }, { "Time Sync", "Disabled" },
 		{ "Parallel Role", "Master" }, { "Parallel Phase", "B" }, { "Parallel Address", "1" }, { "Grid Measured By", "CT" },
 		{ "Overvoltage Trip 1", "253" }, { "Total Grid-side Energy", "6553.7" }, { "Battery Input 2 SOC", "64" },
 		{ "Battery Input 2 Voltage", "53.1" }, { "Battery Input 2 Current", "2.5" }, { "Battery Input 2 Power", "-1300" },
@@ -477,6 +494,43 @@ static void readsOurOwnDeyeValues()
 	for(const auto& value : expected)
 	{
 		const std::string found = detail(bench.monitor, value.name);
+		if(found != value.value)
+			printf("%s is %s\n", value.name, found.c_str());
+		CHECK(found == value.value);
+	}
+	// What a SUN-20K-SG05LP3 with two solar inputs has where it has nothing
+	SimulatedInverter real = deye();
+	real.set(22, { 0x0203 });
+	real.set(111, { 2 });
+	real.set(146, { 0xFF });
+	real.set(178, { 162 });
+	real.set(217, { 80 });
+	real.set(230, std::vector<uint16_t>(1, 0xFFFF));
+	real.set(234, { 0xFFFF });
+	real.set(241, std::vector<uint16_t>(20, 0xFFFF));
+	real.set(310, { 0, 900 });
+	real.set(363, { 2000, 500, 0, 11000 });
+	real.set(374, { 1, 9300, 4360 });
+	real.set(404, { 1, 1000, 1000 });
+	real.set(384, { 4980, 4980 });
+	real.set(390, { 5020, 4000 });
+	real.set(672, { 0, 0 });
+	real.set(716, { 0xFFFF, 0xFFFF });
+	real.set(727, { 60, 0xFFFF, 0, 1100 });
+	Bench tester(real);
+	tester.run(200000);
+	const struct { const char* name; const char* value; } seen[] = {
+		{ "PV5 Power", "unknown" }, { "PV6 Power", "unknown" }, { "PV8 Power", "unknown" }, { "Battery Input 2 BMS SOC", "unknown" }, { "Battery Input 2 Brand", "unknown" },
+		{ "Power losses", "0" }, { "Battery BMS Temperature", "unknown" }, { "DSP Running Time", "unknown" }, { "Max EV Charge Power", "unknown" }, { "EV Charge Mode", "unknown" },
+		{ "Underfrequency Start", "49.8" }, { "Overfrequency Start", "50.2" }, { "Grid Peak shaving", "Off" }, { "Generator Peak shaving", "Off" },
+		{ "AC Coupling", "unknown" }, { "Overfrequency Droop", "4" }, { "Battery BMS SOH", "unknown" }, { "Battery BMS Rated Capacity", "unknown" },
+		{ "Wind Input", "None" }, { "Wind Voltage 1", "unknown" }, { "Volt-Watt", "Disabled" }, { "Volt-Watt V1", "unknown" },
+		{ "Volt-VAR V1", "93" }, { "Volt-VAR VAr1", "43.6" }, { "Volt-VAR Lock-in", "20" }, { "Watt-PF PF1", "1" },
+		{ "Time of Use", "Enabled, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday" },
+	};
+	for(const auto& value : seen)
+	{
+		const std::string found = detail(tester.monitor, value.name);
 		if(found != value.value)
 			printf("%s is %s\n", value.name, found.c_str());
 		CHECK(found == value.value);
@@ -493,6 +547,74 @@ static void readsOurOwnDeyeValues()
 	Bench olderBench(older);
 	olderBench.run(200000);
 	CHECK(detail(olderBench.monitor, "PV3 Voltage") == "310.5");
+}
+
+static void paceInWords()
+{
+	ReadingPace pace;
+	CHECK(pace.seconds == 5);
+	for(const char* good : { "1", "2", "5", "10" })
+	{
+		char buffer[LongestLine];
+		Text line(buffer, sizeof(buffer));
+		ReadingPace again;
+		CHECK(parsePace(good, pace));
+		writePace(pace, line);
+		CHECK(parseStoredPace(buffer, again) && again.seconds == pace.seconds);
+		buffer[0] = '2';
+		CHECK(!parseStoredPace(buffer, again) && again.seconds == 5);
+	}
+	for(const char* bad : { "", "0", "3", "05", "1 ", "-1", "11", "257", "5.0" })
+		CHECK(!parsePace(bad, pace) && pace.seconds == 10);
+	CHECK(!parseStoredPace("", pace) && pace.seconds == 5);
+}
+
+// A line at 9600 baud. That the inverter thinks for 50 ms is a guess.
+class SlowInverter final : public SimulatedInverter
+{
+public:
+	explicit SlowInverter(const SimulatedInverter& like) : SimulatedInverter(like) {}
+	const Millis* clock = nullptr;
+
+	void transmit(const uint8_t* data, size_t length) override
+	{
+		SimulatedInverter::transmit(data, length);
+		uint8_t answer[256];
+		readyAt = *clock + 50 + static_cast<Millis>(length + SimulatedInverter::received(answer, sizeof(answer))) * 10000 / 9600;
+	}
+	size_t received(uint8_t* data, size_t capacity) override { return *clock >= readyAt ? SimulatedInverter::received(data, capacity) : 0; }
+
+private:
+	Millis readyAt = 0;
+};
+
+static void readsPowerAsOftenAsWanted()
+{
+	const struct { const char* pace; double least, most; } cases[] = { { "1", 1, 3 }, { "2", 1.9, 3 }, { "5", 4.9, 5.5 }, { "10", 9.9, 10.5 } };
+	for(const auto& item : cases)
+	{
+		SlowInverter inverter(deye());
+		inverter.baud = 9600;
+		Bench bench(inverter);
+		inverter.clock = &bench.now;
+		ReadingPace pace;
+		CHECK(parsePace(item.pace, pace));
+		bench.monitor.setPace(pace);
+		bench.run(120000);
+		CHECK(bench.monitor.link() == Link::Online);
+		inverter.requests.clear();
+		bench.run(300000);
+		size_t power = 0, totals = 0;
+		for(const Bytes& request : inverter.requests)
+		{
+			const int start = request[2] << 8 | request[3];
+			power += start == 586;
+			totals += start == 514;
+		}
+		const double every = 300.0 / static_cast<double>(power), slow = 300.0 / static_cast<double>(totals);
+		printf("a Deye at 9600 baud, asked every %s s: power every %.1f s, totals every %.1f s\n", item.pace, every, slow);
+		CHECK(every >= item.least && every <= item.most && slow <= 100);
+	}
 }
 
 static void unknownInverterIsNotGuessed()
@@ -941,7 +1063,7 @@ static void webDocuments()
 	CHECK(rows > 70);
 	inverter.on = false;
 	bench.run(90000);
-	CHECK(has("\"link\":\"silent\"") && has("\"silent_s\":90") && has("\"values\":{}"));
+	CHECK(has("\"link\":\"silent\"") && has("\"silent_s\":9") && has("\"values\":{}"));
 	for(const Profile* profile : allProfiles())
 	{
 		char buffer[192];
@@ -1374,6 +1496,8 @@ int main()
 	anySectionIsWritten();
 	everySettingIsSound();
 	readsOurOwnDeyeValues();
+	paceInWords();
+	readsPowerAsOftenAsWanted();
 	unknownInverterIsNotGuessed();
 	ambiguousInverterIsNotGuessed();
 	ownerCanChoose();

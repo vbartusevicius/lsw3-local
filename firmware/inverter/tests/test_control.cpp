@@ -4,8 +4,10 @@
 #include "../control/control_entities.h"
 #include "../model_choice.h"
 #include "../profiles/sofar_g3/profile.h"
+#include "../publish.h"
 #include "../web.h"
 #include "simulated_sofar.h"
+#include "invented_brand.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -318,6 +320,24 @@ static void loopSparesWrites()
 	CHECK(look(500, false) == 1000);	// two steps, a minute apart
 }
 
+// With a slow reading interval the values stay longer what they were before the last change
+static void loopWaitsForSlowReadings()
+{
+	const ControlSettings settings = saverOnly();
+	BatterySaver saver;
+	saver.setReadingPeriod(10 * Second);
+	Millis now = 0;
+	const BatterySample before = { true, -2000, 3000, true, 60 };
+	saver.watch(settings, { true, 1000, 0, true, 60 }, true, false, now);
+	CHECK(saver.useOtherWay(settings, now));
+	for(; now < 20 * Second; now += Second)
+		saver.watch(settings, before, true, false, now);
+	CHECK(saver.window(settings) == (BatteryWindow{ 1000, 1000 }));
+	for(; now < 31 * Second; now += Second)
+		saver.watch(settings, before, true, false, now);
+	CHECK(saver.window(settings) == (BatteryWindow{ 0, 0 }));
+}
+
 using Step = WritePolicy::Step;
 
 static void writesOnlyOnChange()
@@ -423,6 +443,15 @@ static void budgetCounts()
 		budget.tick(start + 26 * Hour);
 		CHECK(budget.allowsAnother());
 	}
+}
+
+static void budgetKeepsTheLatest()
+{
+	WriteBudget budget;
+	for(Millis now = 0; now < 40 * Minute; now += Minute)	// by the owner, so more than the limit
+		budget.count(now);
+	budget.tick(Hour + 30 * Minute);
+	CHECK(budget.lastHour() == 9 && budget.total() == 40);
 }
 
 // ---- The whole chain
@@ -1013,7 +1042,7 @@ static void nervousLoopSlowsDown()
 		CHECK(bench.condition() == Condition::Active && bench.control.report().writesLastHour <= 12);
 	}
 	printf("software loop with clouds every other minute: %zu writes in 30 hours\n", bench.writes());
-	CHECK(bench.writes() > 100 && bench.writes() <= 200);
+	CHECK(bench.writes() > 100 && bench.writes() <= 1 + 150 + 6 * 10);	// the owner's, a day, and the hours after it
 }
 
 // Back to the window before, while nobody knows whether the change arrived
@@ -1069,51 +1098,6 @@ static void inverterDisappearsDuringAWrite()
 	CHECK(bench.writes() == 1 && bench.condition() == Condition::Off);
 }
 
-// Something keeps changing the settings, such as a bad automation
-static void tooManyWritesStop()
-{
-	const struct { Millis every; Millis until; Millis window; size_t most; } cases[] = {
-		{ 20 * Second, 3 * Hour, Hour, 20 }, { 5 * Minute, 30 * Hour, 24 * Hour, 200 } };
-	for(const auto& item : cases)
-	{
-		SimulatedInverter inverter = sofar();
-		Bench bench(inverter);
-		bench.run(Minute);
-		bool stopped = false;
-		for(Millis time = 0; time < item.until; time += item.every)
-		{
-			bench.control.apply(charging(bench.control.settings().chargePower == 500 ? 1000 : 500));
-			bench.run(item.every);
-			const ControlReport report = bench.control.report();
-			CHECK(report.writesLastHour <= 20);
-			stopped = stopped || (report.condition == Condition::Stopped && report.reason == Reason::TooManyWrites);
-		}
-		CHECK(stopped);
-		size_t most = 0;
-		for(size_t first = 0, end = 0; end < bench.writes(); end++)
-		{
-			while(inverter.writes[end].at - inverter.writes[first].at + 2 * Second >= item.window)	// some wait longer for their turn
-				first++;
-			most = end - first + 1 > most ? end - first + 1 : most;
-		}
-		CHECK(most == item.most);
-	}
-	SimulatedInverter inverter = sofar();
-	Bench bench(inverter);
-	bench.run(Minute);
-	for(int i = 0; i < 21; i++)
-	{
-		bench.control.apply(charging(100 + i));
-		bench.run(10 * Second);
-	}
-	CHECK(bench.writes() == 20 && bench.condition() == Condition::Stopped);
-	bench.run(5 * Hour);
-	CHECK(bench.writes() == 20 && bench.condition() == Condition::Stopped);	// also when there would be room again
-	bench.control.apply(charging(120));
-	bench.run(Minute);
-	CHECK(bench.writes() == 21 && bench.condition() == Condition::Active);
-}
-
 // The Sofar profile, which also reads the passive timeout
 class SofarWithTimeout final : public Profile
 {
@@ -1144,6 +1128,26 @@ private:
 static const SofarWithTimeout withTimeout;
 static const Profile* const OnlyWithTimeout[] = { &withTimeout };
 
+// What the logger repeats by itself. The first write is the owner's and does not count.
+static void tooManyWritesStop()
+{
+	const struct { uint16_t seconds; Millis until; size_t writes; } cases[] = { { 300, 3 * Hour, 21 }, { 720, 30 * Hour, 201 } };
+	for(const auto& item : cases)
+	{
+		SimulatedInverter inverter = sofar();
+		inverter.set(0x1184, { item.seconds });
+		Bench bench(inverter, 0, OnlyWithTimeout);
+		bench.control.apply(charging(500));
+		bench.run(item.until);
+		CHECK(bench.writes() == item.writes && bench.condition() == Condition::Stopped && bench.control.report().reason == Reason::TooManyWrites);
+		bench.run(5 * Hour);
+		CHECK(bench.writes() == item.writes && bench.condition() == Condition::Stopped);	// also when there would be room again
+		bench.control.apply(charging(120));
+		bench.run(Minute);
+		CHECK(bench.writes() == item.writes + 1 && bench.condition() == Condition::Active);
+	}
+}
+
 static void repeatsWithinThePassiveTimeout()
 {
 	const struct { uint16_t seconds; size_t writes; } cases[] = { { 0, 1 }, { 3600, 9 }, { 21600, 2 } };
@@ -1165,7 +1169,7 @@ static void repeatsWithinThePassiveTimeout()
 	Bench bench(inverter, 0, OnlyWithTimeout);
 	bench.control.apply(settingsFor(BatteryMode::Standby));
 	bench.run(2 * Hour);
-	CHECK(bench.writes() == 20 && bench.control.report().reason == Reason::TooManyWrites);
+	CHECK(bench.writes() == 21 && bench.control.report().reason == Reason::TooManyWrites);	// and the owner's own one
 	// In the loop, 0 W is repeated for ten minutes only
 	SimulatedInverter night = sofar();
 	night.set(0x1184, { 600 });
@@ -1368,12 +1372,98 @@ static std::string reportOf(const Bench& bench)
 	return buffer;
 }
 
+// Checks what Home Assistant is told about each control. Returns their keys
+static std::set<std::string> announcedBy(const Bench& bench, const std::string& topic)
+{
+	const Profile& profile = *bench.monitor.profile();
+	std::set<std::string> keys;
+	for(size_t i = 0; i < controlEntityCount(profile); i++)
+	{
+		char buffer[1792];
+		Text text(buffer, sizeof(buffer));
+		writeControlDiscovery(bench.monitor, i, { "dev1", "My \"solar\"", "base/topic", "1.2.3", "http://192.168.1.2" }, text);
+		const std::string json = buffer, key = controlEntityKey(profile, i), component = controlEntityComponent(profile, i);
+		CHECK(text.fits() && text.length() < 1400 && keys.insert(key).second);
+		CHECK(json.find("\"uniq_id\":\"dev1_control_" + key + "\"") != std::string::npos);
+		const std::string expected = key.find("_rule_") != std::string::npos ? "rules" : component == "sensor" || key == "reading_interval" ? "control" : topic;
+		CHECK(json.find("\"stat_t\":\"~/inverter/" + expected + "\"") != std::string::npos);
+		CHECK((json.find("\"cmd_t\":\"~/inverter/set/" + key + "\"") != std::string::npos) == (component != "sensor"));
+		if(getenv("SHOW_JSON"))
+			printf("JSON %s\n", buffer);
+	}
+	return keys;
+}
+
+// Whatever a profile lets its owner change can be changed from Home Assistant, too
+static void everySettingIsAnnounced()
+{
+	SimulatedInverter inverter = deye();
+	inverter.set(142, { 0, 8000, 0, 1, 0xFF });
+	inverter.set(178, { 0x0030 });
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	bench.run(2 * Minute);
+	const Profile& profile = *bench.monitor.profile();
+	const std::set<std::string> keys = announcedBy(bench, "settings");
+	CHECK(profile.settings().size() == 33 && keys.size() == 35 && keys.count("setting_request") && keys.count("reading_interval"));
+	const std::set<std::string> switches = { "sell_solar", "slots", "grid_shaving", "gen_shaving" }, selects = { "inverter_mode" };
+	for(size_t i = 0; i < profile.settings().size(); i++)
+	{
+		const Setting& setting = profile.settings()[i];
+		const std::string component = controlEntityComponent(profile, i);
+		CHECK(keys.count(setting.key) && (component == "switch") == (switches.count(setting.key) != 0));
+		CHECK(!selects.count(setting.key) || component == "select");
+		CHECK(controlEntityIsKnown(bench.monitor, i) == (std::string(setting.key) != "gen_shaving"));	// its bits say neither on nor off
+	}
+	char buffer[1792];
+	Text text(buffer, sizeof(buffer));
+	writeSettingValues(bench.monitor, text);
+	const std::string values = buffer;
+	CHECK(text.fits() && values.find("{\"inverter_mode\":\"Export first\",") == 0 && values.find(",\"sell_power\":8000,") != std::string::npos);
+	CHECK(values.find("\"slots_days\":\"1234567\"") != std::string::npos && values.find("\"grid_shaving\":\"On\"") != std::string::npos && values.find("gen_shaving\"") == std::string::npos);
+	if(getenv("SHOW_JSON"))
+		printf("JSON %s\n", buffer);
+}
+
+// As a real Sofar did it: the next rule is refused now and then, and shown when asked again
+static void refusedChoiceIsAskedAgain()
+{
+	scheduleWritesAllowed = true;
+	SimulatedInverter inverter = sofar();
+	inverter.refusal = 4;
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	bench.run(Minute);
+	inverter.refuseNext = 2;
+	CHECK(bench.schedule.showTimeOfUse(1));
+	bench.run(30 * Second);
+	CHECK(bench.writes() == 3 && bench.schedule.result() == ChangeResult::Done);
+	inverter.refuseNext = 3;
+	CHECK(bench.schedule.showTimeOfUse(2));
+	bench.run(5 * Minute);
+	CHECK(bench.writes() == 6 && bench.schedule.result() == ChangeResult::Refused && reportOf(bench).find("\"refusal\":4") != std::string::npos);
+	inverter.refuseNext = 1;	// a change is not repeated, unless the inverter was only busy
+	CHECK(bench.schedule.change(PeakShaving{ 4000, 4000 }));
+	bench.run(5 * Minute);
+	CHECK(bench.writes() == 7 && bench.schedule.result() == ChangeResult::Refused);
+	inverter.refusal = 6;
+	inverter.refuseNext = 1;
+	CHECK(bench.schedule.change(PeakShaving{ 4000, 4500 }));
+	bench.run(5 * Minute);
+	CHECK(bench.writes() == 9 && bench.schedule.result() == ChangeResult::Done);
+	CHECK(commandSchedule("peak_shaving_sell", "4700", bench.schedule));
+	bench.run(5 * Minute);
+	PeakShaving limits;
+	CHECK(bench.schedule.stored(limits) && limits.buy == 4000 && limits.sell == 4700 && !commandSchedule("peak_shaving_buy", "99", bench.schedule));
+	scheduleWritesAllowed = false;
+}
+
 static void reportsAreJson()
 {
 	SimulatedInverter inverter = sofar();
 	Bench bench(inverter);
 	CHECK(reportOf(bench) == "{\"enabled\":false,\"mode\":\"monitor\",\"charge_power\":0,\"auto_limit\":16384,\"saver_max_power\":20000,"
-		"\"charge_floor\":60,\"charge_target\":85,\"top_up_power\":2000,\"condition\":\"off\",\"text\":\"Off. A battery window written before "
+		"\"charge_floor\":60,\"charge_target\":85,\"top_up_power\":2000,\"reading_interval\":5,\"condition\":\"off\",\"text\":\"Off. A battery window written before "
 		"stays in force\",\"writes_hour\":0,\"writes\":0}");
 	bench.control.apply(settingsFor(BatteryMode::BatterySaver));
 	bench.run(Minute);
@@ -1402,20 +1492,12 @@ static void reportsAreJson()
 	bench.run(Minute);
 	CHECK(reportOf(bench).find("storage_mode") == std::string::npos);
 
-	std::set<std::string> keys;
-	for(size_t i = 0; i < controlEntityCount(); i++)
-	{
-		char buffer[1792];
-		Text text(buffer, sizeof(buffer));
-		writeControlDiscovery(bench.monitor, i, { "dev1", "My \"solar\"", "base/topic", "1.2.3", "http://192.168.1.2" }, text);
-		const std::string json = buffer, key = controlEntityKey(i), component = controlEntityComponent(i);
-		CHECK(text.fits() && text.length() < 1400 && keys.insert(key).second);
-		CHECK(json.find("\"uniq_id\":\"dev1_control_" + key + "\"") != std::string::npos && json.find("\"stat_t\":\"~/inverter/control\"") != std::string::npos);
-		CHECK((json.find("\"cmd_t\":\"~/inverter/set/" + key + "\"") != std::string::npos) == (component != "sensor"));
-		if(getenv("SHOW_JSON"))
-			printf("JSON %s\n", buffer);
-	}
-	CHECK(keys.size() == 13 && keys.count("export_limit") && keys.count("export_limit_on") && keys.count("strategy") && keys.count("passive_timeout_s") && keys.count("battery_mode") && keys.count("storage_mode") && keys.count("control") && keys.count("top_up_power"));
+	const std::set<std::string> keys = announcedBy(bench, "control");
+	CHECK(keys.size() == 32);
+	for(const char* key : { "export_limit", "export_limit_on", "strategy", "passive_timeout_s", "battery_mode", "storage_mode", "control", "top_up_power", "peak_shaving_buy",
+		"peak_shaving_sell", "timing", "timing_slot", "time_of_use", "time_of_use_slot",
+		"timing_rule_4", "time_of_use_rule_8", "reading_interval" })
+		CHECK(keys.count(key));
 }
 
 static void onlyOwnRequestsCount()
@@ -1639,38 +1721,65 @@ static void storageModeAndWindowTakeTurns()
 	CHECK(bench.condition() == Condition::Active && bench.control.report().lastWrite == WriteState::Confirmed);
 }
 
-static void storageModeSharesTheBudget()
+static void ownersChangesHaveNoLimit()
 {
 	SimulatedInverter inverter = sofar();
 	Bench bench(inverter);
 	bench.control.apply(settingsFor(BatteryMode::Monitor));
 	bench.run(Minute);
-	for(int i = 0; i < 40; i++)
+	for(int i = 1; i <= 41; i++)
 	{
-		bench.storage.request(i % 2 ? StorageMode::Passive : StorageMode::SelfUse);
+		CHECK(bench.storage.request(i % 2 ? StorageMode::SelfUse : StorageMode::Passive));
 		bench.run(Minute);
+		CHECK(bench.writes() == static_cast<size_t>(i) && bench.storage.result() == ChangeResult::Done);
 	}
-	CHECK(bench.storage.request(StorageMode::SelfUse));
-	bench.run(Minute);
-	CHECK(bench.writes() == 10 && bench.storage.result() == ChangeResult::TooManyWrites && bench.control.report().writesLastHour == 10);
 	exportWritesAllowed = true;
 	CHECK(bench.exportLimit.limit(700));
 	bench.run(Minute);
-	CHECK(bench.writes() == 10 && bench.exportLimit.result() == ChangeResult::TooManyWrites);
+	CHECK(bench.writes() == 42 && bench.exportLimit.result() == ChangeResult::Done && bench.control.report().writesLastHour == 20);
 	exportWritesAllowed = false;
 	inverter.set(0x1110, { 3 });
 	bench.run(Minute);
-	for(int watts = 100; watts <= 1100; watts += 100)	// the other half is for the battery
+	for(int watts = 100; watts <= 3000; watts += 100)
 	{
 		bench.control.apply(charging(watts));
 		bench.run(20 * Second);
-		CHECK(bench.writes() == (watts <= 1000 ? 10u + static_cast<size_t>(watts) / 100 : 20u));
+		CHECK(bench.writes() == 42 + static_cast<size_t>(watts) / 100 && bench.condition() == Condition::Active);
 	}
-	CHECK(bench.control.report().reason == Reason::TooManyWrites);
-	bench.run(Hour);
-	CHECK(bench.storage.request(StorageMode::SelfUse));
+}
+
+// Something that sends the same order all the time must not wear out the memory of an inverter that does not do it
+static void repeatedOrdersHaveALimit()
+{
+	constexpr size_t Most = 1 + WriteBudget::MostPerHour, MostSettings = 1 + WriteBudget::MostPerHour / 2;	// the owner's own one, and then the limit
+	settingWritesAllowed = true;
+	SimulatedInverter inverter = deye();
+	inverter.set(142, { 1, 9000 });
+	Bench bench(inverter);
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
 	bench.run(Minute);
-	CHECK(bench.writes() == 21);
+	inverter.refuseAll = true;
+	for(int i = 0; i < 100; i++)
+	{
+		bench.setting.change("sell_power", "100");
+		bench.run(30 * Second);
+	}
+	CHECK(bench.writes() == MostSettings && bench.setting.result() == ChangeResult::Cancelled);
+	inverter.refuseAll = false;
+	CHECK(bench.setting.change("sell_power", "200"));	// another one is the owner's again
+	bench.run(30 * Second);
+	CHECK(bench.writes() == MostSettings + 1 && bench.setting.result() == ChangeResult::Done);
+	settingWritesAllowed = false;
+
+	SimulatedInverter refusing = sofar();
+	refusing.refuseAll = true;
+	Bench battery(refusing);
+	for(int i = 0; i < 100; i++)
+	{
+		battery.control.apply(settingsFor(BatteryMode::Standby));
+		battery.run(30 * Second);
+	}
+	CHECK(battery.writes() == Most && battery.condition() == Condition::Stopped);
 }
 
 // ---- The export limit
@@ -1904,6 +2013,70 @@ static void schedulesOnRequest()
 	inverter.set(0x111C, { 5 });
 	bench.run(Minute);
 	CHECK(!has("\"time_of_use\":") && !has("\"timing\":") && !command("timing", Timing) && !command("time_of_use", TimeOfUse) && bench.writes() == 7);
+	scheduleWritesAllowed = false;
+}
+
+static std::string rulesOf(Bench& bench)
+{
+	char buffer[LongestRules];
+	Text text(buffer, sizeof(buffer));
+	writeRules(bench.schedule, text);
+	CHECK(text.fits());
+	return buffer;
+}
+
+// The page draws all rules, but the inverter shows one at a time
+static void rulesAreRemembered()
+{
+	scheduleWritesAllowed = true;
+	SimulatedInverter inverter = sofar();
+	Bench bench(inverter);
+	const auto command = [&bench](const char* key, const std::string& value) { return commandSchedule(key, value.c_str(), bench.schedule); };
+	CHECK(rulesOf(bench) == "{\"timing\":[null,null,null,null],\"time_of_use\":[null,null,null,null,null,null,null,null]}");
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	bench.run(Minute);
+	const std::string first = std::string("{\"timing\":[\"") + Timing + "\",", empty = " off 00:00-00:00 0 off 00:00-00:00 0\"";
+	CHECK(rulesOf(bench).find(first + "null,null,null]") == 0 && bench.writes() == 0);	// looking alone writes nothing
+
+	for(const char* slot : { "1", "2", "3" })
+	{
+		CHECK(command("timing_slot", slot));
+		bench.run(10 * Second);		// soon enough for somebody who waits
+		CHECK(bench.schedule.result() == ChangeResult::Done);
+	}
+	CHECK(rulesOf(bench).find(first + "\"1" + empty + ",\"2" + empty + ",\"3" + empty + "]") == 0 && bench.writes() == 3);
+
+	// One that could not be saved is not taken for what the inverter goes by
+	inverter.showsUnsaved = true;
+	inverter.saveResult = 0xFFFB;
+	CHECK(command("timing", "3 on 01:00-02:00 500 off 00:00-00:00 0"));
+	bench.run(2 * Minute);
+	CHECK(bench.schedule.result() == ChangeResult::Refused && rulesOf(bench).find("\"3" + empty) != std::string::npos);
+
+	// The longest of each kind
+	for(uint8_t slot = 0; slot < 8; slot++)
+		inverter.rules[{ 0x1120, slot }] = { slot, 0, 0x161E, 0x050F, 100, 0, 20000, 0x0B01, 0x031F, 0x7F, 0, 0, 0, 0, 0, 0 };
+	for(uint8_t slot = 0; slot < 4; slot++)
+		inverter.rules[{ 0x1111, slot }] = { slot, 0, 0x1600, 0x0600, 0x1200, 0x151E, 0, 20000, 0, 20000, 0, 0, 0, 0, 0 };
+	inverter.saveResult = 0;
+	for(int slot = 7; slot >= 0; slot--)
+	{
+		bench.run(Hour);
+		CHECK(command("time_of_use_slot", std::to_string(slot)) && command("timing_slot", std::to_string(slot % 4)) == false);
+		bench.run(Minute);
+		command("timing_slot", std::to_string(slot % 4));
+		bench.run(Minute);
+	}
+	CHECK(rulesOf(bench).find("null") == std::string::npos);
+
+	// Still there in the morning, but not for another inverter
+	inverter.on = false;
+	bench.run(10 * Minute);
+	CHECK(rulesOf(bench).find("null") == std::string::npos);
+	putText(inverter, 0x0445, "SP1TESTFAKE002");
+	inverter.on = true;
+	bench.run(5 * Minute);
+	CHECK(rulesOf(bench).find(",null,null,null]") != std::string::npos);
 	scheduleWritesAllowed = false;
 }
 
@@ -2231,11 +2404,11 @@ static void settingsOfADeyeAreChanged()
 	inverter.loseReplies = 1;
 	CHECK(change("sell_power", "300") && inverter.registers[143] == 300);
 
-	// More than twenty in an hour
+	// As often as the owner wants
+	const size_t unlimited = bench.writes();
 	for(int watts = 1000; watts < 1030; watts++)
-		change("sell_power", std::to_string(watts).c_str());
-	CHECK(bench.writes() == WriteBudget::MostPerHour - WriteBudget::KeptForSwitches && bench.setting.result() == ChangeResult::TooManyWrites);
-	CHECK(change("slots", "Off") && bench.writes() == WriteBudget::MostPerHour - 3);
+		CHECK(change("sell_power", std::to_string(watts).c_str()));
+	CHECK(bench.writes() == unlimited + 30 && change("slots", "Off"));
 
 	// Changed on the inverter's own screen since the last read
 	bench.run(2 * Hour);
@@ -2273,8 +2446,61 @@ static void settingsOfADeyeAreChanged()
 	settingWritesAllowed = false;
 }
 
+// A new brand is a profile and nothing else
+static void aNewBrandIsOnlyAProfile()
+{
+	static const InventedBrand acme;
+	static const Profile* const brands[] = { &acme };
+	using Brand = InventedBrand;
+	inventedWrites = { { Brand::Offset, 1 }, { Brand::Budget, 2 }, { Brand::Reserve, 2 }, { Brand::Boost, 1 } };
+	SimulatedInverter inverter;
+	inverter.set(Brand::Mark, { 0xACE0, 1234 });
+	inverter.set(Brand::Offset, { 0xFFCE, 0x0001, 0x86A0, 0x3CB0, 0xFFFF, 0xABCD });	// -50, 100000, -50000
+	Bench bench(inverter, 0, brands);
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	bench.run(2 * Minute);
+	CHECK(bench.monitor.profile() == &acme && bench.monitor.isRecognised());
+
+	char buffer[3072];
+	const auto textOf = [&](void (*write)(const Monitor&, Text&))
+	{
+		Text text(buffer, sizeof(buffer));
+		write(bench.monitor, text);
+		CHECK(text.fits());
+		return std::string(buffer);
+	};
+	CHECK(textOf(writeState).find("\"pv_power\":1234") != std::string::npos);
+	CHECK(textOf(writeSettingValues) == "{\"grid_offset\":-50,\"day_budget\":100000,\"reserve_power\":-50000,\"boost\":\"Off\"}");
+	CHECK(textOf(writeSections).find("[\"Off\",\"boost\"]") != std::string::npos);
+	Text page(buffer, sizeof(buffer));
+	CHECK(writeSetting(bench.monitor, 2, "", page) && strstr(buffer, "\"value\":\"-50000\",\"lowest\":-100000,\"highest\":100000"));
+	CHECK(announcedBy(bench, "settings") == (std::set<std::string>{ "grid_offset", "day_budget", "reserve_power", "boost", "setting_request", "reading_interval" }));
+	Text range(buffer, sizeof(buffer));
+	writeControlDiscovery(bench.monitor, 2, { "dev1", "Solar", "base", "1", "http://192.168.1.2" }, range);
+	CHECK(strstr(buffer, "\"min\":-100000,\"max\":100000"));
+
+	const auto change = [&](const char* key, const char* value)
+	{
+		const bool taken = bench.setting.change(key, value);
+		bench.run(5 * Second);
+		return taken && bench.setting.result() == ChangeResult::Done;
+	};
+	using Values = std::vector<uint16_t>;
+	CHECK(change("grid_offset", "-500") && bench.last().start == Brand::Offset && bench.last().values == Values{ 0xFE0C });
+	CHECK(change("day_budget", "70000") && bench.last().start == Brand::Budget && bench.last().values == (Values{ 0x0001, 0x1170 }));
+	CHECK(change("reserve_power", "-70000") && bench.last().start == Brand::Reserve && bench.last().values == (Values{ 0xEE90, 0xFFFE }));
+	CHECK(change("reserve_power", "70000") && bench.last().values == (Values{ 0x1170, 0x0001 }));
+	CHECK(change("boost", "On") && inverter.registers[Brand::Boost] == (0xABCD | 0x10));
+	CHECK(change("day_budget", "1000000") && bench.last().values == (Values{ 0x000F, 0x4240 }));
+	const size_t before = bench.writes();
+	CHECK(!change("grid_offset", "-501") && !change("day_budget", "-1") && !change("day_budget", "2000001") && !change("day_budget", "4294967296") && !change("reserve_power", "-100001"));
+	CHECK(bench.writes() == before);
+	inventedWrites.clear();
+}
+
 int main()
 {
+	aNewBrandIsOnlyAProfile();
 	settingsOfADeyeAreChanged();
 	framesAreExact();
 	writesHaveLimits();
@@ -2284,11 +2510,13 @@ int main()
 	saverRules();
 	saverNeedsTenViolations();
 	loopSparesWrites();
+	loopWaitsForSlowReadings();
 	writesOnlyOnChange();
 	refusalsCountPerWindow();
 	readableCopyMayLag();
 	whatOthersWroteIsNotCompared();
 	budgetCounts();
+	budgetKeepsTheLatest();
 	neverWritesByDefault();
 	eachModeWritesOnce();
 	turningOffWritesNothing();
@@ -2321,6 +2549,8 @@ int main()
 	commandsAreExact();
 	storedSettingsAreStrict();
 	reportsAreJson();
+	everySettingIsAnnounced();
+	refusedChoiceIsAskedAgain();
 	onlyOwnRequestsCount();
 	restartWithSavedMode();
 	CHECK(allModeWrites == 0);
@@ -2329,12 +2559,14 @@ int main()
 	storageModeWhenNotPossible();
 	storageModeWithLostMessages();
 	storageModeAndWindowTakeTurns();
-	storageModeSharesTheBudget();
+	ownersChangesHaveNoLimit();
+	repeatedOrdersHaveALimit();
 	exportLimitOnRequest();
 	exportLimitTwiceInARow();
 	exportLimitWithLostMessages();
 	rulesAreExact();
 	schedulesOnRequest();
+	rulesAreRemembered();
 	schedulesNotTakenOver();
 	exportWritesAllowed = true;
 	theLatestOrderWins();

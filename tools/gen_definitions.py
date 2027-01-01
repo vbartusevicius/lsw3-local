@@ -19,6 +19,8 @@ MERGED = {"sofar_g3hyd": "sofar_g3"}
 HOUR_IN_HIGH_BYTE = {"sofar_g3hyd"}
 FORMATS = {5: "Ascii", 6: "HexList", 7: "Version", 8: "DateTime", 9: "Time", 10: "RawList"}
 SIGNED, MAGNITUDE, BIT = 1, 2, 4
+INPUT_SHIFT = 4  # above those: the solar input that a part of a sum belongs to
+NEVER_NEGATIVE, INVERTED, MAY_BE_MISSING, PART_OF_PREVIOUS = 1, 2, 4, 8
 NO_BIT = 0xFFFF
 CLASSES = {"apparent_power", "battery", "current", "duration", "energy", "frequency", "power", "power_factor", "reactive_power",
            "temperature", "voltage"}
@@ -31,6 +33,18 @@ def at(value, variant):
 def flat(registers, variant):
     nested = registers and isinstance(registers[0], list)
     return list(at(registers, variant) if nested else registers or [])
+
+
+def with_words(item):
+    """Home Assistant shows a switch as on or off, but its definition only has the numbers."""
+    if item.get("platform") != "switch" or item.get("lookup") or item.get("sensors") or item.get("rule") != 1:
+        return item
+    value = item.get("value")
+    value = value if isinstance(value, dict) else {}
+    on, off, mask = value.get(True, value.get("on", 1)), value.get(False, value.get("off", 0)), {}
+    if "bit" in value:
+        on, off, mask = 1 << value["bit"], 0, {"mask": 1 << value["bit"]}
+    return {**item, **mask, "lookup": [{"key": off, "value": "Off"}, {"key": on, "value": "On"}]}
 
 
 def slug(name):
@@ -70,7 +84,7 @@ class Generator:
         self.definitions, self.skipped = [], []
 
     def term(self, source, variant, operation, signed, scale, plain=False):
-        flags = (SIGNED if signed else 0) | (MAGNITUDE if source.get("magnitude") else 0)
+        flags = (SIGNED if signed else 0) | (MAGNITUDE if source.get("magnitude") else 0) | (source.get("mppt") or 0) << INPUT_SHIFT
         mask = source.get("mask")
         divide = source.get("divide") or 1
         if (bit := source.get("bit")) is not None and not isinstance(bit, list):
@@ -104,6 +118,7 @@ class Generator:
     def build_choices(self, item):
         """Texts for numbers, or for bits. Combinations of bits, such as "Weekend", only repeat the single ones."""
         bits = any(l.get("bit") is not None for l in item["lookup"])
+        named = sum(1 << l["bit"] for l in item["lookup"] if isinstance(l.get("bit"), int))
         rows = []
         for l in item["lookup"]:
             bit, key = l.get("bit"), l.get("key")
@@ -115,6 +130,8 @@ class Generator:
                 rows += [(k, str(l["value"])) for k in (key if isinstance(key, list) else [key])]
             elif key == 0:
                 rows.append((NO_BIT, str(l["value"])))
+            elif isinstance(key, int) and bin(key & ~named).count("1") == 1:  # "Enabled" and "Monday" together are called "Monday"
+                rows.append(((key & ~named).bit_length() - 1, str(l["value"])))
         return self.choices.add_run(rows), len(rows), bits
 
     @staticmethod
@@ -151,14 +168,16 @@ class Generator:
                 "class": self.classes.add(kind or ""),
                 "state": {"measurement": "Measurement", "total_increasing": "Increasing", "total": "Total"}.get(state, "None"),
                 "digits": min(item.get("digits") or digits, 6), "choices": choices[:2], "group": self.group(item),
-                "flags": (1 if "uint" in item and rule in (1, 3) else 0) | (2 if item.get("inverted") else 0),
+                "flags": (NEVER_NEGATIVE if "uint" in item and rule in (1, 3) else 0) | (INVERTED if item.get("inverted") else 0)
+                | (MAY_BE_MISSING if (item.get("ours") and rule not in (2, 4)) or form == "Flags" else 0)
+                | (PART_OF_PREVIOUS if item.get("part_of_previous") else 0),
                 "divider": (item.get("dec") or 100) if form == "Time" else 256}
 
     def items(self, data):
         for group in data["parameters"]:
             inherited = {k: v for k, v in group.items() if k not in ("items", "group")}
             for item in group["items"]:
-                yield {**inherited, **item}
+                yield with_words({**inherited, **item})
 
     def add(self, path):
         name, data = path.stem, yaml.safe_load(path.read_text())
@@ -168,7 +187,7 @@ class Generator:
             extra = yaml.safe_load((path.parent / (MERGED[name] + ".yaml")).read_text())
             items += [(i, extra) for i in self.items(extra) if not used_registers(i, 0) <= known]
         own = OWN / path.name
-        ours = [(i, data) for i in self.items(yaml.safe_load(own.read_text()))] if own.exists() else []
+        ours = [({**i, "ours": True}, data) for i in self.items(yaml.safe_load(own.read_text()))] if own.exists() else []
         theirs, items = len(items), items + ours
         lists = [i.get("scale") for i, _ in items if isinstance(i.get("scale"), list)]
         lists += [i["registers"] for i, _ in items if i.get("registers") and isinstance(i["registers"][0], list)]

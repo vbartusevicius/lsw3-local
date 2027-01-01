@@ -1,10 +1,10 @@
 # What Deye's "MODBUS RTU three-phase energy storage" V105.4 has and ha-solarman does not, in ha-solarman's format.
 # Left out: what it calls reserved, undefined, debug, test or factory only; commands; and 1000 and up, where each version has something else.
+# Also left out: 24, 184 and 713 to 715, which made no sense on a real SUN-20K-SG05LP3. 384, 385 and 390 are % in the document, but that one holds Hz.
 # A scale with two numbers is for low and high voltage batteries. Battery input 2 is a pack so that it is hidden where there is none.
 parameters:
   - group: What it is
     items:
-      - {"name": "Battery Inputs", "rule": 1, "registers": [24]}
       - {"name": "Output Type", "rule": 1, "registers": [25], "lookup": [{"key": 0, "value": "Three-phase"}, {"key": 1, "value": "Split-phase"}, {"key": 2, "value": "Two-phase"}]}
       - {"name": "Region", "rule": 1, "registers": [26], "lookup": [{"key": 0, "value": "Europe"}, {"key": 1, "value": "America"}, {"key": 2, "value": "Japan"}]}
       - {"name": "Fans", "rule": 1, "registers": [27], "lookup": [{"bit": 0, "value": "Enabled"}, {"bit": 1, "value": "Internal 1"}, {"bit": 2, "value": "Internal 2"}, {"bit": 3, "value": "External 1"}, {"bit": 4, "value": "External 2"}, {"bit": 5, "value": "External 3"}, {"bit": 6, "value": "External 4"}]}
@@ -32,15 +32,14 @@ parameters:
       - {"name": "Grid Phase Order", "rule": 1, "registers": [147], "lookup": [{"key": 0, "value": "0-120-240"}, {"key": 1, "value": "0-240-120"}]}
       - {"name": "Solar Arc Fault Mode", "rule": 1, "registers": [181], "lookup": [{"key": 0, "value": "Off"}, {"key": 1, "value": "On"}, {"key": 2, "value": "Clearing"}]}
       - {"name": "Grid Standard", "rule": 1, "registers": [182]}
-      - {"name": "Grid Type", "rule": 1, "registers": [184], "lookup": [{"key": 0, "value": "Single-phase"}, {"key": 1, "value": "Split-phase"}]}
       - {"name": "SmartLoad On Delay", "rule": 1, "registers": [192], "uom": "min", "class": "duration"}
       - {"name": "Output Power Factor Setting", "rule": 1, "registers": [193], "uom": "%", "scale": 0.1}
       - {"name": "External Relays", "rule": 1, "registers": [194], "lookup": [{"bit": 0, "value": "Relay 1"}, {"bit": 1, "value": "Relay 2"}, {"bit": 2, "value": "Relay 3"}, {"bit": 3, "value": "Relay 4"}, {"bit": 4, "value": "Relay 5"}, {"bit": 5, "value": "Relay 6"}, {"bit": 6, "value": "Relay 7"}, {"bit": 7, "value": "Relay 8"}]}
       - {"name": "UPS Delay", "rule": 1, "registers": [209], "uom": "s", "class": "duration"}
-      - {"name": "Battery BMS Temperature", "rule": 1, "registers": [217], "uom": "°C", "class": "temperature", "scale": 0.1, "offset": 1000, "validation": {"min": -99, "max": 99}}
-      - {"name": "Battery BMS SOH", "rule": 1, "registers": [224], "uom": "%"}
+      - {"name": "Battery BMS Temperature", "rule": 1, "registers": [217], "uom": "°C", "class": "temperature", "scale": 0.1, "offset": 1000, "validation": {"min": -40, "max": 99}}
+      - {"name": "Battery BMS SOH", "rule": 1, "registers": [224], "uom": "%", "validation": {"min": 1, "max": 100}}
       - {"name": "Battery BMS Firmware", "rule": 1, "registers": [225]}
-      - {"name": "Battery BMS Rated Capacity", "rule": 1, "registers": [226], "uom": "Ah"}
+      - {"name": "Battery BMS Rated Capacity", "rule": 1, "registers": [226], "uom": "Ah", "validation": {"min": 1}}
       - {"name": "Battery BMS Hardware Version", "rule": 1, "registers": [227]}
       - {"name": "Time Sync", "rule": 1, "registers": [228], "lookup": [{"key": 0, "value": "Not set"}, {"key": 2, "value": "Disabled"}, {"key": 3, "value": "Enabled"}], "mask": 3}
       - {"name": "Beep", "rule": 1, "registers": [228], "lookup": [{"key": 0, "value": "Not set"}, {"key": 8, "value": "Disabled"}, {"key": 12, "value": "Enabled"}], "mask": 12}
@@ -59,7 +58,7 @@ parameters:
       - {"name": "Battery Input 2 BMS SOC", "rule": 1, "registers": [245], "uom": "%", "pack": 50}
       - {"name": "Battery Input 2 BMS Voltage", "rule": 1, "registers": [246], "uom": "V", "class": "voltage", "pack": 50, "scale": [0.01, 0.1]}
       - {"name": "Battery Input 2 BMS Current", "rule": 2, "registers": [247], "uom": "A", "class": "current", "pack": 50, "scale": [1, 0.1]}
-      - {"name": "Battery Input 2 BMS Temperature", "rule": 1, "registers": [248], "uom": "°C", "class": "temperature", "pack": 50, "scale": 0.1, "offset": 1000, "validation": {"min": -99, "max": 99}}
+      - {"name": "Battery Input 2 BMS Temperature", "rule": 1, "registers": [248], "uom": "°C", "class": "temperature", "pack": 50, "scale": 0.1, "offset": 1000, "validation": {"min": -40, "max": 99}}
       - {"name": "Battery Input 2 BMS Max Charging Current", "rule": 1, "registers": [249], "uom": "A", "class": "current", "pack": 50}
       - {"name": "Battery Input 2 BMS Max Discharging Current", "rule": 1, "registers": [250], "uom": "A", "class": "current", "pack": 50}
       - {"name": "Battery Input 2 BMS Alarm", "rule": 1, "registers": [251], "pack": 50}
@@ -76,30 +75,30 @@ parameters:
   - group: Wind, parallel and meter settings
     items:
       - {"name": "Wind Input", "rule": 1, "registers": [310], "lookup": [{"bit": 0, "value": "Solar 1"}, {"bit": 1, "value": "Solar 2"}]}
-      - {"name": "Wind Voltage 1", "rule": 1, "registers": [311], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 2", "rule": 1, "registers": [312], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 3", "rule": 1, "registers": [313], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 4", "rule": 1, "registers": [314], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 5", "rule": 1, "registers": [315], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 6", "rule": 1, "registers": [316], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 7", "rule": 1, "registers": [317], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 8", "rule": 1, "registers": [318], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 9", "rule": 1, "registers": [319], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 10", "rule": 1, "registers": [320], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 11", "rule": 1, "registers": [321], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Voltage 12", "rule": 1, "registers": [322], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Wind Current 1", "rule": 1, "registers": [323], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 2", "rule": 1, "registers": [324], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 3", "rule": 1, "registers": [325], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 4", "rule": 1, "registers": [326], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 5", "rule": 1, "registers": [327], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 6", "rule": 1, "registers": [328], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 7", "rule": 1, "registers": [329], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 8", "rule": 1, "registers": [330], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 9", "rule": 1, "registers": [331], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 10", "rule": 1, "registers": [332], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 11", "rule": 1, "registers": [333], "uom": "A", "class": "current", "scale": 0.1}
-      - {"name": "Wind Current 12", "rule": 1, "registers": [334], "uom": "A", "class": "current", "scale": 0.1}
+      - {"name": "Wind Voltage 1", "rule": 1, "registers": [311], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 2", "rule": 1, "registers": [312], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 3", "rule": 1, "registers": [313], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 4", "rule": 1, "registers": [314], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 5", "rule": 1, "registers": [315], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 6", "rule": 1, "registers": [316], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 7", "rule": 1, "registers": [317], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 8", "rule": 1, "registers": [318], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 9", "rule": 1, "registers": [319], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 10", "rule": 1, "registers": [320], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 11", "rule": 1, "registers": [321], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Voltage 12", "rule": 1, "registers": [322], "uom": "V", "class": "voltage", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 1", "rule": 1, "registers": [323], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 2", "rule": 1, "registers": [324], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 3", "rule": 1, "registers": [325], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 4", "rule": 1, "registers": [326], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 5", "rule": 1, "registers": [327], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 6", "rule": 1, "registers": [328], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 7", "rule": 1, "registers": [329], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 8", "rule": 1, "registers": [330], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 9", "rule": 1, "registers": [331], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 10", "rule": 1, "registers": [332], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 11", "rule": 1, "registers": [333], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
+      - {"name": "Wind Current 12", "rule": 1, "registers": [334], "uom": "A", "class": "current", "scale": 0.1, "part_of_previous": true}
       - {"name": "Off-Grid Balance Stop SOC", "rule": 1, "registers": [335], "uom": "%"}
       - {"name": "Parallel Role", "rule": 1, "registers": [336], "lookup": [{"key": 0, "value": "Off"}, {"key": 1, "value": "Slave"}, {"key": 2, "value": "Off"}, {"key": 3, "value": "Master"}], "mask": 3}
       - {"name": "Parallel Phase", "rule": 1, "registers": [336], "lookup": [{"key": 0, "value": "A"}, {"key": 256, "value": "B"}, {"key": 512, "value": "C"}], "mask": 768}
@@ -126,55 +125,57 @@ parameters:
       - {"name": "Underfrequency Trip 1", "rule": 1, "registers": [360], "uom": "Hz", "class": "frequency", "scale": 0.01}
       - {"name": "Underfrequency Trip 2", "rule": 1, "registers": [361], "uom": "Hz", "class": "frequency", "scale": 0.01}
       - {"name": "Long Overvoltage Trip", "rule": 1, "registers": [362], "uom": "V", "class": "voltage", "scale": 0.1}
-      - {"name": "Volt-VAR Lock-in", "rule": 1, "registers": [363], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-VAR Lock-out", "rule": 1, "registers": [364], "uom": "%", "scale": 0.01}
       - {"name": "Volt-Watt", "rule": 1, "registers": [365], "lookup": [{"key": 0, "value": "Disabled"}, {"key": 1, "value": "Enabled"}]}
-      - {"name": "Volt-Watt V1", "rule": 1, "registers": [366], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-Watt W1", "rule": 1, "registers": [367], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-Watt V2", "rule": 1, "registers": [368], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-Watt W2", "rule": 1, "registers": [369], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-Watt V3", "rule": 1, "registers": [370], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-Watt W3", "rule": 1, "registers": [371], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-Watt V4", "rule": 1, "registers": [372], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-Watt W4", "rule": 1, "registers": [373], "uom": "%", "scale": 0.01}
+      - {"name": "Volt-Watt V1", "rule": 1, "registers": [366], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-Watt W1", "rule": 1, "registers": [367], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-Watt V2", "rule": 1, "registers": [368], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-Watt W2", "rule": 1, "registers": [369], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-Watt V3", "rule": 1, "registers": [370], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-Watt W3", "rule": 1, "registers": [371], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-Watt V4", "rule": 1, "registers": [372], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-Watt W4", "rule": 1, "registers": [373], "uom": "%", "scale": 0.01, "part_of_previous": true}
       - {"name": "Volt-VAR", "rule": 1, "registers": [374], "lookup": [{"bit": 0, "value": "Enabled"}, {"bit": 1, "value": "Relative to maximum power"}, {"key": 0, "value": "Disabled"}]}
-      - {"name": "Volt-VAR V1", "rule": 1, "registers": [375], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-VAR VAr1", "rule": 2, "registers": [376], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-VAR V2", "rule": 1, "registers": [377], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-VAR VAr2", "rule": 2, "registers": [378], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-VAR V3", "rule": 1, "registers": [379], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-VAR VAr3", "rule": 2, "registers": [380], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-VAR V4", "rule": 1, "registers": [381], "uom": "%", "scale": 0.01}
-      - {"name": "Volt-VAR VAr4", "rule": 2, "registers": [382], "uom": "%", "scale": 0.01}
+      - {"name": "Volt-VAR Lock-in", "rule": 1, "registers": [363], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR Lock-out", "rule": 1, "registers": [364], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR V1", "rule": 1, "registers": [375], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR VAr1", "rule": 2, "registers": [376], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR V2", "rule": 1, "registers": [377], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR VAr2", "rule": 2, "registers": [378], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR V3", "rule": 1, "registers": [379], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR VAr3", "rule": 2, "registers": [380], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR V4", "rule": 1, "registers": [381], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Volt-VAR VAr4", "rule": 2, "registers": [382], "uom": "%", "scale": 0.01, "part_of_previous": true}
       - {"name": "Frequency-Watt", "rule": 1, "registers": [383], "lookup": [{"bit": 0, "value": "Underfrequency"}, {"bit": 1, "value": "Overfrequency"}, {"bit": 2, "value": "No overfrequency freeze"}, {"bit": 3, "value": "No underfrequency freeze"}, {"bit": 4, "value": "Reference power"}, {"bit": 7, "value": "Fast response"}, {"key": 0, "value": "Disabled"}]}
-      - {"name": "Underfrequency Stop", "rule": 1, "registers": [384], "uom": "%", "scale": 0.1}
-      - {"name": "Underfrequency Start", "rule": 1, "registers": [385], "uom": "%", "scale": 0.1}
+      - {"name": "Underfrequency Stop", "rule": 1, "registers": [384], "uom": "Hz", "class": "frequency", "scale": 0.01, "validation": {"min": 45, "max": 65}}
+      - {"name": "Underfrequency Start", "rule": 1, "registers": [385], "uom": "Hz", "class": "frequency", "scale": 0.01, "validation": {"min": 45, "max": 65}}
       - {"name": "Underfrequency Droop", "rule": 1, "registers": [386], "uom": "Hz", "class": "frequency", "scale": 0.001}
       - {"name": "Underfrequency Start Delay", "rule": 1, "registers": [387], "uom": "s", "class": "duration", "scale": 0.1}
       - {"name": "Underfrequency Stop Delay", "rule": 1, "registers": [388], "uom": "s", "class": "duration", "scale": 0.1}
       - {"name": "Overfrequency Stop", "rule": 1, "registers": [389], "uom": "Hz", "class": "frequency", "scale": 0.01}
-      - {"name": "Overfrequency Start", "rule": 1, "registers": [390], "uom": "%/min", "scale": 0.1}
-      - {"name": "Overfrequency Droop", "rule": 1, "registers": [391]}
+      - {"name": "Overfrequency Start", "rule": 1, "registers": [390], "uom": "Hz", "class": "frequency", "scale": 0.01, "validation": {"min": 45, "max": 65}}
+      - {"name": "Overfrequency Droop", "rule": 1, "registers": [391], "uom": "Hz", "class": "frequency", "scale": 0.001}
       - {"name": "Overfrequency Start Delay", "rule": 1, "registers": [392], "uom": "s", "class": "duration", "scale": 0.1}
       - {"name": "Overfrequency Stop Delay", "rule": 1, "registers": [393], "uom": "s", "class": "duration", "scale": 0.1}
       - {"name": "Watt-VAR", "rule": 1, "registers": [395], "lookup": [{"key": 0, "value": "Disabled"}, {"key": 1, "value": "Enabled"}]}
-      - {"name": "Watt-VAR W1", "rule": 2, "registers": [396], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-VAR VAr1", "rule": 2, "registers": [397], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-VAR W2", "rule": 2, "registers": [398], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-VAR VAr2", "rule": 2, "registers": [399], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-VAR W3", "rule": 2, "registers": [400], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-VAR VAr3", "rule": 2, "registers": [401], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-VAR W4", "rule": 2, "registers": [402], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-VAR VAr4", "rule": 2, "registers": [403], "uom": "%", "scale": 0.01}
+      - {"name": "Watt-VAR W1", "rule": 2, "registers": [396], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-VAR VAr1", "rule": 2, "registers": [397], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-VAR W2", "rule": 2, "registers": [398], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-VAR VAr2", "rule": 2, "registers": [399], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-VAR W3", "rule": 2, "registers": [400], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-VAR VAr3", "rule": 2, "registers": [401], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-VAR W4", "rule": 2, "registers": [402], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-VAR VAr4", "rule": 2, "registers": [403], "uom": "%", "scale": 0.01, "part_of_previous": true}
       - {"name": "Watt-PF", "rule": 1, "registers": [404], "lookup": [{"key": 0, "value": "Disabled"}, {"key": 1, "value": "Enabled"}]}
-      - {"name": "Watt-PF W1", "rule": 2, "registers": [405], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-PF PF1", "rule": 2, "registers": [406], "scale": 0.0001}
-      - {"name": "Watt-PF W2", "rule": 2, "registers": [407], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-PF PF2", "rule": 2, "registers": [408], "scale": 0.0001}
-      - {"name": "Watt-PF W3", "rule": 2, "registers": [409], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-PF PF3", "rule": 2, "registers": [410], "scale": 0.0001}
-      - {"name": "Watt-PF W4", "rule": 2, "registers": [411], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-PF PF4", "rule": 2, "registers": [412], "scale": 0.0001}
+      - {"name": "Watt-PF Lock-in", "rule": 1, "registers": [480], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-PF Lock-out", "rule": 1, "registers": [481], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-PF W1", "rule": 2, "registers": [405], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-PF PF1", "rule": 2, "registers": [406], "scale": 0.001, "part_of_previous": true}
+      - {"name": "Watt-PF W2", "rule": 2, "registers": [407], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-PF PF2", "rule": 2, "registers": [408], "scale": 0.001, "part_of_previous": true}
+      - {"name": "Watt-PF W3", "rule": 2, "registers": [409], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-PF PF3", "rule": 2, "registers": [410], "scale": 0.001, "part_of_previous": true}
+      - {"name": "Watt-PF W4", "rule": 2, "registers": [411], "uom": "%", "scale": 0.01, "part_of_previous": true}
+      - {"name": "Watt-PF PF4", "rule": 2, "registers": [412], "scale": 0.001, "part_of_previous": true}
       - {"name": "CA Vstart", "rule": 1, "registers": [413]}
       - {"name": "CA Vstop", "rule": 1, "registers": [414]}
       - {"name": "Normal Ramp Rate", "rule": 1, "registers": [415], "uom": "%"}
@@ -187,8 +188,6 @@ parameters:
       - {"name": "Overfrequency Trip 2 Delay", "rule": 1, "registers": [422], "uom": "s", "class": "duration", "scale": 0.1}
       - {"name": "Underfrequency Trip 1 Delay", "rule": 1, "registers": [423], "uom": "s", "class": "duration", "scale": 0.1}
       - {"name": "Underfrequency Trip 2 Delay", "rule": 1, "registers": [424], "uom": "s", "class": "duration", "scale": 0.1}
-      - {"name": "Watt-PF Lock-in", "rule": 1, "registers": [480], "uom": "%", "scale": 0.01}
-      - {"name": "Watt-PF Lock-out", "rule": 1, "registers": [481], "uom": "%", "scale": 0.01}
       - {"name": "Ride-through", "rule": 1, "registers": [482], "lookup": [{"bit": 0, "value": "Low voltage"}, {"bit": 1, "value": "High voltage"}, {"bit": 8, "value": "No zero current"}, {"key": 0, "value": "Disabled"}]}
       - {"name": "LVRT1", "rule": 1, "registers": [483], "uom": "%", "scale": 0.01}
       - {"name": "LVRT1 Time", "rule": 1, "registers": [488], "uom": "ms", "class": "duration"}
@@ -227,8 +226,5 @@ parameters:
       - {"name": "Grid L1 Reactive Power", "rule": 2, "registers": [710], "uom": "var", "class": "reactive_power", "scale": 10}
       - {"name": "Grid L2 Reactive Power", "rule": 2, "registers": [711], "uom": "var", "class": "reactive_power", "scale": 10}
       - {"name": "Grid L3 Reactive Power", "rule": 2, "registers": [712], "uom": "var", "class": "reactive_power", "scale": 10}
-      - {"name": "Output L1 Reactive Power", "rule": 2, "registers": [713], "uom": "var", "class": "reactive_power", "scale": 10}
-      - {"name": "Output L2 Reactive Power", "rule": 2, "registers": [714], "uom": "var", "class": "reactive_power", "scale": 10}
-      - {"name": "Output L3 Reactive Power", "rule": 2, "registers": [715], "uom": "var", "class": "reactive_power", "scale": 10}
       - {"name": "DSP Running Time", "rule": 1, "registers": [716], "uom": "h", "class": "duration"}
       - {"name": "Display Running Time", "rule": 1, "registers": [717], "uom": "h", "class": "duration"}

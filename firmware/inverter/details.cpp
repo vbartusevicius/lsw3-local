@@ -19,11 +19,12 @@ void Details::observe(const RegisterStore& registers)
 	}
 }
 
-bool Details::isShown(size_t index) const
+bool Details::isShown(size_t index, uint8_t solarInputs) const
 {
 	if(definition->terms[index] == Definition::Missing)
 		return false;
-	if(field(index).group && !(present >> field(index).group & 1))
+	const uint8_t group = field(index).group;
+	if(group && (!(present >> group & 1) || (group <= MostSolarInputs && group > solarInputs)))
 		return false;
 	// Already published under its common name
 	if(kindOf(field(index)).termCount == 1 && isNumber(field(index)))
@@ -35,7 +36,10 @@ bool Details::isShown(size_t index) const
 
 bool Details::writeValue(size_t index, const RegisterStore& registers, Text& out) const
 {
-	return isShown(index) && writeField(*definition, index, registers, out);
+	if(!definition)
+		return false;
+	const uint8_t solarInputs = profile->solarInputs(registers);
+	return isShown(index, solarInputs) && !isUnused(*definition, index, registers) && writeField(*definition, index, registers, out, solarInputs);
 }
 
 }

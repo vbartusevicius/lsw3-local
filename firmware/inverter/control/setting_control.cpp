@@ -14,7 +14,6 @@ const char* resultName(ChangeResult result)
 		case ChangeResult::Refused: return "refused";
 		case ChangeResult::NoAnswer: return "no_answer";
 		case ChangeResult::Cancelled: return "cancelled";
-		case ChangeResult::TooManyWrites: return "too_many_writes";
 		case ChangeResult::NotShown: return "not_shown";
 	}
 	return nullptr;
@@ -63,13 +62,6 @@ bool SettingControl::isAllowed() const
 	return battery.settings().enabled && monitor.takes(wanted) && current(wanted, values);
 }
 
-// Only battery control needs half of the writes for itself, and it does not run on an inverter with such settings
-bool SettingControl::hasBudget() const
-{
-	const Setting* setting = wanted.ofSetting();
-	return !setting ? turn.budget().leavesRoom() : turn.budget().leavesSwitches() || (setting->isSwitch() && turn.budget().allowsAnother());
-}
-
 bool SettingControl::request(const ControlWrite& order)
 {
 	uint16_t now[ControlWrite::MaxRegisters];
@@ -90,9 +82,11 @@ bool SettingControl::request(const ControlWrite& order)
 		last = ChangeResult::Done;
 		return true;
 	}
+	repeated = order == wanted;
 	wanted = order;
 	seenChanges = monitor.guestChanges();
 	retried = false;
+	refusals = 0;
 	last = ChangeResult::Waiting;
 	phase = Phase::Queued;
 	return true;
@@ -113,7 +107,7 @@ void SettingControl::finish(ChangeResult result)
 void SettingControl::cancel()
 {
 	retried = true;		// whatever happens now, it is not tried again
-	if(phase == Phase::Queued || phase == Phase::Checking || (phase == Phase::Sent && turn.withdraw(us)))
+	if(phase == Phase::Queued || phase == Phase::Checking || phase == Phase::Refused || (phase == Phase::Sent && turn.withdraw(us)))
 		finish(ChangeResult::Cancelled);
 }
 
@@ -123,7 +117,7 @@ void SettingControl::tick(Millis now)
 	if(!battery.settings().enabled)
 		cancel();
 	// The later order wins. One that is sent already is looked at when it is finished.
-	if((phase == Phase::Queued || phase == Phase::Checking) && isOvertaken())
+	if((phase == Phase::Queued || phase == Phase::Checking || phase == Phase::Refused) && isOvertaken())
 		finish(ChangeResult::Cancelled);
 	if(phase == Phase::Settling && isOvertaken())
 		finish(hasToShow() ? ChangeResult::NotShown : ChangeResult::Done);
@@ -134,6 +128,10 @@ void SettingControl::tick(Millis now)
 		case Phase::Sent: sent(now); break;
 		case Phase::Settling: settling(now); break;
 		case Phase::Checking: checking(now); break;
+		case Phase::Refused:
+			if(since.passed(now, refusals * RefusalPause))
+				phase = Phase::Queued;
+			break;
 	}
 }
 
@@ -141,9 +139,9 @@ void SettingControl::queued(Millis now)
 {
 	if(!isAllowed())
 		finish(ChangeResult::Cancelled);
-	else if(!hasBudget())
-		finish(ChangeResult::TooManyWrites);
-	else if(turn.submit(us, wanted, now))
+	else if(repeated && !turn.budget().leavesRoom())	// the rest is for the battery, so that charging can always be ended
+		finish(retried ? ChangeResult::NoAnswer : ChangeResult::Cancelled);
+	else if(turn.submit(us, wanted, repeated ? WriteTurn::Cause::Logger : WriteTurn::Cause::Owner, now))
 		phase = Phase::Sent;
 }
 
@@ -162,12 +160,22 @@ void SettingControl::sent(Millis now)
 			last = ChangeResult::Done;
 		phase = Phase::Settling;
 	}
+	else if(result == WriteState::Refused && mayAskAgain())
+	{
+		refusals++;
+		phase = Phase::Refused;
+	}
 	else if(result == WriteState::Refused)
 		finish(ChangeResult::Refused);
 	else if(retried)
 		finish(ChangeResult::NoAnswer);
 	else
 		phase = Phase::Checking;
+}
+
+bool SettingControl::mayAskAgain() const
+{
+	return !retried && refusals + 1 < MostRefusals && (wanted.isRuleChoice() || monitor.refusedAsBusy());
 }
 
 // Keeps the turn, so that no battery window is written for a setting that is gone
@@ -236,20 +244,64 @@ bool ScheduleControl::stored(PeakShaving& limits) const
 		&& decodeRule(values, limits);
 }
 
-bool ScheduleControl::stored(TimingRule& rule) const
+namespace {
+
+// Only to know which registers a rule has
+ControlWrite anyTimingRule()
 {
 	const TimingRule::Part any = { false, { 0, 0 }, { 0, 0 }, 0 };
 	ControlWrite like;
+	ControlWrite::timingRule({ 0, any, any }, like);
+	return like;
+}
+
+ControlWrite anyTimeOfUseRule()
+{
+	ControlWrite like;
+	ControlWrite::timeOfUseRule({ 0, false, { 0, 0 }, { 0, 0 }, 100, TimingRule::LeastWatts, { 1, 1 }, { 1, 1 }, 1 }, like);
+	return like;
+}
+
+}
+
+bool ScheduleControl::stored(TimingRule& rule) const
+{
 	uint16_t values[ControlWrite::MaxRegisters];
-	return monitor.takesWrites() && ControlWrite::timingRule({ 0, any, any }, like) && current(like, values) && decodeRule(values, rule);
+	return monitor.takesWrites() && current(anyTimingRule(), values) && decodeRule(values, rule);
 }
 
 bool ScheduleControl::stored(TimeOfUseRule& rule) const
 {
-	ControlWrite like;
 	uint16_t values[ControlWrite::MaxRegisters];
-	return monitor.takesWrites() && ControlWrite::timeOfUseRule({ 0, false, { 0, 0 }, { 0, 0 }, 100, TimingRule::LeastWatts, { 1, 1 }, { 1, 1 }, 1 }, like)
-		&& current(like, values) && decodeRule(values, rule);
+	return monitor.takesWrites() && current(anyTimeOfUseRule(), values) && decodeRule(values, rule);
+}
+
+template <typename Rule>
+void ScheduleControl::look(const ControlWrite& like, RuleMemory<Rule>& memory)
+{
+	constexpr uint16_t Saved = 0;
+	uint16_t values[ControlWrite::MaxRegisters];
+	Rule rule;
+	// Another program may have changed one that is not shown
+	if(monitor.changedByGuest(seenGuests, like.start(), like.size()))
+		memory.forget();
+	// The registers can also show a rule that the inverter could not save
+	if(stored(rule) && rule.slot < Rule::Slots && current(like, values) && values[like.kept()] == Saved)
+		memory.remember(rule);
+}
+
+void ScheduleControl::tick(Millis now)
+{
+	if(monitor.isRecognised() && strcmp(owner.serial, monitor.identity().serial))
+	{
+		owner = monitor.identity();
+		timings.forget();
+		timesOfUse.forget();
+	}
+	look(anyTimingRule(), timings);
+	look(anyTimeOfUseRule(), timesOfUse);
+	seenGuests = monitor.guestChanges();
+	SettingControl::tick(now);
 }
 
 bool ScheduleControl::change(const PeakShaving& limits)
@@ -288,9 +340,9 @@ bool ScheduleControl::showTimeOfUse(uint8_t slot)
 bool InverterSettingControl::change(const char* key, const char* value)
 {
 	const Setting* setting = monitor.profile() ? findSetting(monitor.profile()->settings(), key) : nullptr;
-	uint16_t before;
+	uint32_t before;
 	ControlWrite like;
-	if(!setting || !isOn() || !isIdle() || next || strlen(value) > Setting::LongestValue || !monitor.registers().get(holding(setting->address), before)
+	if(!setting || !isOn() || !isIdle() || next || strlen(value) > Setting::LongestValue || !setting->load(monitor.registers(), before)
 		|| !ControlWrite::setting(*setting, value, before, like) || !monitor.takes(like))
 		return false;
 	strcpy(nextValue, value);
@@ -298,15 +350,15 @@ bool InverterSettingControl::change(const char* key, const char* value)
 	latestKey = setting->key;
 	asked.stop();
 	tell(ChangeResult::Waiting);
-	monitor.readAgain(setting->address);
+	monitor.readAgain(setting->address, setting->registers());
 	return true;
 }
 
 void InverterSettingControl::order()
 {
-	uint16_t before;
+	uint32_t before;
 	ControlWrite write;
-	if(!monitor.registers().get(holding(next->address), before))
+	if(!next->load(monitor.registers(), before))
 		return;
 	if(!ControlWrite::setting(*next, nextValue, before, write) || !request(write))
 		tell(ChangeResult::Cancelled);

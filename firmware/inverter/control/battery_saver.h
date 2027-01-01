@@ -48,12 +48,13 @@ bool takes(int32_t ordered, int32_t battery);
 class BatterySaver
 {
 public:
-	static constexpr Millis SamplePeriod = 5000;	// how often the power values are read
+	static constexpr Millis SamplePeriod = 5000;	// at least this long between two looks at the power values
 	static constexpr Millis LoopGap = 60000;		// between two changes of the loop
-	static constexpr Millis LoopSettle = 10000;		// until a change shows in the measured values
 	static constexpr Millis IdleLapse = 600000;		// then 0 W is not repeated any more, all night
 
 	void start();
+	// How often the power values are read
+	void setReadingPeriod(Millis period) { samplePeriod = period > SamplePeriod ? period : SamplePeriod; }
 	void linkLost();
 	void settingsChanged() { fixedTopUp = false; }
 
@@ -83,6 +84,7 @@ private:
 	bool looping = false;
 	uint8_t violations = 0;
 	BatterySample last = {};
+	Millis samplePeriod = SamplePeriod;
 	Stopwatch sampled;
 	int32_t loopPower = 0;
 	Stopwatch changed;

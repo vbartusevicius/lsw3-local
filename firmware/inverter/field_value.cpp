@@ -6,6 +6,13 @@ namespace inverter {
 
 namespace {
 
+// Set by tools/gen_definitions.py, in FieldKind::flags: all its registers are 0xFFFF in an inverter that does not have it
+constexpr uint8_t MayBeMissing = 4;
+// The points of a curve, after the field that switches it on
+constexpr uint8_t PartOfPrevious = 8;
+// And above the flags of a TermRule: the solar input whose part this is, or 0
+uint8_t solarInputOf(const Term& term) { return ruleOf(term).flags >> 4; }
+
 // Up to four registers of one term
 struct Words
 {
@@ -92,7 +99,7 @@ void apply(Operation operation, double operand, double& total)
 	}
 }
 
-bool calculate(const Definition& definition, size_t index, const RegisterStore& registers, double& total)
+bool calculate(const Definition& definition, size_t index, const RegisterStore& registers, uint8_t solarInputs, double& total)
 {
 	const Field& field = definition.fields[index];
 	const uint8_t count = termsOf(definition, index);
@@ -101,6 +108,8 @@ bool calculate(const Definition& definition, size_t index, const RegisterStore& 
 	{
 		const Term& term = termOf(definition, index, i);
 		double operand, factor;
+		if(solarInputOf(term) > solarInputs)
+			continue;
 		if(!readTerm(field, term, registers, operand))
 			return false;
 		if(i + 1 < count && ruleOf(termOf(definition, index, static_cast<uint8_t>(i + 1))).operation == Operation::Factor)
@@ -212,6 +221,15 @@ bool readWords(const Field& field, const Term& term, const RegisterStore& regist
 	return words.count > 0;
 }
 
+bool isMissing(const Field& field, const Term& term, const RegisterStore& registers)
+{
+	uint16_t word = 0xFFFF;
+	for(uint8_t i = 0; i < term.count && word == 0xFFFF; i++)
+		if(!registers.get(registerOf(field, term, i), word))
+			return false;
+	return word == 0xFFFF;
+}
+
 void addVisible(Text& out, char c)
 {
 	if(c > ' ' && c < 0x7F && c != '"' && c != '\\')
@@ -272,7 +290,7 @@ void writeList(const Words& words, bool hex, Text& out)
 
 }
 
-bool writeField(const Definition& definition, size_t index, const RegisterStore& registers, Text& out)
+bool writeField(const Definition& definition, size_t index, const RegisterStore& registers, Text& out, uint8_t solarInputs)
 {
 	if(!termsOf(definition, index))
 		return false;
@@ -280,10 +298,12 @@ bool writeField(const Definition& definition, size_t index, const RegisterStore&
 	const Term& term = termOf(definition, index, 0);
 	Words words;
 	double number;
+	if(kindOf(field).flags & MayBeMissing && isMissing(field, term, registers))
+		return false;
 	switch(kindOf(field).format)
 	{
 		case Format::Number:
-			if(!calculate(definition, index, registers, number))
+			if(!calculate(definition, index, registers, solarInputs, number))
 				return false;
 			writeDecimal(out, number, kindOf(field).decimals);
 			return true;
@@ -353,6 +373,16 @@ bool startsAt(const Definition& definition, size_t index, Register source)
 	return kindOf(field).function == source.function && lowest == source.address;
 }
 
+bool isUnused(const Definition& definition, size_t index, const RegisterStore& registers)
+{
+	size_t owner = index;
+	while(owner && kindOf(definition.fields[owner]).flags & PartOfPrevious)
+		owner--;
+	uint16_t word;
+	return owner != index && termsOf(definition, owner)
+		&& registers.get(registerOf(definition.fields[owner], termOf(definition, owner, 0), 0), word) && !word;
+}
+
 bool anyRegisterSet(const Definition& definition, size_t index, const RegisterStore& registers)
 {
 	for(uint8_t i = 0; i < termsOf(definition, index); i++)
@@ -361,7 +391,7 @@ bool anyRegisterSet(const Definition& definition, size_t index, const RegisterSt
 		for(uint8_t j = 0; j < term.count; j++)
 		{
 			uint16_t word;
-			if(registers.get(registerOf(definition.fields[index], term, j), word) && word)
+			if(registers.get(registerOf(definition.fields[index], term, j), word) && word && word != 0xFFFF)
 				return true;
 		}
 	}

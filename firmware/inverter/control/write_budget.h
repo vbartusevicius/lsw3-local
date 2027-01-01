@@ -10,15 +10,12 @@ class WriteBudget
 public:
 	static constexpr size_t MostPerHour = 20;
 	static constexpr uint16_t MostPerDay = 200;
-	static constexpr size_t KeptForSwitches = 4;
 
 	void tick(Millis now);
 	void count(Millis now);
 	bool allowsAnother() const { return hourCount < MostPerHour && lastDay() < MostPerDay; }
-	// Half of them for what the loop and the owner's settings write, so that charging can always be ended
+	// Half of them for the loop, and the rest for repeating what has to be repeated
 	bool leavesRoom() const { return hourCount < MostPerHour / 2 && lastDay() < MostPerDay * 3 / 4; }
-	// The last ones are for turning something off after a schedule was changed step by step
-	bool leavesSwitches() const { return hourCount < MostPerHour - KeptForSwitches; }
 	size_t lastHour() const { return hourCount; }	// never more than MostPerHour, also when there were
 	uint16_t lastDay() const;	// up to an hour more, never less
 	uint32_t total() const { return all; }

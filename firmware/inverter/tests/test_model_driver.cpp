@@ -171,6 +171,55 @@ static bool network(const char* access, std::vector<std::string> headers)
 	return ask(HTTP_POST, "/solar/network", (std::string("solar/network?access=") + access).c_str(), headers) == 200;
 }
 
+static bool interval(const char* seconds, std::vector<std::string> headers)
+{
+	return ask(HTTP_POST, "/solar/model", (std::string("solar/model?interval=") + seconds).c_str(), headers) == 200;
+}
+
+static bool hasInterval(const char* seconds)
+{
+	ask(HTTP_GET, "/solar.json", "solar.json", {});
+	return answer.find(std::string("\"power_interval\":") + seconds + ",") != std::string::npos;
+}
+
+// What MQTT gets of the common values
+static size_t statesIn(int seconds)
+{
+	mqttConnected = true;
+	run(2);
+	published.clear();
+	run(seconds);
+	mqttConnected = false;
+	size_t states = 0;
+	for(const Message& message : published)
+		states += message.topic == "logger1/inverter";
+	return states;
+}
+
+static void readingInterval()
+{
+	fileWrites = 0;
+	files.erase("/reading.cfg");
+	CHECK(hasInterval("5") && command("inverterInterval", "5") && interval("5", { Host, Header }));
+	CHECK(!interval("3", { Host, Header }) && !interval("1", { Host, Ours }) && !interval("1", { Host, Header, Foreign }) && !command("inverterInterval", ""));
+	run(60);
+	CHECK(fileWrites == 0 && hasInterval("5"));
+	const size_t usual = statesIn(60);
+	CHECK(usual >= 5 && usual <= 6);
+	CHECK(interval("1", { Host, Header, Ours }) && hasInterval("1"));
+	run(20);
+	CHECK(fileWrites == 1 && files["/reading.cfg"].find("1 1 ") == 0);
+	const size_t quick = statesIn(60);
+	printf("states a minute: %zu, and %zu when read every second\n", usual, quick);
+	CHECK(quick >= 55 && quick <= 61);
+	CHECK(command("inverterInterval", "5"));
+	run(20);
+	CHECK(fileWrites == 2 && hasInterval("5"));
+	CHECK(command("inverterInterval", "2"));	// and it is found again, see test_control_driver.py
+	run(20);
+	CHECK(fileWrites == 3);
+}
+
 static std::string access()
 {
 	ask(HTTP_GET, "/solar.json", "solar.json", {});
@@ -265,6 +314,16 @@ static void sendsWhatMqttMissed()
 	ask(HTTP_GET, "/solar.json", "solar.json", {});
 	CHECK(answer.find("\"storage\":\"working\",\"behind\":false,\"time\":18000") != std::string::npos);
 	CHECK(missedMessages("logger1/inverter/history") == 0);
+	const auto told = []
+	{
+		size_t found = 0;
+		for(const Message& message : published)
+			found += message.topic == "logger1/inverter/logger" && message.text.find("{\"uptime\":") == 0 && message.text.find(",\"signal\":-60,\"restart\":\"power\"}") != std::string::npos;
+		return found;
+	};
+	const size_t before = told();
+	run(600);
+	CHECK(told() >= before + 9 && told() <= before + 10);	// once a minute
 	keepsTheTime();
 	mqttConnected = false;
 	run(620);
@@ -277,7 +336,7 @@ static void sendsWhatMqttMissed()
 	run(20);
 	publishFails = false;
 	// The network does not take anything for a while: what was missed waits, and causes no errors
-	const size_t before = missedMessages("logger1/inverter/history") + missedMessages("logger1/inverter/history/0");
+	const size_t waiting = missedMessages("logger1/inverter/history") + missedMessages("logger1/inverter/history/0");
 	connection.snd_buf = 0;
 	run(20);
 	mqtt_request_t requests[8] = {};
@@ -286,7 +345,7 @@ static void sendsWhatMqttMissed()
 	connection.snd_buf = 1608;
 	client.pend_req_queue = requests;
 	run(20);
-	CHECK(missedMessages("logger1/inverter/history") + missedMessages("logger1/inverter/history/0") == before);
+	CHECK(missedMessages("logger1/inverter/history") + missedMessages("logger1/inverter/history/0") == waiting);
 	client.pend_req_queue = nullptr;
 	run(200);
 	const size_t missed = missedMessages("logger1/inverter/history");
@@ -335,6 +394,7 @@ int main(int count, char** arguments)
 		neverChanged();
 		onlyOwnPagesChoose();
 		repeatingWritesNothing();
+		readingInterval();
 		networkAccess();
 	}
 	else if(mode == "storage")
@@ -356,6 +416,7 @@ int main(int count, char** arguments)
 			CHECK(answer.find("\"condition\":\"not_recognised\"") != std::string::npos && simulated.writes.empty());
 		}
 		printf("access: %s\n", access().c_str());
+		printf("interval: %u\n", static_cast<unsigned>(Inverter_Monitor().readingPace().seconds));
 		CHECK(DRV_Mutex_Take(0));	// stopping and starting the driver keeps the choice
 		Inverter_Stop();
 		Inverter_Init();

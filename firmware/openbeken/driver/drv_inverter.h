@@ -33,6 +33,8 @@ inverter::Monitor& Inverter_Monitor();
 inverter::History& Inverter_History();
 // An id from the list of models, or "auto"
 bool Inverter_Choose(const char* id);
+// How often the power values are read, in seconds: one of inverter/reading_pace.h
+bool Inverter_SetPace(const char* seconds);
 #endif
 
 #endif

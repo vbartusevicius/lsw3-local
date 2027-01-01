@@ -91,6 +91,13 @@ you see the progress in %. If it stands still for up to 3 minutes, the program i
 - What the lights mean: [LEDs](leds.md).
 - Energy dashboard, cards and automations: [Home Assistant](home-assistant.md).
 
+## Reading interval
+Under **Logger**: how often solar, grid, home and battery power are read, every 1, 2, **5** or 10 seconds. Totals and details keep their own pace.
+
+- With 1 or 2 seconds, MQTT gets the common values as often, instead of every 10 seconds. Home Assistant then stores many more.
+- It can take longer than chosen on a slow connection to the inverter. At 9600 baud, a simulated Deye managed about one reading a second. **Not tried on a real
+  inverter**, and nobody knows yet how often one renews its own values.
+
 ## History
 The logger saves everything it reads on its own memory chip, so the chart survives restarts and updates.
 
@@ -173,16 +180,18 @@ part of this was tried on a real inverter: see [what was tried](../README.md#wha
 - **Battery mode** is what the logger makes the battery do. With **Watch only**, nothing is sent. A new mode is sent when you
   press **Apply**.
 - **Inverter mode** lets the inverter follow its own rules, such as time of use. The battery mode pauses until the inverter is
-  back in passive mode. **Time of use**, **Timing** and **Peak shaving** show what the inverter goes by, and **Save in the
-  inverter** changes it. Peak shaving needs its limits first:
+  back in passive mode. Choose a card, then **Change the mode**. Below the cards, **Timing** shows all its rules
+  on one day, **Time of use** on a week, and **Peak shaving** its limits. Press a rule to change it, then **Save in the inverter**.
+  The inverter tells only one rule at a time: **Read all rules** asks for the others, and the logger remembers them until it restarts.
+  Time of use can only charge; to discharge at fixed times, use Timing. Peak shaving needs its limits first:
   [details](battery-control.md#limits-and-schedules).
 - **Export limit** is the most that is sold to the grid. The inverter keeps it, also without the logger. Compare the first
   one with the inverter's screen: [why](battery-control.md#export-limit).
 - **Turn off**, under **Logger**, **Inverter control**, locks all three again. It sends nothing: the inverter keeps its mode and its
   last limits. The page hides these settings while the inverter does not answer. `inverterControl control off` in OpenBeken's console works then, too.
 
-**A Deye three-phase 48 V hybrid** shows **Inverter mode** with its work mode, time of use and peak shaving, and **Export limit**. With Inverter control on, every underlined value can be
-changed: press it, choose, **Save in the inverter**. It is done when the page shows the new value, a few seconds later. **Nobody has tried this on a real Deye yet:** compare the
+**A Deye three-phase 48 V hybrid** shows **Inverter mode** with its work mode, time of use and peak shaving, and **Export limit**. With Inverter control on, choose a card, a
+switch, a slot of the day or an underlined value, then **Save in the inverter**. It is done when the page shows the new value, a few seconds later. **Nobody has tried this on a real Deye yet:** compare the
 first change with the inverter's screen.
 
 The battery's own section names the mode that decides over it, and leads to that setting. It turns red when the logger stopped.
@@ -193,6 +202,6 @@ The battery's own section names the mode that decides over it, and leads to that
 | Saver strategy: Logger adjusts | the inverter ignores the limits, so the logger changes the power as the sun changes: more writes |
 | Saver strategy: Topping up | charge fell to "Top up from"; it charges up to "Up to", also from the grid |
 | Passive timeout | how long the inverter keeps limits that are not repeated. None = for good |
-| Changes by this logger, under Logger | orders sent since the logger started. More than 20 in an hour, or 200 in a day, stops control |
+| Changes by this logger, under Logger | orders sent since the logger started. Yours have no limit, but each wears the inverter's memory (EEPROM) a little. What the logger sends by itself stops at 20 in an hour, or 200 in a day |
 
 When the battery saver is set to top up, a bracket above the battery bar shows the two levels.

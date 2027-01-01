@@ -97,9 +97,9 @@ void writeOverview(const Monitor& monitor, const LoggerFacts& logger, Millis now
 	out.add("},\"values\":{");
 	writeValues(monitor, out);
 	out.addFormat("},\"logger\":{\"uptime_s\":%lu,\"rssi\":%d,\"clients\":%u,\"client_reads\":%u,\"answers\":%lu,\"failed\":%lu,"
-		"\"baud\":%lu,\"free_memory\":%u", static_cast<unsigned long>(logger.uptimeSeconds), logger.signal, logger.clients,
+		"\"baud\":%lu,\"power_interval\":%u,\"free_memory\":%u", static_cast<unsigned long>(logger.uptimeSeconds), logger.signal, logger.clients,
 		logger.clientReads, static_cast<unsigned long>(monitor.answers()), static_cast<unsigned long>(monitor.failures()),
-		static_cast<unsigned long>(monitor.speed().value), logger.freeMemory);
+		static_cast<unsigned long>(monitor.speed().value), static_cast<unsigned>(monitor.readingPace().seconds), logger.freeMemory);
 	add(out, "name", logger.name);
 	add(out, "version", logger.version);
 	add(out, "mqtt", logger.mqtt);

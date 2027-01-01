@@ -115,7 +115,7 @@ static void ResetSettings(void)
 	if(lfs_present())
 	{
 		// Nobody may change the inverter after this without being allowed again: the password is gone, too
-		static const char* const files[] = { "/battery.cfg", "/inverter.cfg", "/network.cfg" };
+		static const char* const files[] = { "/battery.cfg", "/inverter.cfg", "/network.cfg", "/reading.cfg" };
 		bool failed = false;
 		for(size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
 		{

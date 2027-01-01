@@ -3,10 +3,13 @@
 You need an MQTT broker, Home Assistant's [MQTT integration](https://www.home-assistant.io/integrations/mqtt/), and the
 same broker entered in the logger ([Set up](user-guide.md#set-up)). In Home Assistant, nothing is set up by hand.
 
-The YAML below was checked for correct syntax and entity names. It has not been run in Home Assistant.
+The YAML below was checked for correct syntax and entity names. It has not been run in Home Assistant. The entities were: a Home Assistant took all of a
+simulated Sofar and a simulated Deye without an error. The pictures are from there, with simulated values.
 
 ## What appears by itself
 One device, with the inverter's model and serial number. It takes about 6 minutes until everything is there.
+
+<p align="center"><img alt="The device in Home Assistant: battery mode, and sensors such as battery charge and power" src="images/ha-device.png" width="560"></p>
 
 | Group | Examples |
 |---|---|
@@ -14,6 +17,7 @@ One device, with the inverter's model and serial number. It takes about 6 minute
 | Calculated values | Grid import power, Grid export power, Self-sufficiency today, Battery time left, Battery reserve |
 | Yes/no sensors | "Inverter answers" and "Fault" |
 | Details | everything else the inverter tells, marked "diagnostic" |
+| The logger itself | Wi-Fi signal, how long it runs, free memory and why it started last, marked "diagnostic" |
 
 - **Battery power** is positive while charging. **Grid power** is positive while **exporting**.
 - **The named values, the cards and the Energy dashboard below need a Sofar G3 / HYD or a Deye three-phase 48 V hybrid.** Other
@@ -230,7 +234,7 @@ simulated inverter this way; a real one was not tried.
 To rename safely, do it in Home Assistant, not in the logger.
 
 ## Control
-For Sofar G3 only. **Only part of this was tried on a real inverter:** see [what was tried](../README.md#what-was-tried-and-what-was-not),
+For a Sofar G3, and a Deye three-phase 48 V hybrid [further down](#controls-of-a-deye). **Only part of this was tried on a real inverter:** see [what was tried](../README.md#what-was-tried-and-what-was-not),
 and read [Battery control](battery-control.md) first. Turn on **Inverter control** under
 **Logger** on the logger's own page. These entities then appear, and disappear when it is turned off:
 
@@ -245,9 +249,37 @@ and read [Battery control](battery-control.md) first. Turn on **Inverter control
 | Change storage mode | `self_use`, `time_of_use`, `timing`, `passive`, `peak_shaving`, `export_first`. **Written to the inverter at once** |
 | Limit grid export | on, off |
 | Grid export limit | 0 to 20000 W in steps of 100. A new value also turns the limit on. **Written to the inverter at once** |
+| Most bought, Most sold (peak shaving) | 100 to 50000 W. If both are still 0, set them on the logger's page first. **Written to the inverter at once** |
+| Timing, rule shown; Timing, rule | the rule number from 0, and [the rule as one line](interfaces.md#limits-and-schedules). Hidden until you enable them in Home Assistant |
+| Time of use, rule shown; Time of use, rule | the same |
+| Timing, rule 1 to 4; Time of use, rule 1 to 8 | read only, as the same line, once the inverter has shown them (**Read all rules** on the logger's page). Hidden until you enable them |
+| Reading interval in seconds | `1`, `2`, `5`, `10`: how often power is read. Every inverter has this one |
 | Battery control, Battery saver strategy, Passive timeout | what it is doing now |
 
+<p align="center">
+  <img alt="Controls of a Sofar in Home Assistant" src="images/ha-controls-sofar.png" width="280">
+  <img alt="Controls of a Deye in Home Assistant" src="images/ha-controls-deye.png" width="280">
+  <br><sub>A Sofar and a Deye. Home Assistant cuts long names; a click shows all</sub>
+</p>
+
+### Controls of a Deye
+For a three-phase 48 V hybrid. They need the same switch, and appear and disappear in the same way. All are written to the inverter at once. **Not tried on a real Deye.**
+
+| Entity | Values |
+|---|---|
+| Work mode | `Export first`, `Zero export to load`, `Zero export to CT` |
+| Most power sold | 0 to 24000 W |
+| Sells spare solar power, Time of use, Peak shaving from the grid / from the generator | on, off |
+| Grid limit, Generator limit (peak shaving) | W |
+| Days of time of use | weekdays, Monday is 1: `12345` |
+| Start, battery, power and source of slots 1 to 6 | hidden until you enable them in Home Assistant |
+| Last setting change | `waiting`, `done`, `refused`, `no_answer`, `cancelled` or `not_shown` |
+
+Several commands sent at once are carried out one after the other. If one fails, those after it are dropped, because they may build on it. With a new setting, the old value is back after a moment if the inverter refused it.
+
+### Good to know
 When another app changes the battery through ports 502 or 8899, **Battery mode** goes to `monitor`. Only the logger's own page says that another app
 did it.
 
-Do not change the mode often from automations: more than 20 writes in an hour, or 200 in a day, stops control.
+Automations may change settings as often as you want. Each change is stored in the inverter's memory (EEPROM), which wears out after very many writes.
+Send them without "retain": the broker repeats retained commands at every reconnect.

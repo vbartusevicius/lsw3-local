@@ -29,7 +29,7 @@ passive timeout is 0.
 | `loop` | the inverter ignores that window for 10 samples, or refuses it 3 times | writes a fixed power, adjusted from the measured grid power at most once a minute; stopping does not wait |
 | `topup` | charge is at or below the floor, 60 % by default | charges with the top-up power, **also from the grid**, up to the target |
 
-- A sample is taken every 5 seconds. The window counts as ignored when the battery discharges with more than 300 W, or when
+- A sample is taken every 5 seconds, or every 10 with that [reading interval](user-guide.md). The window counts as ignored when the battery discharges with more than 300 W, or when
   it does not charge although more than 300 W is exported and the charge is under 95 %.
 - `loop` ignores changes under 100 W, except to start and stop.
 - After 10 minutes at 0 W, `loop` no longer repeats it.
@@ -50,6 +50,13 @@ The rules, times and limits are set in the same place: see [below](#limits-and-s
 offered:** they can disconnect the house from the grid.
 
 ## Limits and schedules
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/sofar-timing-dark.png">
+    <img alt="Inverter mode of a Sofar: six modes, and the timing rules as a bar over the day" src="images/sofar-timing-light.png" width="620">
+  </picture>
+</p>
+
 What `peak_shaving`, `timing` and `time_of_use` go by. The inverter keeps it, also without the logger. **Reading was tried on a real
 inverter, and writing the limits of peak shaving. Writing timing and time of use was not, nor the peak shaving mode itself.**
 
@@ -61,6 +68,10 @@ inverter, and writing the limits of peak shaving. Writing timing and time of use
 
 - Of rules that apply at the same time, the first counts. Times can go past midnight.
 - **The inverter shows one rule of each kind at a time**, and only that one can be changed. Choosing another is a write too.
+  **Read all rules** on the page chooses each in turn: 3 writes for timing, 7 for time of use. A real Sofar showed all
+  timing rules, but refused one of time of use now and then, and took the same choice later. So a refused choice is asked for twice more, 3 and 6 seconds
+  later. Whether it has all 8 is not known yet. The logger remembers
+  the rules until it restarts, another inverter answers, or another program changes one.
 - If the inverter is in that mode, it follows a change at once.
 - A rule is written whole, with a last register that starts saving. What the inverter then says there decides whether it is "done"
   or "refused". That is read again after up to 30 seconds. If the rule does not show up in 100 seconds, the page says that instead.
@@ -82,7 +93,14 @@ without the logger. Not tried on a real inverter:
 A **Deye three-phase 48 V** hybrid takes its work mode, time of use, peak shaving and selling, [each on its own](interfaces.md#settings-of-the-inverter). There are
 no battery modes for it. Same switch, and the rules below count. **Not tried on a real Deye.**
 
-- One change writes one register. The logger reads it again just before, and writes its other bits as they are.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/deye-mode-dark.png">
+    <img alt="Inverter mode of a Deye: three work modes, time of use as a bar over the day with six slots, and peak shaving" src="images/deye-mode-light.png" width="620">
+  </picture>
+</p>
+
+- One change is one write, of one register or of the two that hold a large number. The logger reads them again just before, and writes their other bits as they are.
 - The register is read again after every write. "Done" means that it shows the new value.
 - The ranges are those of the biggest models. What a smaller one does with too much was not tried.
 - The logger does not check that the slots follow each other in time.
@@ -97,11 +115,14 @@ no battery modes for it. Same switch, and the rules below count. **Not tried on 
    Sofar G3; other families have [their own settings](#settings-of-other-inverters). The battery window also needs passive
    mode; everything else can be changed from any mode.
 4. **The inverter's mode, its limits and its schedules change only when the owner asks**, once. None is repeated by itself later.
-5. **More than 20 writes in an hour, or 200 in a day, stops control.** So do 3 refusals, or 5 tries without an answer,
-   but battery saver first tries another way after refusals. "Start again", or any battery control setting, goes on. **A restart of the
-   logger also goes on, and counts from zero.** What the battery saver's loop and the owner's other settings write stops at 10 in an hour and
-   150 in a day, so that charging can always be ended. Settings of other inverters may use 16, and switching something on or off all 20, so a schedule that is half changed can
-   still be turned off. Turn time of use off first when you change more than that.
+5. **What the owner changes has no limit**, on the page, over MQTT or from an automation. Each change is stored in the inverter's memory (EEPROM), which
+   wears out after very many writes; solax-modbus speaks of about 100,000. How often is up to the owner. The page says so from 20 in an hour on.
+   **The same order sent again is not a change:** if the inverter does not do what was asked, repeats count as the logger's own, and stop at 10 in an hour.
+   Two different orders that take turns are two changes each time, so they have no limit.
+   **What the logger writes by itself has one:** at 20 in an hour, or 200 in a day, control stops. Those are repeated windows and the battery
+   saver's own steps, and the steps already wait at 10 in an hour and 150 in a day. 3 refusals, or 5 tries without an answer, stop control too, but battery saver
+   first tries another way after refusals. "Start again" goes on once the limit has room again, and a changed battery control setting at once. **A restart of the logger also goes on, and counts from zero.**
+   Turn time of use off before changing many of its slots: the inverter goes by a schedule that is half changed.
 6. Failed writes are tried again after 5 seconds, then twice as long each time.
 7. Nothing is decided from a charge that has not been read since the start.
 8. **One place writes** for the logger. Web, MQTT and console all go through it.

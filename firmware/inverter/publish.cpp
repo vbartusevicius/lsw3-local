@@ -34,6 +34,12 @@ const BinaryEntity BinaryEntities[] = {
 	{ "online", "Inverter answers", "connectivity", false },
 	{ "fault", "Fault", "problem", true },
 };
+constexpr MetricInfo LoggerEntities[] = {
+	{ "signal", "Logger Wi-Fi signal", "dBm", "signal_strength", "measurement" },
+	{ "uptime", "Logger running for", "s", "duration", nullptr },
+	{ "free_memory", "Logger free memory", "B", "data_size", "measurement" },
+	{ "restart", "Logger last restart", nullptr, nullptr, nullptr },
+};
 constexpr size_t BinaryEntityCount = sizeof(BinaryEntities) / sizeof(BinaryEntities[0]);
 constexpr size_t TextEntityCount = sizeof(TextEntities) / sizeof(TextEntities[0]);
 
@@ -140,6 +146,16 @@ bool writeDetailNamed(const Monitor& monitor, const char* part, Text& out)
 	return false;
 }
 
+void writeLogger(const LoggerFacts& logger, Text& out)
+{
+	constexpr int NoSignal = -128;	// what the SDK gives when it does not know
+	out.addFormat("{\"uptime\":%lu,\"free_memory\":%u", static_cast<unsigned long>(logger.uptimeSeconds), logger.freeMemory);
+	if(logger.signal > NoSignal && logger.signal < 0)
+		out.addFormat(",\"signal\":%d", logger.signal);
+	addOptional(out, "restart", logger.restart);
+	out.add("}");
+}
+
 size_t detailMessages(const Monitor& monitor)
 {
 	return messagesOf(monitor.details());
@@ -181,7 +197,7 @@ bool writePast(const PastState& past, size_t message, Text& out)
 
 namespace {
 
-enum class Kind : uint8_t { Value, Derived, Text, Binary, Detail };
+enum class Kind : uint8_t { Value, Derived, Text, Binary, Logger, Detail };
 
 struct Entity
 {
@@ -198,11 +214,12 @@ size_t countOf(const Monitor& monitor, Kind kind)
 		case Kind::Derived: return hasCommonValues ? derivedSensors().size() : 0;
 		case Kind::Text: return TextEntityCount;
 		case Kind::Binary: return BinaryEntityCount;
+		case Kind::Logger: return sizeof(LoggerEntities) / sizeof(LoggerEntities[0]);
 		default: return monitor.details().count();
 	}
 }
 
-constexpr Kind Kinds[] = { Kind::Value, Kind::Derived, Kind::Text, Kind::Binary, Kind::Detail };
+constexpr Kind Kinds[] = { Kind::Value, Kind::Derived, Kind::Text, Kind::Binary, Kind::Logger, Kind::Detail };
 
 Entity entityAt(const Monitor& monitor, size_t index)
 {
@@ -239,6 +256,7 @@ MetricInfo infoOf(const Monitor& monitor, const Entity& entity)
 			const BinaryEntity& binary = BinaryEntities[entity.index];
 			return { binary.key, binary.name, nullptr, binary.deviceClass, nullptr };
 		}
+		case Kind::Logger: return LoggerEntities[entity.index];
 		default: break;
 	}
 	const Field& field = monitor.details().field(entity.index);
@@ -297,7 +315,7 @@ const char* entityComponent(const Monitor& monitor, size_t index)
 void writeEntityKey(const Monitor& monitor, size_t index, Text& out)
 {
 	const Entity entity = entityAt(monitor, index);
-	out.add(entity.kind == Kind::Detail ? "detail_" : "");
+	out.add(entity.kind == Kind::Detail ? "detail_" : entity.kind == Kind::Logger ? "logger_" : "");
 	writeMember(infoOf(monitor, entity), out);
 }
 
@@ -311,6 +329,7 @@ bool entityHasValue(const Monitor& monitor, size_t index)
 		case Kind::Derived: return readDerived(derivedSensors()[entity.index], Readings(*monitor.profile(), monitor.registers()), value);
 		case Kind::Text: return knownText(TextEntities[entity.index], monitor.status()) != nullptr;
 		case Kind::Binary: return !BinaryEntities[entity.index].whileOnline || monitor.status().state;
+		case Kind::Logger: return true;
 		default: break;
 	}
 	char buffer[MaxDetailText];
@@ -322,29 +341,33 @@ void writeDiscovery(const Monitor& monitor, size_t index, const Device& device, 
 {
 	const Entity entity = entityAt(monitor, index);
 	const MetricInfo info = infoOf(monitor, entity);
-	const bool isDetail = entity.kind == Kind::Detail, isBinary = entity.kind == Kind::Binary;
+	const bool isDetail = entity.kind == Kind::Detail, isBinary = entity.kind == Kind::Binary, isLogger = entity.kind == Kind::Logger;
 	char keyBuffer[96], topicBuffer[24];
 	Text key(keyBuffer, sizeof(keyBuffer)), topic(topicBuffer, sizeof(topicBuffer));
 	writeMember(info, key);
 	topic.add("~/inverter");
 	if(isDetail)
 		topic.addFormat("/%u", static_cast<unsigned>(entity.index / DetailsPerMessage));
+	if(isLogger)
+		topic.add("/logger");
 	out.addFormat("{\"name\":\"%s\",\"uniq_id\":\"%s_", info.name, device.id);
 	writeEntityKey(monitor, index, out);
 	out.add("\",\"~\":\"").addSafe(device.baseTopic);
-	out.addFormat(isBinary ? "\",\"stat_t\":\"%s\",\"val_tpl\":\"{{'ON' if value_json.%s else 'OFF'}}\""
-		: "\",\"stat_t\":\"%s\",\"val_tpl\":\"{{value_json.%s}}\"", topicBuffer, keyBuffer);
+	// Without a default, Home Assistant logs a warning for each value that a silent inverter does not have
+	out.addFormat(isBinary ? "\",\"stat_t\":\"%s\",\"val_tpl\":\"{{'ON' if value_json.%s|default(false) else 'OFF'}}\""
+		: "\",\"stat_t\":\"%s\",\"val_tpl\":\"{{value_json.%s|default(None)}}\"", topicBuffer, keyBuffer);
 	out.add(",\"avty_mode\":\"all\",\"avty\":[{\"t\":\"~/connected\"}");
 	if(!isBinary || BinaryEntities[entity.index].whileOnline)
 	{
-		out.add(",{\"t\":\"~/inverter\",\"val_tpl\":\"{{'online' if value_json.online else 'offline'}}\"}");
+		if(!isLogger)
+			out.add(",{\"t\":\"~/inverter\",\"val_tpl\":\"{{'online' if value_json.online else 'offline'}}\"}");
 		out.addFormat(",{\"t\":\"%s\",\"val_tpl\":\"{{'online' if value_json.%s is defined else 'offline'}}\"}", topicBuffer, keyBuffer);
 	}
 	out.add("]");
 	addOptional(out, "unit_of_meas", info.unit);
 	addOptional(out, "dev_cla", info.deviceClass);
 	addOptional(out, "stat_cla", info.stateClass);
-	if(isDetail || isBinary)
+	if(isDetail || isBinary || isLogger)
 		out.add(",\"ent_cat\":\"diagnostic\"");
 	writeDevice(monitor, device, out);
 	out.add("}");

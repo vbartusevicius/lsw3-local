@@ -9,6 +9,7 @@ namespace {
 constexpr uint16_t DeviceType = 0;
 constexpr uint16_t Protocol = 2;
 constexpr uint16_t SerialNumber = 3;
+constexpr uint16_t SolarInputsAndPhases = 22;	// a byte each
 constexpr uint16_t State = 500;
 
 // The first register of each family. Newer inverters use the first form, the published protocol the second.
@@ -19,7 +20,7 @@ constexpr uint16_t LowVoltageTypes[] = { 0x0005, 0x0500 };
 constexpr uint16_t HighVoltageTypes[] = { 0x0006, 0x0007, 0x0008, 0x0600, 0x0601 };
 
 // Read with the details
-constexpr uint16_t BatteryManagedBy = 111, ByCharge = 1;
+constexpr uint16_t BatteryManagedBy = 111, ByCharge = 1, NoBattery = 2;
 constexpr uint16_t ShutdownCharge = 115;
 constexpr uint16_t WorkMode = 142, TimeOfUse = 146;
 constexpr uint16_t BmsVoltage = 215;
@@ -87,6 +88,13 @@ bool fromBms(const RegisterStore& registers, Register source, int32_t& value)
 	return registers.get(holding(BmsVoltage), voltage) && voltage && Decode(registers, source, value);
 }
 
+// Without a battery it counts 0 %, which would look like an empty one
+bool charge(const RegisterStore& registers, Register source, int32_t& value)
+{
+	uint16_t managedBy;
+	return !(registers.get(holding(BatteryManagedBy), managedBy) && managedBy == NoBattery) && unsigned16(registers, source, value);
+}
+
 bool percent(const RegisterStore& registers, Register source, int32_t& value)
 {
 	return unsigned16(registers, source, value) && value > 0 && value <= 100;
@@ -125,7 +133,7 @@ constexpr Sensor Sensors[] = {
 	{ Metric::LoadPower, holding(653), power32<659>, 1, 0 },
 	{ Metric::GridPower, holding(625), power32<690>, -1, 0 },
 	{ Metric::BatteryPower, holding(590), signed16, -1, 0 },
-	{ Metric::BatteryCharge, holding(588), unsigned16, 1, 0 },
+	{ Metric::BatteryCharge, holding(588), charge, 1, 0 },
 	{ Metric::InverterPower, holding(636), power32<694>, 1, 0 },
 	{ Metric::SolarToday, holding(529), unsigned16, 1, 1 },
 	{ Metric::SolarTotal, holding(534), unsigned32LowFirst, 1, 1 },
@@ -226,6 +234,13 @@ bool Deye::recognise(const RegisterStore& registers, Identity& identity) const
 		if(type == known)
 			return true;
 	return false;
+}
+
+uint8_t Deye::solarInputs(const RegisterStore& registers) const
+{
+	uint16_t value;
+	const bool known = ownSensors.size() && registers.get(holding(SolarInputsAndPhases), value) && value >> 8 && value >> 8 <= MostSolarInputs;
+	return known ? static_cast<uint8_t>(value >> 8) : MostSolarInputs;
 }
 
 void Deye::readStatus(const RegisterStore& registers, Status& status) const

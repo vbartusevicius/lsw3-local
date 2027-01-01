@@ -263,3 +263,16 @@
 - **First real Deye, and first inverter through a DB9 plug**, reported in the same issue: a SUN-20K-SG05LP3-EU-SM2 on the sealed `LSW3_32U_5406_1.0B` logger. Model and 9600 baud were found, the full
   page appears. Battery switched off, values not compared with the display. The setup network did not fail again. Two faults on the page: "undefined" after the serial number, and settings of a
   Deye, which cannot be controlled. Both reproduced with a simulated Deye and fixed.
+- **Installed `2027.01.01.2019` on the opened logger**, over the web from `1643`, on the real inverter. Recognised within 40 s, values as before, battery saver went on without a
+  write. After 7 minutes: no restart, 501 answers and 7 failures, 105050 bytes of memory free.
+- **"Read all rules" on the real Sofar**, pressed twice by the owner in passive mode: 8 writes. All timing rules came, and each had its own content, so the content
+  changes together with the number. Of time of use, the third rule was refused the first time and shown the second time; then the fifth was refused. With which
+  error was not recorded. Mode, limits and battery window stayed as they were. Since then a refused choice is asked for again, and the error number is shown.
+- **Installed `2027.01.01.2056` on the opened logger**, over the web from `2019`, on the real inverter. After 7 minutes: no restart, 527 answers and 7 failures, 105560 bytes of
+  memory free, battery saver on, nothing written, totals as before.
+- **"Read all rules" again on the real Sofar**, in passive mode: 9 writes. All timing rules came. The fourth rule of time of use was refused three times within 9 s, with Modbus error 3 (value
+  not allowed), although the same rule was shown some hours before. Why is not known.
+- **The entities in a real Home Assistant**, run on a computer with a broker and a simulated Sofar and Deye: it took all 546 without an error, 40 of them hidden as intended. Found there and fixed: one
+  warning in its log per value and message while an inverter is silent, and names that were cut to the same text. Commands from Home Assistant were not tried there.
+- **Installed `2027.01.01.2141` on the opened logger**, over the web from `2056`, on the real inverter. Inverter back 20 s after the start, values as before. After 5 minutes: no restart, 372 answers and
+  7 failures, all 7 in the first 20 s, 105441 bytes of memory free, battery saver on, nothing written. Not looked at: what Home Assistant at home made of it.

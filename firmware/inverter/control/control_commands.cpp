@@ -178,6 +178,11 @@ bool commandSchedule(const char* key, const char* value, ScheduleControl& schedu
 {
 	if(!strcmp(key, "peak_shaving"))
 		return changeRule<PeakShaving>(value, schedule);
+	if(!strcmp(key, "peak_shaving_buy") || !strcmp(key, "peak_shaving_sell"))	// one of them, the other stays
+	{
+		PeakShaving limits;
+		return schedule.stored(limits) && parseWhole(value, strcmp(key, "peak_shaving_buy") ? limits.sell : limits.buy) && schedule.change(limits);
+	}
 	if(!strcmp(key, "timing"))
 		return changeRule<TimingRule>(value, schedule);
 	if(!strcmp(key, "time_of_use"))
@@ -226,6 +231,24 @@ bool parseSettings(const char* text, ControlSettings& settings)
 	return true;
 }
 
+void writeRules(const ScheduleControl& schedule, Text& out)
+{
+	const auto add = [&out](uint8_t slot, const auto* rule)
+	{
+		out.add(slot ? "," : "").add(rule ? "\"" : "null");
+		if(rule)
+			writeRule(*rule, out);
+		out.add(rule ? "\"" : "");
+	};
+	out.add("{\"timing\":[");
+	for(uint8_t slot = 0; slot < TimingRule::Slots; slot++)
+		add(slot, schedule.timingRule(slot));
+	out.add("],\"time_of_use\":[");
+	for(uint8_t slot = 0; slot < TimeOfUseRule::Slots; slot++)
+		add(slot, schedule.timeOfUseRule(slot));
+	out.add("]}");
+}
+
 void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const ExportLimitControl& exportLimit,
 	const ScheduleControl& schedule, const InverterSettingControl& setting, const Monitor& monitor, Text& out)
 {
@@ -239,6 +262,7 @@ void writeControl(const BatteryControl& battery, const StorageModeControl& stora
 	out.addFormat("{\"enabled\":%s,\"mode\":\"%s\"", settings.enabled ? "true" : "false", modeName(settings.mode));
 	for(const NumberSetting& number : Numbers)
 		out.addFormat(",\"%s\":%ld", number.key, static_cast<long>(number.get(settings)));
+	out.addFormat(",\"%s\":%u", ReadingIntervalKey, monitor.readingPace().seconds);
 	addName("condition", conditionName(report.condition));
 	const bool hasReason = report.reason != ControlReport::Reason::None;
 	out.addFormat(",\"text\":\"%s%s%s\"", describe(report.condition), hasReason ? ". " : "", describe(report.reason));
@@ -262,6 +286,8 @@ void writeControl(const BatteryControl& battery, const StorageModeControl& stora
 	addRule<TimingRule>("timing", schedule, out);
 	addRule<TimeOfUseRule>("time_of_use", schedule, out);
 	addName("schedule_request", resultName(schedule.result()));
+	if(monitor.writeRefusal())
+		out.addFormat(",\"refusal\":%u", static_cast<unsigned>(monitor.writeRefusal()));
 	addName("setting", setting.lastKey());
 	addName("setting_request", resultName(setting.result()));
 	out.add("}");

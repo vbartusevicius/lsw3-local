@@ -4,7 +4,7 @@
 
 namespace inverter {
 
-enum class ChangeResult : uint8_t { None, Waiting, Done, Refused, NoAnswer, Cancelled, TooManyWrites, NotShown };
+enum class ChangeResult : uint8_t { None, Waiting, Done, Refused, NoAnswer, Cancelled, NotShown };
 const char* resultName(ChangeResult result);	// nullptr for None
 
 // Changes a setting that the inverter keeps, once, when the owner asks for it. Nothing here does it by itself, and nothing is
@@ -18,11 +18,15 @@ public:
 	void tick(Millis now);
 
 	ChangeResult result() const { return last; }
+	bool isIdle() const { return phase == Phase::Idle; }
 
 	// Every register is read again within 30 seconds, and forgotten after three lost answers. What is still known after
 	// this time was therefore read after the write.
 	static constexpr Millis ReadAgain = 100000;
 	static constexpr Millis GiveUp = 600000;
+	// A real Sofar refuses to show the next rule now and then, and does it when asked again
+	static constexpr Millis RefusalPause = 3000;
+	static constexpr uint8_t MostRefusals = 3;
 
 protected:
 	SettingControl(BatteryControl& battery, Monitor& monitor, WriteTurn::Writer who)
@@ -35,7 +39,6 @@ protected:
 	bool current(const ControlWrite& like, uint16_t (&values)[ControlWrite::MaxRegisters]) const;
 	// The same, but what was just confirmed goes before registers that were not read since
 	bool latest(const ControlWrite& like, uint16_t (&values)[ControlWrite::MaxRegisters]) const;
-	bool isIdle() const { return phase == Phase::Idle; }
 	bool isOn() const { return battery.settings().enabled; }
 	// For what happens before there is an order
 	void tell(ChangeResult result) { last = result; }
@@ -50,10 +53,10 @@ private:
 		Sent,
 		Settling,	// done, but the registers still show what was there, or how saving went
 		Checking,	// no answer: the registers have to tell
+		Refused,	// for now: asked again after a pause
 	};
 
 	bool isAllowed() const;
-	bool hasBudget() const;
 	// Done only once the registers show it
 	bool hasToShow() const { return us == WriteTurn::Writer::Schedule || us == WriteTurn::Writer::Setting; }
 	bool isOvertaken() const;	// another program wrote there after the order
@@ -63,6 +66,7 @@ private:
 	void sent(Millis now);
 	void settling(Millis now);
 	void checking(Millis now);
+	bool mayAskAgain() const;	// after a refusal
 	bool saved(ChangeResult& result) const;	// false while that is not known
 	void finish(ChangeResult result);
 
@@ -73,7 +77,9 @@ private:
 	ControlWrite wanted;
 	uint16_t before[ControlWrite::MaxRegisters] = {};
 	ChangeResult last = ChangeResult::None;
+	bool repeated = false;	// the same order as the last one: something may send it all the time
 	bool retried = false;
+	uint8_t refusals = 0;
 	bool unsure = false;	// a write had no answer, and the registers may be older than it
 	bool wasOffline = false;
 	uint32_t seenChanges = 0;	// of other programs, when the order came
@@ -113,6 +119,7 @@ public:
 	bool change(const char* key, const char* value);
 	void cancel();
 	void tick(Millis now);
+	bool isIdle() const { return !next && SettingControl::isIdle(); }
 	// Which one the result is about. nullptr before the first
 	const char* lastKey() const { return latestKey; }
 
@@ -126,6 +133,24 @@ private:
 	const Setting* next = nullptr;
 	char nextValue[Setting::LongestValue + 1] = {};
 	Stopwatch asked;
+};
+
+// The rules of one kind that the inverter has shown. It shows one at a time, and asking for another is a write.
+template <typename Rule>
+class RuleMemory
+{
+public:
+	void remember(const Rule& rule)
+	{
+		rules[rule.slot] = rule;
+		known |= 1u << rule.slot;
+	}
+	void forget() { known = 0; }
+	const Rule* rule(uint8_t slot) const { return known >> slot & 1 ? &rules[slot] : nullptr; }
+
+private:
+	Rule rules[Rule::Slots] = {};
+	uint32_t known = 0;
 };
 
 // Limits and rules for the inverter's own modes. It shows one rule of each kind at a time; only that one can be changed.
@@ -147,8 +172,20 @@ public:
 	bool showTiming(uint8_t slot);
 	bool showTimeOfUse(uint8_t slot);
 
+	// As it was last seen, also while another one is shown. nullptr before that.
+	const TimingRule* timingRule(uint8_t slot) const { return timings.rule(slot); }
+	const TimeOfUseRule* timeOfUseRule(uint8_t slot) const { return timesOfUse.rule(slot); }
+	void tick(Millis now);
+
 private:
 	bool ask(bool isValid, const ControlWrite& order) { return isValid && isIdle() && request(order); }
+	template <typename Rule>
+	void look(const ControlWrite& like, RuleMemory<Rule>& memory);
+
+	RuleMemory<TimingRule> timings;
+	RuleMemory<TimeOfUseRule> timesOfUse;
+	Identity owner = {};		// the inverter that has them
+	uint32_t seenGuests = 0;	// changes by other programs
 };
 
 }

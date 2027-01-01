@@ -13,25 +13,35 @@ public:
 
 	explicit WriteTurn(Monitor& monitor) : monitor(monitor) {}
 
-	void tick(Millis now) { writes.tick(now); }
+	void tick(Millis now)
+	{
+		all.tick(now);
+		own.tick(now);
+	}
 
 	// False while somebody else has it
 	bool take(Writer who);
 	bool isOf(Writer who) const { return owner == who; }
 	void giveBack(Writer who);
 
+	// What the logger writes by itself has a limit. What the owner asks for has none: how much wear it is worth is theirs to decide.
+	// The same order again counts as the logger's: an automation may repeat it without end.
+	enum class Cause : uint8_t { Owner, Logger };
+
 	// Takes the turn too. False when the write cannot be handed over now.
-	bool submit(Writer who, const ControlWrite& order, Millis now);
+	bool submit(Writer who, const ControlWrite& order, Cause cause, Millis now);
 	// True once, when the write of `who` has ended
 	bool finished(Writer who, WriteState& result);
 	// Takes back a write that was not sent yet, and gives back the turn
 	bool withdraw(Writer who);
 
-	const WriteBudget& budget() const { return writes; }
+	const WriteBudget& writes() const { return all; }
+	const WriteBudget& budget() const { return own; }
 
 private:
 	Monitor& monitor;
-	WriteBudget writes;
+	WriteBudget all;	// only counted
+	WriteBudget own;	// what the logger wrote by itself
 	Writer owner = Writer::Nobody;
 	bool waiting = false;	// the monitor has the owner's write
 };

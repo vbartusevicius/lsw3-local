@@ -65,9 +65,20 @@ def flags(item, raw):
     for l in item["lookup"]:
         if isinstance(l.get("bit"), int):
             names.setdefault(l["bit"], gen_safe(l["value"]))
+    for l in item["lookup"]:  # a day is only named together with "Enabled"
+        other = [b for b in range(32) if isinstance(l.get("key"), int) and l["key"] >> b & 1 and b not in names]
+        if names and len(other) == 1:
+            names[other[0]] = gen_safe(l["value"])
     nothing = [gen_safe(l["value"]) for l in item["lookup"] if l.get("key") == 0]
     raw &= item.get("mask", raw)
     return ", ".join(names.get(b, f"bit {b}") for b in range(raw.bit_length()) if raw >> b & 1) or (nothing + ["None"])[0]
+
+
+def switch(item, raw):
+    """As in their switch.py"""
+    value = item.get("value")
+    value = value if isinstance(value, dict) else {}
+    return "Off" if (raw >> value["bit"] & 1 if "bit" in value else raw) == value.get(False, value.get("off", 0)) else "On"
 
 
 def same(form, ours, their, item, raw, hour_in_high_byte):
@@ -75,16 +86,20 @@ def same(form, ours, their, item, raw, hour_in_high_byte):
         their = "".join(c for c in their or "" if " " < c < "\x7f" and c not in '"\\') or None
     if ours == UNKNOWN and any("default" in (item.get(k) or {}) for k in ("range", "validation")):
         return True  # they fill in a default, we say nothing
-    if ours == UNKNOWN or their is None:
+    if form != "Flags" and (ours == UNKNOWN or their is None):
         return ours == UNKNOWN and their is None
     if form == "Time" and hour_in_high_byte:
         return ours == f"{raw >> 8:02}:{raw & 255:02}"
     if form in ("Time", "TimeHex") and len(item["registers"]) == 1:
         return ours == their
+    if form == "Flags" and ours == UNKNOWN:
+        return raw == (1 << 16 * len(item["registers"])) - 1
     if form == "Flags":
         return flags(item, raw).startswith(ours) if len(ours) > 150 else ours == flags(item, raw)
     if form == "Number":
         return abs(float(ours) - float(their)) <= 1e-9 * max(1, abs(float(their))) + 10 ** -min(item.get("digits") or 6, 6)
+    if form == "Choice" and item.get("platform") == "switch" and "lookup" not in item:
+        return ours == switch(item, raw) or ours.startswith("0x")
     if form == "Choice":
         return ours == gen_safe(their) or ours.startswith("0x")
     if form == "Ascii":

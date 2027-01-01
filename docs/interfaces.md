@@ -18,6 +18,7 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `GET /solar/sections.json` | how the inverter is set, as the page shows it; and, while control is on, which of its [own settings](#settings-of-the-inverter) can be changed |
 | `GET /solar/models.json` | supported models, and the chosen one |
 | `POST /solar/model?use=ID` | choose a model, or `auto` |
+| `POST /solar/model?interval=SECONDS` | read power every 1, 2, 5 or 10 seconds. `logger` of `/solar.json` has it as `power_interval` |
 | `GET /solar/control.json` | battery control, same content as MQTT |
 | `POST /solar/control?key=K&value=V` | one [control key](#control-keys) |
 | `POST /solar/network?access=A` | what [other programs](#modbus-tcp-and-solarman-v5) may do: `off`, `read`, `write` or `write ADDRESS` |
@@ -60,11 +61,14 @@ In safe mode a crash and a stuck program leave no trace. The file is written onl
 
 | Topic | Content |
 |---|---|
-| `CLIENT/inverter` | common and calculated values, every 10 s |
+| `CLIENT/inverter` | common and calculated values, every 10 s; every 1 or 2 s if power is [read that often](user-guide.md#reading-interval) |
 | `CLIENT/inverter/0`, `/1`, ... | details, up to 12 per message |
 | `CLIENT/inverter/history`, `/history/0`, `/history/1`, ... | [what MQTT missed](#what-mqtt-missed) |
 | `CLIENT/inverter/control` | battery control, on every change and once a minute while it is on; once more when it is turned off |
-| `CLIENT/inverter/set/KEY` | commands, one [control key](#control-keys) each. Listened to only while control is on |
+| `CLIENT/inverter/settings` | the [settings of the inverter](#settings-of-the-inverter) by key, on every change and once a minute while control is on. Not for a Sofar |
+| `CLIENT/inverter/rules` | for a Sofar: all rules of [timing and time of use](#limits-and-schedules) that the inverter has shown since the logger started or another program changed them, on every change and once a minute while control is on. null is one not seen yet |
+| `CLIENT/inverter/logger` | the logger itself, once a minute: `signal` in dBm, `uptime` in seconds, `free_memory` in bytes, and `restart`, [why it started last](#why-it-restarted) |
+| `CLIENT/inverter/set/KEY` | commands, one [control key](#control-keys) each. Listened to only while control is on. Up to 32 wait for their turn; what does not get one within 2 minutes is dropped, and so is what waits behind one that failed |
 
 **Anyone who can publish to your broker can turn control on:** OpenBeken runs every console command sent to
 `cmnd/CLIENT/COMMAND`, also `inverterControl` and `inverterNetwork`. Read from its code, not tried. Protect the broker with a password.
@@ -94,6 +98,7 @@ a slow connection fewer: live values go first. Each snapshot is one message like
 | Key | Values |
 |---|---|
 | `enabled`, `mode` and the six numbers | the settings |
+| `reading_interval` | seconds between two readings of power |
 | `condition`, `text` | `off`, `monitoring`, `waiting`, `not_supported`, `not_recognised`, `not_passive`, `active` or `stopped`; and the same in words |
 | `reason` | why it stopped: `refused`, `no_answer`, `too_many_writes` |
 | `strategy` | battery saver only: `window`, `loop` or `topup` |
@@ -101,8 +106,9 @@ a slow connection fewer: live values go first. Each snapshot is one message like
 | `lowest`, `highest` | the battery window in W |
 | `writes_hour`, `writes` | writes in the last hour, and since start |
 | `passive_timeout_s`, `timeout_action` | read from the inverter; `standby` or `previous` |
-| `storage_mode`, `storage_request` | the mode now; and `waiting`, `done`, `refused`, `no_answer`, `cancelled` or `too_many_writes`. Schedules also have `not_shown`: taken, but not seen in the registers after 100 s |
+| `storage_mode`, `storage_request` | the mode now; and `waiting`, `done`, `refused`, `no_answer` or `cancelled`. Schedules also have `not_shown`: taken, but not seen in the registers after 100 s |
 | `export_limit_on`, `export_limit`, `export_request` | the export limit in the inverter, in W, left out while it is not known; and the same words |
+| `refusal` | the error number (Modbus exception) of the last write that the inverter refused. Left out before the first |
 | `setting`, `setting_request` | the [inverter's own setting](#settings-of-the-inverter) changed last, and the same words |
 | `peak_shaving`, `timing`, `time_of_use`, `schedule_request` | what the inverter's modes go by, [as in the commands](#limits-and-schedules), left out while not known; and the same words |
 
@@ -122,9 +128,10 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `storage_mode` | `self_use`, `time_of_use`, `timing`, `passive`, `peak_shaving`, `export_first` | writes at once |
 | `export_limit` | 0 to 20000 W in steps of 100. Also turns the limit on | writes at once |
 | `export_limit_on` | `on`, `off`. `on` is refused while the limit is 0 W | writes at once |
+| `reading_interval` | 1, 2, 5 or 10 seconds, for every inverter. The [same setting](user-guide.md#reading-interval) as on the page; nothing is written to the inverter | 5 |
 
 ### Settings of the inverter
-For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` on do nothing there, and these do nothing on a Sofar. **Not tried on a real inverter.**
+For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` to `export_limit_on` do nothing there, and the `condition` of battery control stays `not_supported`, and these do nothing on a Sofar. **Not tried on a real inverter.**
 
 | Key | Values | Register |
 |---|---|---|
@@ -132,13 +139,18 @@ For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` on do
 | `sell_solar` | `Yes`, `No` | 145 |
 | `sell_power` | 0 to 24000 W | 143 |
 | `slots` | time of use: `On`, `Off` | 146, bit 0 |
-| `slots_days` | its weekdays, Monday is 1: `12345` | 146, bits 1 to 7 |
+| `slots_days` | its weekdays in order, at least one, Monday is 1: `12345` | 146, bits 1 to 7 |
 | `slot1_time` to `slot6_time` | start, in steps of 5 minutes: `05:30` | 148 to 153 |
 | `slot1_power` to `slot6_power` | 0 to 32000 W | 154 to 159 |
 | `slot1_charge` to `slot6_charge` | 0 to 100 % | 166 to 171 |
 | `slot1_source` to `slot6_source` | charges from `Solar`, `Grid`, `Generator` or `Grid, generator` | 172 to 177, bits 0 and 1 |
 | `grid_shaving`, `gen_shaving` | peak shaving from the grid, from the generator: `On`, `Off` | 178, two bits each |
-| `grid_shaving_power`, `gen_shaving_power` | 0 to 16000 W | 191, 190 |
+| `grid_shaving_power`, `gen_shaving_power` | 0 to 40000 W, 0 to 16000 W | 191, 190 |
+
+`/solar/sections.json` has `sections`, each a title, a state and rows, and `settings`, those that can be changed. A setting with a choice can have `about`,
+one explanation per option. The row of a time slot ends with `{"from":0,"to":300,"level":80,"charges":true}`: minutes since midnight, and `level` is left out if
+the inverter goes by voltage. `rules` has the lines below for `timing` (4) and `time_of_use` (8), in order; null is one that the
+logger has not read since it started or another program changed them.
 
 ### Limits and schedules
 One line each, exactly like this. What it means: [Battery control](battery-control.md#limits-and-schedules). All write at once.
@@ -146,17 +158,19 @@ One line each, exactly like this. What it means: [Battery control](battery-contr
 | Key | Value | Example |
 |---|---|---|
 | `peak_shaving` | most bought, most sold, W | `5000 3000` |
+| `peak_shaving_buy`, `peak_shaving_sell` | one of them, W | `5000` |
 | `timing` | rule, then charging and discharging: on or off, times, W | `0 on 22:00-06:00 3000 off 18:00-21:30 2500` |
 | `time_of_use` | rule, on or off, times, target %, W, first and last day, weekdays from 1 = Monday | `0 on 00:00-02:00 90 4000 10-01 02-28 12345` |
 | `timing_slot`, `time_of_use_slot` | the rule to show, 0 to 3 and 0 to 7 | `1` |
 
-A rule can be changed only while the inverter shows it. The page counts rules from 1. Home Assistant gets no entities for these yet.
+A rule can be changed only while the inverter shows it: the page chooses it first. The page and Home Assistant's names count rules from 1.
 
 ## Console commands
 
 | Command | What |
 |---|---|
 | `inverterProfile ID` | choose a model; `auto` goes back. Kept |
+| `inverterInterval SECONDS` | read power every 1, 2, 5 or 10 seconds. Kept |
 | `inverterNetwork off`, `read`, `write` or `write ADDRESS` | what other programs may do on [ports 502 and 8899](#modbus-tcp-and-solarman-v5). `0` and `1` mean `off` and `read`. Kept |
 | `inverterStorage clear` | erases the stored history. Takes minutes |
 | `ntp_setServer ADDRESS` | OpenBeken's own: the time server. Kept |
@@ -175,6 +189,8 @@ Ports **502** and **8899**, read only unless the owner allows more, **without a 
 
 - Exceptions: `01` for a function that is not known or not allowed, `03` for a count that does not fit, `0B` when the inverter did not answer or
   is not found. A refusal from the inverter keeps its own code.
+- With `write`, everything that the page changes **in the inverter** can be changed here, too: the registers are in the tables above and in
+  [Battery control](battery-control.md). What the logger does itself, such as battery saver, has no register. That goes over MQTT.
 - **A write is sent once.** After `0B` it may have been carried out or not. The stock firmware would send it again.
 - Unit 0 and 255 mean the inverter. Others are passed on.
 - After a write without an answer, nothing is asked for a second, so that a late answer cannot be taken for another one.
@@ -189,5 +205,5 @@ Ports **502** and **8899**, read only unless the owner allows more, **without a 
 ## Files on the logger
 The history is not a file: it is on the second flash chip, see [Architecture](architecture.md#storage).
 
-`/inverter.cfg` keeps the chosen model, `/battery.cfg` the control settings, `/network.cfg` what other programs may do, `/restarts.txt` why it
+`/inverter.cfg` keeps the chosen model, `/reading.cfg` the reading interval, `/battery.cfg` the control settings, `/network.cfg` what other programs may do, `/restarts.txt` why it
 restarted. A damaged file counts as "automatic", "off" and "read only".

@@ -92,10 +92,10 @@ SaverStrategy BatterySaver::strategy(const ControlSettings& settings) const
 	return isToppingUp(settings) ? SaverStrategy::TopUp : looping ? SaverStrategy::Loop : SaverStrategy::Window;
 }
 
-// The monitor does not count its readings. It reads the power values every 5 seconds, so this looks at them as often.
+// The monitor does not count its readings, so this looks at the values as often as they are read.
 bool BatterySaver::isNewSample(const BatterySample& sample, Millis now)
 {
-	if(!sample.powerKnown || (sampled.isRunning() && !sampled.passed(now, SamplePeriod)))
+	if(!sample.powerKnown || (sampled.isRunning() && !sampled.passed(now, samplePeriod)))
 		return false;
 	sampled.start(now);
 	return true;
@@ -167,7 +167,7 @@ void BatterySaver::beginLoop(const ControlSettings& settings, Millis now)
 // heard about the steps, and adding them up would overshoot.
 void BatterySaver::stepLoop(const ControlSettings& settings, const BatterySample& sample, bool sparing, Millis now)
 {
-	if(!changed.passed(now, LoopSettle))
+	if(!changed.passed(now, 2 * samplePeriod))	// until then the values may be older than the change
 		return;
 	// Ordering more than the battery takes would only add up, and be charged from the grid once it takes it
 	const bool takesAll = saver::takes(loopPower, sample.battery);

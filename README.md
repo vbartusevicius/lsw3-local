@@ -140,14 +140,13 @@ emulator only.
 
 ## Change settings of the inverter
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/control-dark.png">
-    <img alt="Three settings: battery mode, opened, with Watch only, Automatic, Battery saver, Charge and Standby; inverter mode; export limit" src="docs/images/control-light.png" width="620">
-  </picture>
+  <img alt="Scrolling through the logger's page: power now, the last 24 hours, the inverter mode with its timing rules, and the logger's own settings" src="docs/images/tour.gif" width="720">
+  <br><sub>The logger's own page, with simulated values. <a href="docs/battery-control.md#settings-of-other-inverters">A Deye</a> and <a href="docs/home-assistant.md#control">Home Assistant</a> look like this</sub>
 </p>
 
 Keep the battery for an outage, top it up between two levels, or charge with a fixed power. From the page, MQTT or Home
 Assistant. The export limit and the inverter's own mode can be changed, too. It writes to the inverter as rarely as it can, because its memory may wear out.
+All of this is for a Sofar G3. A Deye three-phase 48 V hybrid has its own settings instead.
 
 > [!IMPORTANT]
 > On a real inverter, **only charging with a fixed power, battery saver at night and the limits of peak shaving were tried**. The rest ran

@@ -19,26 +19,34 @@ constexpr uint16_t GeneratorShavingPower = 190, GridShavingPower = 191;
 constexpr const char* OffOn[] = { "Off", "On" };
 constexpr const char* NoYes[] = { "No", "Yes" };
 constexpr const char* WorkModes[] = { "Export first", "Zero export to load", "Zero export to CT" };
+// As in Deye's manuals
+constexpr const char* AboutWorkModes[] = {
+	"Sells what the house does not need. With time of use, it can sell from the battery, too.",
+	"Supplies only what is wired to the backup output. The rest of the house buys from the grid.",
+	"Supplies the whole house. Needs the current sensor (CT) at the grid connection.",
+};
 constexpr const char* Sources[] = { "Solar", "Grid", "Generator", "Grid, generator" };
+constexpr const char* AboutSources[] = { "Use the battery", "Charge from the grid", "Charge from the generator", "Charge from both" };
 
-// The ranges are those of the biggest models; a smaller inverter keeps to its own. None was written on a real inverter yet.
+// The ranges are those of the biggest models; a smaller inverter keeps to its own. Deye's document ends peak shaving from the grid at 16000 W,
+// but a 20 kW inverter was seen with 40000 W. None was written on a real inverter yet.
 #define SLOT(number) \
-	{ "slot" #number "_time", "Start of slot " #number, Setting::Kind::Time, SlotTime + number - 1, 0, 16, 0, 2355, "", nullptr }, \
-	{ "slot" #number "_charge", "Battery in slot " #number, Setting::Kind::Number, SlotCharge + number - 1, 0, 16, 0, 100, "%", nullptr }, \
-	{ "slot" #number "_power", "Power in slot " #number, Setting::Kind::Number, SlotPower + number - 1, 0, 16, 0, 32000, "W", nullptr }, \
-	{ "slot" #number "_source", "Slot " #number " charges from", Setting::Kind::Choice, SlotSource + number - 1, 0, 2, 0, 3, "", Sources }
+	{ "slot" #number "_time", "Start of slot " #number, Setting::Kind::Time, SlotTime + number - 1, 0, 16, 0, 2355, "", nullptr, nullptr, true }, \
+	{ "slot" #number "_charge", "Battery in slot " #number, Setting::Kind::Number, SlotCharge + number - 1, 0, 16, 0, 100, "%", nullptr, nullptr, true }, \
+	{ "slot" #number "_power", "Power in slot " #number, Setting::Kind::Number, SlotPower + number - 1, 0, 16, 0, 32000, "W", nullptr, nullptr, true }, \
+	{ "slot" #number "_source", "Slot " #number " charges from", Setting::Kind::Choice, SlotSource + number - 1, 0, 2, 0, 3, "", Sources, AboutSources, true }
 
 constexpr Setting Settings[] = {
-	{ ModeSetting, "Work mode", Setting::Kind::Choice, WorkMode, 0, 16, 0, 2, "", WorkModes },
+	{ ModeSetting, "Work mode", Setting::Kind::Choice, WorkMode, 0, 16, 0, 2, "", WorkModes, AboutWorkModes },
 	{ "sell_solar", "Sells spare solar power", Setting::Kind::Choice, SellsSolar, 0, 16, 0, 1, "", NoYes },
 	{ "sell_power", "Most power sold", Setting::Kind::Number, MostSold, 0, 16, 0, 24000, "W", nullptr },
 	{ "slots", "Time of use", Setting::Kind::Choice, TimeOfUse, 0, 1, 0, 1, "", OffOn },
 	{ "slots_days", "Days of time of use", Setting::Kind::Days, TimeOfUse, 1, 7, 1, 0x7F, "", nullptr },
 	SLOT(1), SLOT(2), SLOT(3), SLOT(4), SLOT(5), SLOT(6),
 	{ "grid_shaving", "Peak shaving from the grid", Setting::Kind::Choice, Functions, GridShavingBits, 2, 2, 3, "", OffOn },
-	{ "grid_shaving_power", "Most from the grid", Setting::Kind::Number, GridShavingPower, 0, 16, 0, 16000, "W", nullptr },
+	{ "grid_shaving_power", "Grid limit (peak shaving)", Setting::Kind::Number, GridShavingPower, 0, 16, 0, 40000, "W", nullptr },
 	{ "gen_shaving", "Peak shaving from the generator", Setting::Kind::Choice, Functions, GeneratorShavingBits, 2, 2, 3, "", OffOn },
-	{ "gen_shaving_power", "Most from the generator", Setting::Kind::Number, GeneratorShavingPower, 0, 16, 0, 16000, "W", nullptr },
+	{ "gen_shaving_power", "Generator limit (peak shaving)", Setting::Kind::Number, GeneratorShavingPower, 0, 16, 0, 16000, "W", nullptr },
 };
 
 #undef SLOT
@@ -52,6 +60,7 @@ constexpr const char* SlotKeys[Slots][4] = {
 
 bool read(const RegisterStore& registers, uint16_t address, uint16_t& value) { return registers.get(holding(address), value); }
 bool isTime(uint16_t value) { return value / 100 < 24 && value % 100 < 60; }
+uint16_t minutes(uint16_t time) { return static_cast<uint16_t>(time / 100 * 60 + time % 100); }
 
 // The chosen level of the battery in a slot, which the inverter keeps as charge or as voltage
 Cell batteryLevel(uint16_t managedBy, uint16_t charge, uint16_t volts, const char* key)
@@ -82,7 +91,8 @@ void timeOfUse(const RegisterStore& registers, SectionWriter& section)
 		const char* const* keys = SlotKeys[i];
 		const Slot& slot = slots[i];
 		const uint16_t end = slots[(i + 1) % Slots].time;
-		section.row({ Cell::format("%02u:%02u to %02u:%02u", slot.time / 100, slot.time % 100, end / 100, end % 100).with(keys[0]),
+		const uint8_t level = managedBy == ByCharge && slot.charge <= 100 ? static_cast<uint8_t>(slot.charge) : DaySlot::UnknownLevel;
+		section.row({ minutes(slot.time), minutes(end), level, (slot.source & 3) != 0 }, { Cell::format("%02u:%02u to %02u:%02u", slot.time / 100, slot.time % 100, end / 100, end % 100).with(keys[0]),
 			batteryLevel(managedBy, slot.charge, slot.volts, keys[1]), Cell::format("%u W", slot.power).with(keys[2]),
 			Cell(Sources[slot.source & 3]).with(keys[3]) });
 	}

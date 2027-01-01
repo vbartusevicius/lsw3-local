@@ -27,8 +27,13 @@ void WriteBudget::tick(Millis now)
 void WriteBudget::count(Millis now)
 {
 	tick(now);
-	if(hourCount < MostPerHour)
-		recent[hourCount++] = now;
+	if(hourCount == MostPerHour)	// there is room for the latest ones only
+	{
+		for(size_t i = 1; i < hourCount; i++)
+			recent[i - 1] = recent[i];
+		hourCount--;
+	}
+	recent[hourCount++] = now;
 	slots[slot]++;
 	all++;
 }

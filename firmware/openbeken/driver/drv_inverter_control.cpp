@@ -70,6 +70,139 @@ private:
 };
 
 int receiveCommand(obk_mqtt_request_t* request);
+bool execute(const char* key, const char* value);
+constexpr int LongestValue = 64;
+
+// The inverter gets one change at a time, but an automation sends several at once. Here the others wait for their turn.
+class WaitingCommands
+{
+public:
+	void receive(const char* key, const char* value)
+	{
+		if(strlen(key) >= sizeof(Command::key))
+			return;
+		if(!isOfTheLogger(key) && (count || isChanging()))
+		{
+			if(!add(key, value))
+				ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: too many commands at once, %s was dropped", key);
+			return;
+		}
+		carryOut(key, value);
+	}
+
+	void forgetAll()
+	{
+		count = 0;
+		running = nullptr;
+	}
+
+	// The same was ordered in another way since
+	void forget(const char* key)
+	{
+		for(size_t i = count; i-- > 0;)
+			if(!strcmp(commands[i].key, key))
+				remove(i);
+	}
+
+	void everySecond()
+	{
+		if(count && since.passed(g_timeMs, LongestWait))
+		{
+			ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: %u commands waited too long and were dropped", static_cast<unsigned>(count));
+			count = 0;
+		}
+		if(!count || isChanging())
+			return;
+		if(running && running->result() != ChangeResult::Done)	// the others may build on it
+		{
+			drop();
+			return;
+		}
+		const Command first = commands[0];
+		remove(0);
+		since.start(g_timeMs);
+		carryOut(first.key, first.value);
+	}
+
+private:
+	struct Command
+	{
+		char key[24];
+		char value[LongestValue + 1];
+	};
+	static constexpr size_t Most = 32;	// all slots of a schedule
+	static constexpr Millis LongestWait = 120000;
+
+	// These do not wait for the inverter
+	static bool isOfTheLogger(const char* key)
+	{
+		for(const NumberSetting& number : numberSettings())
+			if(!strcmp(key, number.key))
+				return true;
+		return !strcmp(key, "control") || !strcmp(key, "battery_mode") || !strcmp(key, ReadingIntervalKey);
+	}
+
+	static bool isChanging()
+	{
+		const auto isWaiting = [](const SettingControl& control) { return control.result() == ChangeResult::Waiting; };
+		return !setting.isIdle() || !schedule.isIdle() || isWaiting(storage) || isWaiting(exportLimit);
+	}
+
+	void carryOut(const char* key, const char* value)
+	{
+		const bool good = execute(key, value);
+		if(!good)
+			ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: command %s over MQTT is not possible", key);
+		if(isOfTheLogger(key))	// it did not wait, so what is under way is still what the next one builds on
+			return;
+		running = good ? controlOf(key) : nullptr;
+		if(!good)
+			drop();
+	}
+
+	static const SettingControl* controlOf(const char* key)
+	{
+		const Profile* const profile = Inverter_Monitor().profile();
+		if(profile && findSetting(profile->settings(), key))
+			return &setting;
+		return !strcmp(key, "storage_mode") ? static_cast<const SettingControl*>(&storage) : !strncmp(key, "export_limit", 12) ? static_cast<const SettingControl*>(&exportLimit) : &schedule;
+	}
+
+	void drop()
+	{
+		if(count)
+			ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: %u commands after one that failed were dropped", static_cast<unsigned>(count));
+		forgetAll();
+	}
+
+	void remove(size_t index)
+	{
+		count--;
+		memmove(commands + index, commands + index + 1, (count - index) * sizeof(Command));
+	}
+
+	bool add(const char* key, const char* value)
+	{
+		if(!commands)	// from the free memory, because the fixed part is almost full
+			commands = static_cast<Command*>(os_malloc(Most * sizeof(Command)));
+		if(!commands)
+			return false;
+		const bool isNewer = count && !strcmp(commands[count - 1].key, key);	// a slider sends many, and the last one counts
+		if(!isNewer && count == Most)
+			return false;
+		if(!count)
+			since.start(g_timeMs);
+		Command& command = commands[isNewer ? count - 1 : count++];
+		strcpy(command.key, key);
+		strcpy(command.value, value);
+		return true;
+	}
+
+	Command* commands = nullptr;
+	size_t count = 0;
+	const SettingControl* running = nullptr;	// which has the last command that went
+	Stopwatch since;	// the last one that went, or the first one that came
+};
 
 // OpenBeken reconnects to the broker for a new subscription, so there is none before control is on. It then stays until
 // the restart: taking it away is not safe while the network thread may be using it.
@@ -114,66 +247,129 @@ public:
 	void announceAgain()
 	{
 		announced = 0;
-		sentState.stop();
+		state.sendAgain();
+		settings.sendAgain();
+		rules.sendAgain();
 	}
 
 	bool sendNext(const char* prefix, const Device& device, char* buffer, size_t size)
 	{
 		const bool isOn = battery.settings().enabled;
+		const Profile* const profile = Inverter_Monitor().profile();
 		if(isOn != on)
 		{
 			on = isOn;
-			toRemove = isOn ? 0 : (1u << controlEntityCount()) - 1;
+			leaving = cleaned = false;
+			toRemove = isOn ? 0 : allOf(owner);
 			announceAgain();
 			sayOff = !isOn;
 		}
+		if(on && profile && profile != owner)	// those of the inverter before go first
+		{
+			if(!leaving)
+				toRemove = allOf(owner);
+			leaving = true;
+			announced = 0;
+			if(removeNext(prefix))
+				return true;
+			leaving = false;
+			owner = profile;
+			settings.sendAgain();
+			rules.sendAgain();
+		}
 		if(on)
-			return sendState(buffer, size, false) || announceNext(prefix, device, buffer, size);
+			return sendState(buffer, size, false) || sendSettings(buffer, size) || sendRules(buffer, size) || announceNext(prefix, device, buffer, size);
 		if(sayOff)
 		{
 			sayOff = !sendState(buffer, size, true);
 			return true;
 		}
-		return removeNext(prefix);
+		if(!cleaned && !owner && profile)	// what stayed from before a restart
+		{
+			owner = profile;
+			toRemove = allOf(owner);
+		}
+		if(removeNext(prefix))
+			return true;
+		cleaned = cleaned || owner;
+		owner = nullptr;
+		return false;
 	}
 
 private:
-	static constexpr Millis StatePeriod = 60000;
+	// Sent on a change, and once a minute
+	class Report
+	{
+	public:
+		explicit Report(const char* channel) : channel(channel) {}
+		void sendAgain() { sent.stop(); }
 
-	// On a change, and once a minute
+		bool publish(const Text& text, bool always)
+		{
+			const uint16_t mark = modbusCrc(reinterpret_cast<const uint8_t*>(text.c_str()), text.length());
+			if(!text.fits() || (!always && sent.isRunning() && mark == sentMark && !sent.passed(g_timeMs, Period)))
+				return false;
+			if(MQTT_Publish(CFG_GetMQTTClientId(), channel, text.c_str(), 0) != OBK_PUBLISH_OK)
+				return false;
+			sentMark = mark;
+			sent.start(g_timeMs);
+			return true;
+		}
+
+	private:
+		static constexpr Millis Period = 60000;
+
+		const char* channel;
+		uint16_t sentMark = 0;
+		Stopwatch sent;
+	};
+
 	bool sendState(char* buffer, size_t size, bool always)
 	{
 		Text text(buffer, size);
 		writeControl(battery, storage, exportLimit, schedule, setting, Inverter_Monitor(), text);
-		if(!text.fits())
-			return false;
-		const uint16_t mark = modbusCrc(reinterpret_cast<const uint8_t*>(buffer), text.length());
-		if(!always && sentState.isRunning() && mark == sentMark && !sentState.passed(g_timeMs, StatePeriod))
-			return false;
-		if(MQTT_Publish(CFG_GetMQTTClientId(), "inverter/control", buffer, 0) != OBK_PUBLISH_OK)
-			return false;
-		sentMark = mark;
-		sentState.start(g_timeMs);
-		return true;
+		return state.publish(text, always);
 	}
 
-	static bool sendConfig(const char* prefix, size_t index, const char* config)
+	bool sendSettings(char* buffer, size_t size)
+	{
+		// While one is changed it is read again, and not known for a moment
+		if(!owner || !owner->settings().size() || !setting.isIdle())
+			return false;
+		Text text(buffer, size);
+		writeSettingValues(Inverter_Monitor(), text);
+		return settings.publish(text, false);
+	}
+
+	bool sendRules(char* buffer, size_t size)
+	{
+		if(!owner || !owner->takesControl())
+			return false;
+		Text text(buffer, size);
+		writeRules(schedule, text);
+		return rules.publish(text, false);
+	}
+
+	static uint64_t allOf(const Profile* profile) { return profile ? (uint64_t(1) << controlEntityCount(*profile)) - 1 : 0; }
+
+	static bool sendConfig(const char* prefix, const Profile& profile, size_t index, const char* config)
 	{
 		char topic[128];
-		snprintf(topic, sizeof(topic), "%s/%s_control_%s/config", controlEntityComponent(index), CFG_GetDeviceName(), controlEntityKey(index));
+		snprintf(topic, sizeof(topic), "%s/%s_control_%s/config", controlEntityComponent(profile, index), CFG_GetDeviceName(), controlEntityKey(profile, index));
 		return MQTT_Publish(prefix, topic, config, OBK_PUBLISH_FLAG_RETAIN) == OBK_PUBLISH_OK;
 	}
 
 	bool announceNext(const char* prefix, const Device& device, char* buffer, size_t size)
 	{
-		for(size_t i = 0; i < controlEntityCount() && Inverter_Monitor().profile() && Inverter_Monitor().profile()->takesControl(); i++)
+		const Profile* const profile = Inverter_Monitor().profile();
+		for(size_t i = 0; profile && i < controlEntityCount(*profile); i++)
 		{
-			if(announced >> i & 1)
+			if(announced >> i & 1 || !controlEntityIsKnown(Inverter_Monitor(), i))
 				continue;
 			Text text(buffer, size);
 			writeControlDiscovery(Inverter_Monitor(), i, device, text);
-			if(!text.fits() || sendConfig(prefix, i, buffer))
-				announced |= 1u << i;
+			if(!text.fits() || sendConfig(prefix, *profile, i, buffer))
+				announced |= uint64_t(1) << i;
 			return true;
 		}
 		return false;
@@ -182,12 +378,12 @@ private:
 	// An empty retained message takes the entity out of Home Assistant
 	bool removeNext(const char* prefix)
 	{
-		for(size_t i = 0; i < controlEntityCount(); i++)
+		for(size_t i = 0; owner && i < controlEntityCount(*owner); i++)
 		{
 			if(!(toRemove >> i & 1))
 				continue;
-			if(sendConfig(prefix, i, ""))
-				toRemove &= ~(1u << i);
+			if(sendConfig(prefix, *owner, i, ""))
+				toRemove &= ~(uint64_t(1) << i);
 			return true;
 		}
 		return false;
@@ -195,30 +391,37 @@ private:
 
 	bool on = false;
 	bool sayOff = false;
-	uint32_t announced = 0;	// one bit for each entity
-	uint32_t toRemove = 0;
-	uint16_t sentMark = 0;
-	Stopwatch sentState;
+	const Profile* owner = nullptr;	// whose entities those are
+	bool leaving = false;			// until they are removed
+	bool cleaned = false;			// none is left in Home Assistant
+	uint64_t announced = 0;	// one bit for each
+	uint64_t toRemove = 0;
+	Report state{"inverter/control"};
+	Report settings{"inverter/settings"};	// of the inverter, each by its key
+	Report rules{"inverter/rules"};	// all that the inverter has shown
 };
 
 SettingsFile file;
 CommandTopic commandTopic;
+WaitingCommands waiting;
 ControlMessages messages;
 bool loaded;
 
 // The payload is not terminated
 int receiveCommand(obk_mqtt_request_t* request)
 {
-	constexpr int LongestValue = 64;
 	const char* key = commandTopic.keyOf(request->topic);
 	if(!key)
 		return 0;
 	char value[LongestValue + 1];
-	if(request->receivedLen <= 0 || request->receivedLen > LongestValue || !InverterControl_IsOn())
+	if(request->receivedLen <= 0 || request->receivedLen > LongestValue || !InverterControl_IsOn() || Inverter_GetLink() == INVERTER_LINK_OFF)
 		return 1;
 	memcpy(value, request->received, static_cast<size_t>(request->receivedLen));
 	value[request->receivedLen] = 0;
-	InverterControl_Command(key, value);
+	if(!DRV_Mutex_Take(500))
+		return 1;
+	waiting.receive(key, value);
+	DRV_Mutex_Free();
 	return 1;
 }
 
@@ -238,6 +441,14 @@ bool execute(const char* key, const char* value)
 	const Profile* profile = Inverter_Monitor().profile();
 	if(profile && findSetting(profile->settings(), key))
 		return setting.change(key, value);
+	if(!strcmp(key, ReadingIntervalKey))
+	{
+		ReadingPace pace;
+		if(!parsePace(value, pace))
+			return false;
+		Inverter_Monitor().setPace(pace);	// drv_inverter.cpp stores it
+		return true;
+	}
 	if(!strcmp(key, "storage_mode"))
 	{
 		StorageMode mode;
@@ -257,6 +468,7 @@ bool execute(const char* key, const char* value)
 		exportLimit.cancel();
 		schedule.cancel();
 		setting.cancel();
+		waiting.forgetAll();
 	}
 	return true;
 }
@@ -270,6 +482,8 @@ bool InverterControl_Command(const char* key, const char* value)
 	if(Inverter_GetLink() == INVERTER_LINK_OFF || !DRV_Mutex_Take(500))
 		return false;
 	const bool good = execute(key, value);
+	if(good)
+		waiting.forget(key);
 	DRV_Mutex_Free();
 	ADDLOG_INFO(LOG_FEATURE_DRV, "Inverter: control command %s %s", key, good ? "accepted" : "refused");
 	return good;
@@ -279,6 +493,8 @@ void InverterControl_WriteState(Text& out)
 {
 	writeControl(battery, storage, exportLimit, schedule, setting, Inverter_Monitor(), out);
 }
+
+void InverterControl_WriteRules(Text& out) { writeRules(schedule, out); }
 
 bool InverterControl_SendNext(const char* discoveryPrefix, const Device& device, char* buffer, size_t size)
 {
@@ -294,7 +510,7 @@ void InverterControl_Init(void)
 	loaded = true;
 	battery.apply(file.load());
 	//cmddetail:{"name":"inverterControl","args":"[key] [value]",
-	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on, peak_shaving, timing, timing_slot, time_of_use, time_of_use_slot, and those of the inverter in /solar/sections.json. Off until turned on.",
+	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on, peak_shaving, timing, timing_slot, time_of_use, time_of_use_slot, reading_interval (1, 2, 5, 10), and those of the inverter in /solar/sections.json. Off until turned on.",
 	//cmddetail:"fn":"controlCommand","file":"driver/drv_inverter_control.cpp","requires":"",
 	//cmddetail:"examples":"inverterControl battery_mode standby"}
 	CMD_RegisterCommand("inverterControl", controlCommand, NULL);
@@ -307,6 +523,7 @@ void InverterControl_OnEverySecond(void)
 	schedule.tick(g_timeMs);
 	setting.tick(g_timeMs);
 	battery.tick(g_timeMs);
+	waiting.everySecond();
 	commandTopic.everySecond(battery.settings().enabled);
 	file.everySecond(battery.settings());
 }

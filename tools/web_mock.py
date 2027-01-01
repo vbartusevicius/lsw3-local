@@ -33,7 +33,7 @@ SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "control-topup", "control-loop", "control-limited", "control-other-mode",
           "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources", "deye"]
 
-STATE = {"scene": "day", "start": time.time(), "chosen": None, "access": "read", "taken_over": False}
+STATE = {"scene": "day", "start": time.time(), "chosen": None, "access": "read", "pace": 5, "taken_over": False}
 
 # What other programs may do (firmware/inverter/guest_access.h), and what they last wrote
 OUTSIDE = {"writes": 214, "writes_hour": 20, "age_s": 300, "function": 16, "start": 0x1187, "count": 6, "from": "192.168.111.222",
@@ -89,9 +89,13 @@ CONTROL_SCENES = {
     "control-other-mode": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
                            "inverter": {"storage_mode": None}, "export_request": "refused"},
     "control-timing": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
-                       "inverter": {"storage_mode": "timing", "schedule_request": "refused"}},
+                       "inverter": {"storage_mode": "timing", "timing": "0 on 22:00-06:00 3000 on 18:00-21:30 2500"},
+                       "rules": {"timing": ["1 on 12:00-14:00 2000 on 07:00-09:00 1500", "2 off 00:00-00:00 0 off 00:00-00:00 0",
+                                            "3 off 00:00-00:00 0 off 00:00-00:00 0"]}},
     "control-time-of-use": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
-                            "inverter": {"storage_mode": "time_of_use", "time_of_use": "2 on 22:30-05:15 80 3500 11-01 03-31 12345"}},
+                            "inverter": {"storage_mode": "time_of_use", "time_of_use": "2 on 22:30-05:15 80 3500 01-01 12-31 12345"},
+                            "rules": {"time_of_use": ["0 on 13:00-15:00 100 3000 01-01 12-31 67", "1 on 02:00-05:00 60 2500 01-01 01-01 1234567",
+                                                      *(f"{n} off 00:00-00:00 0 0 00-00 00-00 0" for n in range(3, 8))]}},
     "control-peak-shaving": {"state": SAVER, "condition": "not_passive", "text": "The inverter is not in passive mode, so nothing is written",
                              "inverter": {"storage_mode": "peak_shaving", "peak_shaving": "5000 3000"}},
     "control-taken-over": {"state": {"enabled": True, "mode": "monitor"}},
@@ -142,12 +146,14 @@ def control_is_valid(s):
 
 def open_scene(scene):
     """Starts it from the beginning: what was changed in another one must not be left over."""
-    STATE.update(scene=scene, chosen=None, access="write 192.168.111.222" if scene == "control-taken-over" else "read",
+    STATE.update(scene=scene, chosen=None, pace=5, access="write 192.168.111.222" if scene == "control-taken-over" else "read",
                  taken_over=scene == "control-taken-over")
     CONTROL_STATE.clear()
     INVERTER_STATE.clear()
     HIDDEN_RULES.clear()
     DEYE_STATE.clear()
+    for kind, lines in CONTROL_SCENES.get(scene, {}).get("rules", {}).items():
+        HIDDEN_RULES.update({(kind, line[0]): line for line in lines})
     CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0)
     CONTROL_STATE.update(CONTROL_SCENES.get(scene, {}).get("state", {}))
 
@@ -180,14 +186,16 @@ def apply_control_command(key, value):
         now = inverter_state(scene)[key]
         if not re.fullmatch(SCHEDULES[key], value) or (key in EMPTY_RULES and value[0] != now[0]):
             return False
-        INVERTER_STATE.update({key: value, "schedule_request": "done"})
+        one_at_a_time(INVERTER_STATE.get("schedule_request"))
+        INVERTER_STATE.update({key: value, "schedule_request": ["waiting", "done"]})
         return True
     elif key in ("timing_slot", "time_of_use_slot"):
         kind = key[:-5]
         if not re.fullmatch("[0-3]" if kind == "timing" else "[0-7]", value):
             return False
+        one_at_a_time(INVERTER_STATE.get("schedule_request"))
         HIDDEN_RULES[kind, inverter_state(scene)[kind][0]] = inverter_state(scene)[kind]
-        INVERTER_STATE.update({kind: HIDDEN_RULES.get((kind, value), EMPTY_RULES[kind].format(value)), "schedule_request": "done"})
+        INVERTER_STATE.update({kind: HIDDEN_RULES.get((kind, value), EMPTY_RULES[kind].format(value)), "schedule_request": ["waiting", "done"]})
         return True
     elif key == "export_limit":
         if not value.isdigit() or int(value) > MOST_WATTS or int(value) % 100:
@@ -229,6 +237,10 @@ def apply_control_command(key, value):
 
 OFF_ON, NO_YES, SOURCES = ["Off", "On"], ["No", "Yes"], ["Solar", "Grid", "Generator", "Grid, generator"]
 WORK_MODES = ["Export first", "Zero export to load", "Zero export to CT"]
+ABOUT = {"inverter_mode": ["Sells what the house does not need. With time of use, it can sell from the battery, too.",
+                           "Supplies only what is wired to the backup output. The rest of the house buys from the grid.",
+                           "Supplies the whole house. Needs the current sensor (CT) at the grid connection."],
+         **{f"slot{n}_source": ["Use the battery", "Charge from the grid", "Charge from the generator", "Charge from both"] for n in range(1, 7)}}
 # Key: name, present value, and the choices, or the range and unit (firmware/inverter/profiles/deye/sections.cpp)
 DEYE_SETTINGS = {
     "inverter_mode": ("Work mode", "Zero export to load", WORK_MODES),
@@ -242,11 +254,21 @@ DEYE_SETTINGS = {
         "power": (f"Power in slot {n + 1}", "12000" if n else "5000", (0, 32000, "W")),
         "source": (f"Slot {n + 1} charges from", "Solar" if n else "Grid", SOURCES)}.items()},
     "grid_shaving": ("Peak shaving from the grid", "On", OFF_ON),
-    "grid_shaving_power": ("Most from the grid", "5000", (0, 16000, "W")),
+    "grid_shaving_power": ("Grid limit (peak shaving)", "5000", (0, 16000, "W")),
     "gen_shaving": ("Peak shaving from the generator", "Off", OFF_ON),
-    "gen_shaving_power": ("Most from the generator", "3000", (0, 16000, "W")),
+    "gen_shaving_power": ("Generator limit (peak shaving)", "3000", (0, 16000, "W")),
 }
 DEYE_STATE = {}  # what was changed, and "request" with what became of it
+
+
+def one_at_a_time(request):
+    if request and request[0] == "waiting":
+        raise AssertionError("the page sent a change before the one before it was done")
+
+
+def told(request):
+    """What became of a change: each look at it brings the next word, and the last one stays."""
+    return request.pop(0) if len(request) > 1 else request[0]
 
 
 def change_deye(key, value):
@@ -255,7 +277,9 @@ def change_deye(key, value):
             else re.fullmatch("(?=.)1?2?3?4?5?6?7?", value) if kind == "days" else value.isdigit() and kind[0] <= int(value) <= kind[1])
     if not fits or not CONTROL_STATE["enabled"]:
         return False
-    DEYE_STATE.update({key: value, "request": ["waiting", "done"], "setting": key})
+    one_at_a_time(DEYE_STATE.get("request"))
+    refused = key == "slot6_power"  # to try what the page does then
+    DEYE_STATE.update({"request": ["waiting", "refused" if refused else "done"], "setting": key}, **({} if refused else {key: value}))
     return True
 
 
@@ -266,15 +290,20 @@ def deye_json():
     def cell(key, text="{}"):
         return [text.format(value(key)), key]
 
+    def minutes(text):
+        return int(text[:2]) * 60 + int(text[3:])
+
     mode = value("inverter_mode") + (", time of use" if value("slots") == "On" else "")
     slots = [[[f"{value(f'slot{n}_time')} to {value(f'slot{n % 6 + 1}_time')}", f"slot{n}_time"], cell(f"slot{n}_charge", "{} %"),
-              cell(f"slot{n}_power", "{} W"), cell(f"slot{n}_source")] for n in range(1, 7)]
+              cell(f"slot{n}_power", "{} W"), cell(f"slot{n}_source"),
+              {"from": minutes(value(f"slot{n}_time")), "to": minutes(value(f"slot{n % 6 + 1}_time")), "level": int(value(f"slot{n}_charge")),
+               "charges": value(f"slot{n}_source") != "Solar"}] for n in range(1, 7)]
     days = " ".join("Mon Tue Wed Thu Fri Sat Sun".split()[int(day) - 1] for day in value("slots_days"))
     settings = []
     for key, (name, _, kind) in DEYE_SETTINGS.items() if CONTROL_STATE["enabled"] else ():
         more = {"kind": "choice", "options": kind} if isinstance(kind, list) else {"kind": kind} if isinstance(kind, str) else \
             {"kind": "number", "lowest": kind[0], "highest": kind[1], "unit": kind[2]}
-        settings.append({"key": key, "name": name, "value": value(key), **more})
+        settings.append({"key": key, "name": name, "value": value(key), **more, **({"about": ABOUT[key]} if key in ABOUT else {})})
     return {"settings": settings, "sections": [
         {"drawer": "Inverter mode", "title": "Mode", "state": mode, "rows": [["Mode", [mode, "inverter_mode"]]]},
         {"drawer": "Inverter mode", "title": "Time of use", "state": value("slots"), "head": [[days, "slots_days"], "Battery", "Power", "Charges from"],
@@ -294,7 +323,10 @@ def sections_json(scene):
         return {"sections": [], "settings": []}
     if scene == "deye":
         return deye_json()
-    return {"settings": [], "sections": [
+    shown = inverter_state(scene)
+    rules = {kind: [shown[kind] if shown[kind][0] == str(n) else HIDDEN_RULES.get((kind, str(n))) for n in range(count)]
+             for kind, count in (("timing", 4), ("time_of_use", 8))}
+    return {"settings": [], "rules": rules, "sections": [
         {"drawer": "Inverter mode", "title": "Mode", "state": "Passive", "rows": [["Mode", "Passive"]]},
         {"drawer": "Inverter mode", "title": "Peak shaving", "state": "Set", "rows": [["Most from the grid", "5000 W"], ["Most to the grid", "5000 W"]]},
         {"drawer": "Export limit", "title": "Selling", "state": "No limit", "rows": [["Most power sold", "No limit"]]}]}
@@ -307,14 +339,15 @@ def control_json(scene):
     sc.pop("state", None)
     sc.pop("refuse_all", None)
     sc.pop("inverter", None)
+    sc.pop("rules", None)
     writes = sc.pop("writes", 0)
     out = {key: state[key] for key in CONTROL_DEFAULTS}
     if scene == "deye":
         request = DEYE_STATE.get("request", [])
-        told = {"setting": DEYE_STATE["setting"], "setting_request": request.pop(0) if len(request) > 1 else request[0]} if request else {}
-        return {**out, "condition": "not_supported", "text": "This inverter cannot be controlled", "writes_hour": 0, "writes": 0, **told}
+        setting = {"setting": DEYE_STATE["setting"], "setting_request": told(request)} if request else {}
+        return {**out, "condition": "not_supported", "text": "This inverter cannot be controlled", "writes_hour": 0, "writes": 0, **setting}
     out.update(condition="monitoring" if state["enabled"] else "off", text=TEXT_MONITORING if state["enabled"] else TEXT_OFF,
-               writes_hour=writes, writes=writes, **{k: v for k, v in inverter_state(scene).items() if v is not None})
+               writes_hour=writes, writes=writes, **{k: told(v) if k == "schedule_request" else v for k, v in inverter_state(scene).items() if v is not None})
     if state["enabled"]:
         out["passive_timeout_s"] = 0
         out.update(sc)
@@ -747,6 +780,7 @@ def solar_json(scene):
         "answers": 1007,
         "failed": 7,
         "baud": 115200,
+        "power_interval": STATE["pace"],
         "free_memory": 122000,
         "access": STATE["access"],
         **({"outside": OUTSIDE} if scene == "control-taken-over" else {}),
@@ -867,6 +901,10 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/solar/model":
+            interval = parse_qs(parsed.query).get("interval", [""])[0]
+            if interval in ("1", "2", "5", "10") and self.headers.get("X-Requested-With") == "solar":
+                STATE["pace"] = int(interval)
+                self.send_json({"ok": True}); return
             use_id = parse_qs(parsed.query).get("use", [""])[0]
             known = use_id == "auto" or any(m[0] == use_id for m in MODELS)
             if not known or self.headers.get("X-Requested-With") != "solar":  # as the firmware does

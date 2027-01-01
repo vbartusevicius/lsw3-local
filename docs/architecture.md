@@ -44,7 +44,8 @@ small library of its own, and one inverter family is one class in it.
 | `schedule` | limits and rules of the inverter's own modes: what is valid, and as text |
 | `StorageModeControl`, `ExportLimitControl`, `ScheduleControl` | change a setting that a Sofar G3 keeps, once, when the owner asks |
 | `InverterSettingControl` | the same for every `Setting` of a profile |
-| `WriteTurn` | one writer at a time, and a limit of 20 writes an hour and 200 a day |
+| `WriteTurn` | one writer at a time, and a limit of 20 an hour and 200 a day for what the logger writes by itself |
+| `ReadingPace` | how often power is read: 1, 2, 5 or 10 seconds |
 | `control_commands`, `control_settings`, `control_entities` | the settings by name, their JSON, and what Home Assistant is told |
 | `LineTest` | asks one question at any speed and shows every byte that comes back, for finding faults |
 | `SerialPort` | the interface the firmware or a test fills in |
@@ -73,7 +74,8 @@ Rules that keep it that way:
 - **Details**: everything else in the inverter's table, including its settings. Names and signs follow
   ha-solarman. In Home Assistant they are marked "diagnostic".
 
-Details of a second battery or an extra solar input appear once they show anything other than zero.
+Details of a second battery or an extra solar input appear once they show anything other than zero. The points of a grid curve or of the
+wind table are settings, not measurements: they appear only while that function is on (`part_of_previous` in `tools/own_definitions/`).
 
 Where they can be read: [Interfaces](interfaces.md).
 
@@ -202,9 +204,12 @@ all this with real browsers.
 Nothing outside the profile changes: the page draws what it gets, in a drawer of any name.
 
 - **A section**: a function that reads the registers and writes rows, and a line in the profile's `Section` table. See `profiles/deye/sections.cpp`. It
-  opens nothing while the registers are unknown.
+  opens nothing while the registers are unknown. A row that starts with a `DaySlot` is a part of the day: the page draws those as a bar over 24 hours.
 - **A setting**: a line in the profile's `Setting` table, and `.with("its_key")` on the cell that shows it. The page, the commands, the limits and reading back
-  come with it. Only with a source for the register and its range. The key `inverter_mode` belongs to the line that shows the mode.
+  come with it, and so does the control in Home Assistant. Only with a source for the register and its range. The profile must read that register, or the setting never appears. At most 61 in one profile. The key `inverter_mode` belongs to the line that shows the mode.
+  With `about`, one explanation per option, a choice says what each does; the mode then becomes cards.
+  A number below zero needs only a lowest value below zero. One over two registers names their order, `HighFirst` or `LowFirst`.
+  `tests/invented_brand.h` has all of these, and its test shows that a profile is enough.
 - Something that only makes sense as several registers at once, like a rule of a Sofar, needs its own kind in `ControlWrite`.
 
 ## What LSW-3 loggers are used with

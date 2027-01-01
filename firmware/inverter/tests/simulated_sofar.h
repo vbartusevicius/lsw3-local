@@ -45,6 +45,7 @@ static bool modeWritesAllowed = false;	// only while the owner asks for another 
 static bool exportWritesAllowed = false;	// or for another export limit
 static bool scheduleWritesAllowed = false;	// or for a schedule or the limits of peak shaving
 
+static std::set<std::pair<int, size_t>> inventedWrites;	// or what an invented brand takes: address and number of registers
 static bool settingWritesAllowed = false;	// or for a setting of a Deye, one register at a time
 
 class SimulatedInverter : public SerialPort
@@ -56,6 +57,8 @@ public:
 	bool isDeye = false;			// it takes other writes
 	// How it treats writes
 	bool refuseAll = false;
+	int refuseNext = 0;				// so many
+	uint8_t refusal = 2;			// the exception it gives
 	bool refuseWindows = false;		// takes only a fixed power, lowest = highest
 	int loseReplies = 0, loseRequests = 0, answerLate = 0;
 	Millis lateness = 0;
@@ -140,8 +143,8 @@ public:
 		RecordedWrite record = { elapsed, static_cast<uint16_t>(start), {}, false };
 		for(size_t i = 0; i < count; i++)
 			record.values.push_back(static_cast<uint16_t>(request[7 + 2 * i] << 8 | request[8 + 2 * i]));
-		const bool known = isDeye ? count == 1 && start >= 60 && start < 500 : allowed.count({ start, count }) != 0;
-		const bool refuse = !known || refuseAll || (refuseWindows && start == 0x1187 && record.lowest() != record.highest());
+		const bool known = inventedWrites.count({ start, count }) ? true : isDeye ? count == 1 && start >= 60 && start < 500 : allowed.count({ start, count }) != 0;
+		const bool refuse = !known || refuseAll || (refuseNext && refuseNext--) || (refuseWindows && start == 0x1187 && record.lowest() != record.highest());
 		if(!refuse && !(loseRequests && loseRequests--))
 		{
 			record.carriedOut = true;
@@ -149,7 +152,7 @@ public:
 		}
 		writes.push_back(record);
 		if(refuse)
-			return withCrc({ 1, 0x90, 2 });
+			return withCrc({ 1, 0x90, refusal });
 		if(!record.carriedOut || (loseReplies && loseReplies--))
 			return {};
 		return withCrc({ 1, 0x10, request[2], request[3], request[4], request[5] });
@@ -169,7 +172,7 @@ private:
 			allModeWrites += mode;
 			const bool limit = request.size() == 13 && request[2] == 0x10 && request[3] == 0x23 && request[4] == 0 && request[5] == 2;
 			forbiddenRequests += !(window || (mode && modeWritesAllowed) || (limit && exportWritesAllowed) || (isSchedule(request) && scheduleWritesAllowed)
-				|| (isSetting(request) && settingWritesAllowed));
+				|| (isSetting(request) && settingWritesAllowed) || inventedWrites.count({ request[2] << 8 | request[3], request[5] }));
 		}
 		else
 			forbiddenRequests += !(request.size() == 8 && (request[1] == 3 || request[1] == 4));

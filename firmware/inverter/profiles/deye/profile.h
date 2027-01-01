@@ -23,6 +23,7 @@ public:
 	Span<Setting> settings() const override;
 	void readStatus(const RegisterStore& registers, Status& status) const override;
 	bool readBattery(const RegisterStore& registers, BatteryFacts& battery) const override;
+	uint8_t solarInputs(const RegisterStore& registers) const override;
 
 private:
 	const char* ownId;

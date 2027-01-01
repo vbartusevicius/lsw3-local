@@ -163,12 +163,15 @@ class ControlDriverTest(unittest.TestCase):
                    "drv_inverter_storage.cpp", "drv_inverter_net.cpp", "inverter_server.cpp")
         self.assertIn("missed values arrived", self.run_program("storage"))
         files = dict(line[5:].split(" ", 1) for line in self.run_program().splitlines() if line.startswith("FILE "))
-        self.assertEqual(sorted(files), ["/inverter.cfg", "/network.cfg"])
+        self.assertEqual(sorted(files), ["/inverter.cfg", "/network.cfg", "/reading.cfg"])
         name, fixed = "/inverter.cfg", files["/inverter.cfg"]
         # The network setting is found again. A damaged one means that others may only read.
         allowed = files["/network.cfg"]
         for line, access in ((allowed, "write"), (allowed[:-1], "read"), (allowed.replace("write", "write 1.2.3.4"), "read"), ("x" * 1000, "read")):
             self.assertIn(f"access: {access}\n", self.run_program("sofar", "/network.cfg", line))
+        pace = files["/reading.cfg"]
+        for line, seconds in ((pace, 2), (pace[:-1], 5), (pace.replace("1 2", "1 1"), 5), ("x" * 1000, 5)):
+            self.assertIn(f"interval: {seconds}\n", self.run_program("sofar", "/reading.cfg", line))
         self.assertEqual((name, fixed[:11]), ("/inverter.cfg", "1 sofar-g3 "))
 
         def states(*arguments):

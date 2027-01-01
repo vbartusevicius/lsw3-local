@@ -21,7 +21,8 @@ was done, and when, in the [lab log](lab-log.md).
 4. **Try every setting we offer on a real inverter, or hide it.**
    - export limit, for example 5000 W. Does the inverter's screen show 5000 W, or percent? Then off again
    - another mode, for example `self_use`, and back to `passive`
-   - one rule of timing, changed by a minute and back, in passive mode; then the same with time of use
+   - one rule of timing, changed by a minute and back, in passive mode; then the same with time of use. First **Read all rules**: does the
+     inverter accept choosing a rule outside that mode, and does nothing else change?
    - a day of `battery_saver` with sun, counting the writes. A night took none
 5. **Try the settings reset** with a press of 10 s, on a logger whose settings may go. The signals of the button are measured.
 6. **The rest of the rescue over USB.** It [worked](lab-log.md) on the opened logger from a Mac, also after it was unplugged halfway. Still open, with the serial wires ready:
@@ -41,11 +42,13 @@ was done, and when, in the [lab log](lab-log.md).
 10. **The setup network may not start.** Seen once on the first start of a sealed `LSW3_32U_5406_1.0B` logger ([issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)); the cause is not known. The SDK can give up after 6 s,
     which OpenBeken does not notice. The logger now restarts once then, on the first start of a version only; after that the power has to be cut. Only tested with a simulated SDK. Worth offering upstream: `HAL_SetupWiFiOpenAccessPoint` should report it.
 11. **`LSW3_32U_5406` and the DB9 plug:** it reads a Deye on one logger. Still open: going back, and whether the bootloader's rescue works through that plug.
-12. **Values of a real Deye three-phase.** One was read, with its battery off; nothing was compared with its display. Do the added ones read right, does `590` include a second battery, does a large import show above 32.7 kW, and are the fault
-    names, battery health and limits, and the mode right? Power per phase in
-    the details can be wrong by 65,536 W for up to 30 s when it changes sign, as its two words are read apart.
+12. **Values of a real Deye three-phase.** Its owner compared one, a SUN-20K-SG05LP3, in [issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1): grid power matches
+    the official meter. Still to compare: solar by day, and the battery once it is on. The values it
+    showed wrongly are fixed after its data, and wait for a look at the real one. Power per phase can be 65,536 W wrong for up to 30 s when it changes
+    sign, as its two words are read apart.
 
-13. **Change a setting of a real Deye.** Built from Deye's document and tested with a simulated inverter only. Its owner has to agree to each step: first save what a slot already has plus or minus
+13. **Change a setting of a real Deye.** The owner in issue 1 already sets the most power sold with an ESP32, so that is a good first one.
+    Built from Deye's document and tested with a simulated inverter only. Its owner has to agree to each step: first save what a slot already has plus or minus
     one percent, and compare with the display; then the work mode. Does it take one register at a time, and keep to its own limits above the ranges of small models?
 
 ## Optional, best first
@@ -58,8 +61,39 @@ was done, and when, in the [lab log](lab-log.md).
    licence ([issue 191](https://github.com/openshwprojects/OpenBK7231T_App/issues/191), open since 2022). The owner decided on
    2026-12-27 to publish builds anyway.
 5. Common values, and later settings, for more inverters. Each needs an owner who can compare.
-6. Home Assistant entities for limits and schedules.
+6. [Battery saver for any inverter](#battery-saver-for-any-inverter), once its settings work on a real one of that family.
 7. The other settings [below](#more-settings).
+8. **The reading interval of 1 second on a real inverter.** Built and simulated. How often does the inverter renew its values, does it refuse or miss more reads, and
+   does Wi-Fi keep up?
+
+## Battery saver for any inverter
+Today it is built on registers of a Sofar G3. The decisions would be shared, and a profile would only say how its inverter does three things:
+
+| State | The inverter is told | When |
+|---|---|---|
+| Normal | its usual rules | saver off |
+| Hold | charge from the sun, do not discharge while the grid is there | charge is above the floor |
+| Top up | charge from the grid, up to the target | from the floor up to the target |
+
+- **The inverter does the quick part.** The logger writes only when the state changes, with the limits it has now, and does not steer power all the time.
+- **Hold must still let the battery supply the home in an outage.** Otherwise it defeats its purpose.
+- **Top up must end by itself** if the logger dies: the inverter needs a target of its own.
+- "Normal" has to bring back what the owner had before. Where is that kept over a restart, and what if the owner changes it meanwhile?
+
+Steps, each one usable alone:
+1. Move what is Sofar's out of `control/` into its profile: mode, battery window, schedules. No change in behaviour: the same tests, and the same frames on the wire.
+2. The three states as an interface of the profile. Sofar keeps its window and its loop. An invented inverter in the tests gets the saver from its profile alone.
+3. Deye. **Guess:** raise the charge of its time of use slots to hold, and let a slot charge from the grid to top up. Setting the discharge current to 0 may also
+   block the battery in an outage. First ask its owner, and read the document: does the charge of a slot count without the grid?
+4. Until owners of that family have reported that it works, the page shows it under **Experimental**, closed and off. An owner can turn it on after reading:
+   - **what it does:** the three states in plain words, and which settings of the inverter it changes, with their present values
+   - **the risks:** nobody has tried it on this family; the battery may not supply the home in an outage, or may charge from the grid at a high price; if the logger dies,
+     the last state stays; every change wears the inverter's memory a little. And how to get back: turn it off, and which settings to look at on the inverter's display
+   - **what to try:** hold, top up, the grid cut off during both, the logger unplugged
+   - **"It works" and "It does not work":** both open a new issue on GitHub with the model, its software version, the logger's version and the last result filled in. No
+     serial number, address or name. Nothing is sent by the logger itself: the owner sees the text in the browser and sends it.
+
+   Whether a family is experimental is one word in its profile. The same section can later hold other things that are not proven. In Home Assistant its controls appear only once it is turned on here.
 
 ## Also seen in others
 Not needed to replace the stock logger, so after everything above:

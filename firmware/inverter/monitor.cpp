@@ -126,6 +126,8 @@ void Monitor::failGuest()
 	guestState = GuestState::Failed;
 }
 
+bool Monitor::refusedAsBusy() const { return refusedWith == Busy; }
+
 void Monitor::search(Millis now, Millis pause)
 {
 	active = nullptr;
@@ -172,6 +174,12 @@ void Monitor::tick(Millis now)
 	if(who == Asker::Writer)
 	{
 		writing = writeStateOf(outcome);
+		if(outcome == Outcome::Refused)
+			refusedWith = client.refusal();
+		if(outcome == Outcome::Refused && refusedWith == StillWorking)	// it took the write, and needs longer than the answer may take
+			writing = WriteState::Unconfirmed;
+		if(wantedWrite.isAboutRules() && writing == WriteState::Confirmed)
+			poller.readAgain(wantedWrite.start(), wantedWrite.size());
 		if(wantedWrite.ofSetting())	// the next change to the same register must not bring back the other bits it had before
 			poller.readAgain(wantedWrite.start(), wantedWrite.size());
 	}

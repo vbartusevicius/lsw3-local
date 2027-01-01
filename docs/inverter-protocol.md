@@ -73,7 +73,7 @@ Start address in hex, then the number of registers. 679 registers in total.
 - Functions 3 and 4. Function `0x10` only for [battery control](battery-control.md), when its owner uses it.
 - One request at a time, at least 50 ms of silence before each, and 1 second for the answer. Address, function, length and
   checksum of every reply are checked: a late reply to an earlier question looks valid.
-- Power values every 5 seconds, slow ones every 30. Inverters with details only: every 10 seconds.
+- Power values every 5 seconds unless the owner chose 1, 2 or 10, slow ones every 30. Inverters with details only: every 10 seconds.
 
 ## Compared with Home Assistant, and with our firmware
 The addresses match the Sofar G3 register map. Of the 177 registers used by `sofar_g3hyd.yaml` in

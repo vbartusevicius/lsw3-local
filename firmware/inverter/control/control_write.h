@@ -41,7 +41,7 @@ public:
 	static bool timeOfUseSlot(uint8_t slot, ControlWrite& write);
 
 	// One of the settings that a profile lists. The monitor takes it only for an inverter with that profile.
-	static bool setting(const Setting& setting, const char* text, uint16_t before, ControlWrite& write);
+	static bool setting(const Setting& setting, const char* text, uint32_t before, ControlWrite& write);
 
 	ControlWrite() = default;	// empty, and refused everywhere
 
@@ -54,6 +54,10 @@ public:
 	uint8_t kept() const { return static_cast<uint8_t>(count - saves); }
 	bool hasResult() const { return saves; }
 	uint16_t value(size_t index) const { return values[index]; }
+	// A rule, or which one is shown. Other registers than the written ones change with it.
+	bool isAboutRules() const;
+	// Only which rule is shown. Repeating that changes nothing else.
+	bool isRuleChoice() const { return isAboutRules() && count == 1; }
 	bool operator==(const ControlWrite& other) const;
 
 private:

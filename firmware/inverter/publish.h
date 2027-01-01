@@ -1,5 +1,6 @@
 #pragma once
 
+#include "logger_facts.h"
 #include "monitor.h"
 #include "text.h"
 
@@ -41,12 +42,16 @@ struct Device
 	const char* url;
 };
 
+// How the logger itself is doing, as one JSON object
+void writeLogger(const LoggerFacts& logger, Text& out);
+
 // The common values as JSON members, "key":value,...
 void writeValues(const Monitor& monitor, Text& out);
 // The first detail whose name contains `part`, such as "Software Version". False while unknown.
 bool writeDetailNamed(const Monitor& monitor, const char* part, Text& out);
 
-// Home Assistant entities of the current inverter: its values, calculated values, texts and yes/no states, then the details
+// Home Assistant entities of the current inverter: its values, calculated values, texts and yes/no states, those of the logger,
+// then the details
 size_t entityCount(const Monitor& monitor);
 // For which there is a place to remember that Home Assistant knows them
 constexpr size_t MaxEntities = 1024;

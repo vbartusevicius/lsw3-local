@@ -23,6 +23,7 @@ void DRV_Mutex_Free();
 #include "drv_inverter_net.h"
 #include "drv_inverter_storage.h"
 #include "drv_inverter_web.h"
+#include "inverter/control/stopwatch.h"
 #include "inverter/history.h"
 #include "inverter/line_test.h"
 #include "inverter/model_choice.h"
@@ -73,7 +74,8 @@ private:
 };
 
 // Sends one message a second, so the MQTT buffer never fills up: the common values every ten seconds, and in between
-// the details and the introduction of new entities to Home Assistant. What MQTT missed comes on top, a few a second.
+// the details and the introduction of new entities to Home Assistant. What MQTT missed comes on top, a few a second, and so
+// do the common values while the owner has them read more often than usual.
 class MqttPublisher
 {
 public:
@@ -87,16 +89,23 @@ public:
 		connected = isConnected;
 		profile = monitor.profile();
 		link = monitor.link();
-		if(!connected)
+		if(connected && !buffer)
+			buffer = static_cast<char*>(os_malloc(BufferSize));
+		if(!connected || !buffer)
 			return;
 		sendMissed();	// first, because now the network had the most time to take what was sent before
+		const int turn = static_cast<int>(second % StateSeconds);
 		sendNow(monitor);
+		const ReadingPace pace = monitor.readingPace();
+		if(turn && pace.isQuick() && turn % pace.seconds == 0)
+			sendState(monitor, true);
 	}
 
 	void announceAgain()
 	{
 		memset(announced, 0, sizeof(announced));
 		second = 0;
+		loggerSent.stop();
 		InverterControl_AnnounceAgain();
 	}
 
@@ -106,8 +115,10 @@ public:
 	}
 
 private:
+	static const size_t BufferSize = 1792;
 	static const int StateSeconds = 10;
 	static const int MissedAtOnce = 4;
+	static constexpr Millis LoggerPeriod = 60000;
 
 	void sendNow(const Monitor& monitor)
 	{
@@ -118,6 +129,8 @@ private:
 			return;
 		if(turn == 0)
 			sendState(monitor);
+		else if(!loggerSent.isRunning() || loggerSent.passed(g_timeMs, LoggerPeriod))
+			sendLogger();
 		else if(turn % 2)
 			announceNext(monitor);
 		else
@@ -129,7 +142,7 @@ private:
 		for(int i = 0; i < MissedAtOnce; i++)
 		{
 			char topicBuffer[32];
-			Text topic(topicBuffer, sizeof(topicBuffer)), text(buffer, sizeof(buffer));
+			Text topic(topicBuffer, sizeof(topicBuffer)), text(buffer, BufferSize);
 			if(!InverterStorage_NextMessage(topic, text))
 				continue;
 			if(!InverterStorage_MqttHasRoom(topic.length() + text.length()) || !publish(CFG_GetMQTTClientId(), topicBuffer, 0))
@@ -154,15 +167,24 @@ private:
 	bool sendControl()
 	{
 		char url[32];
-		return InverterControl_SendNext(prefix, describeUs(url), buffer, sizeof(buffer));
+		return InverterControl_SendNext(prefix, describeUs(url), buffer, BufferSize);
 	}
 
-	void sendState(const Monitor& monitor)
+	// An extra one is left out on a connection that is too slow for it
+	void sendState(const Monitor& monitor, bool isExtra = false)
 	{
-		Text text(buffer, sizeof(buffer));
+		Text text(buffer, BufferSize);
 		writeState(monitor, text);
-		if(text.fits())
+		if(text.fits() && (!isExtra || InverterStorage_MqttHasRoom(text.length())))
 			publish(CFG_GetMQTTClientId(), "inverter", 0);
+	}
+
+	void sendLogger()
+	{
+		Text text(buffer, BufferSize);
+		writeLogger(InverterWeb_LoggerFacts(), text);
+		if(publish(CFG_GetMQTTClientId(), "inverter/logger", 0))
+			loggerSent.start(g_timeMs);
 	}
 
 	void sendDetails(const Monitor& monitor)
@@ -170,7 +192,7 @@ private:
 		for(size_t tried = 0; tried < detailMessages(monitor); tried++)
 		{
 			const size_t message = nextDetails++ % detailMessages(monitor);
-			Text text(buffer, sizeof(buffer));
+			Text text(buffer, BufferSize);
 			if(!writeDetails(monitor, message, text) || !text.fits())
 				continue;
 			char topicBuffer[24];
@@ -192,7 +214,7 @@ private:
 			topic.addFormat("%s/%s_", entityComponent(monitor, i), CFG_GetDeviceName());
 			writeEntityKey(monitor, i, topic);
 			topic.add("/config");
-			Text text(buffer, sizeof(buffer));
+			Text text(buffer, BufferSize);
 			char url[32];
 			writeDiscovery(monitor, i, describeUs(url), text);
 			if(!text.fits() || !topic.fits()
@@ -208,9 +230,10 @@ private:
 	Link link = Link::Silent;
 	unsigned second = 0;
 	size_t nextDetails = 0;
+	Stopwatch loggerSent;
 	uint8_t announced[MaxEntities / 8] = {};
 	char prefix[32] = "homeassistant";
-	char buffer[1792];
+	char* buffer = nullptr;	// from the free memory, because the fixed part is almost full; kept from the first message on
 };
 
 ObkSerialPort serialPort;
@@ -219,6 +242,7 @@ LineTest lineTest(serialPort);
 History history;
 MqttPublisher publisher;
 InverterFile modelFile("/inverter.cfg");
+InverterFile paceFile("/reading.cfg");
 bool running;
 bool testing;	// reading stops while someone uses the line test
 
@@ -358,6 +382,34 @@ void loadChoice()
 	modelFile.standsFor(lineOfChoice(buffer));
 }
 
+const char* lineOfPace(char (&buffer)[LongestLine])
+{
+	Text text(buffer, sizeof(buffer));
+	writePace(monitor.readingPace(), text);
+	return buffer;
+}
+
+void loadPace()
+{
+	ReadingPace pace;
+	const char* line = paceFile.load();
+	if(line[0] && !parseStoredPace(line, pace))
+		ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: the stored reading interval is damaged, so power is read every 5 seconds");
+	monitor.setPace(pace);
+	char buffer[LongestLine];
+	paceFile.standsFor(lineOfPace(buffer));
+}
+
+bool setPace(const char* seconds)
+{
+	ReadingPace pace;
+	if(!parsePace(seconds, pace) || !DRV_Mutex_Take(500))
+		return false;
+	monitor.setPace(pace);
+	DRV_Mutex_Free();
+	return true;
+}
+
 bool choose(const char* id)
 {
 	const Profile* profile = findProfile(allProfiles(), id);
@@ -445,6 +497,11 @@ int http_fn_inverter_test(http_request_t* request)
 	return 0;
 }
 
+commandResult_t changeInterval(const void*, const char*, const char* args, int)
+{
+	return setPace(args) ? CMD_RES_OK : CMD_RES_BAD_ARGUMENT;
+}
+
 commandResult_t chooseProfile(const void*, const char*, const char* args, int)
 {
 	return choose(args) ? CMD_RES_OK : CMD_RES_BAD_ARGUMENT;
@@ -455,6 +512,7 @@ commandResult_t chooseProfile(const void*, const char*, const char* args, int)
 inverter::Monitor& Inverter_Monitor() { return monitor; }
 inverter::History& Inverter_History() { return history; }
 bool Inverter_Choose(const char* id) { return choose(id); }
+bool Inverter_SetPace(const char* seconds) { return setPace(seconds); }
 
 extern "C" {
 
@@ -490,7 +548,10 @@ void Inverter_Init(void)
 	CFG_SetFlag(OBK_FLAG_USE_SECONDARY_UART, true);
 	static bool loaded = false;
 	if(!loaded)
+	{
 		loadChoice();
+		loadPace();
+	}
 	loaded = true;
 	monitor.start(g_timeMs, StartPause);
 	testing = false;
@@ -505,6 +566,11 @@ void Inverter_Init(void)
 	//cmddetail:"fn":"chooseProfile","file":"driver/drv_inverter.cpp","requires":"",
 	//cmddetail:"examples":"inverterProfile auto"}
 	CMD_RegisterCommand("inverterProfile", chooseProfile, NULL);
+	//cmddetail:{"name":"inverterInterval","args":"[1, 2, 5 or 10]",
+	//cmddetail:"descr":"How often solar, grid, home and battery power are read, in seconds. Kept over a restart. 5 is the default.",
+	//cmddetail:"fn":"changeInterval","file":"driver/drv_inverter.cpp","requires":"",
+	//cmddetail:"examples":"inverterInterval 5"}
+	CMD_RegisterCommand("inverterInterval", changeInterval, NULL);
 	InverterControl_Init();
 	InverterNetwork_Init();
 	InverterWeb_Init();
@@ -543,6 +609,7 @@ void Inverter_OnEverySecond(void)
 		history.sample(nullptr, g_timeMs);
 	char line[LongestLine];
 	modelFile.everySecond(lineOfChoice(line), false);
+	paceFile.everySecond(lineOfPace(line), false);
 	InverterControl_OnEverySecond();
 	InverterNetwork_OnEverySecond();
 	InverterStorage_OnEverySecond();

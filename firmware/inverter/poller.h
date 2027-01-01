@@ -2,6 +2,7 @@
 
 #include "activity.h"
 #include "poll_plan.h"
+#include "reading_pace.h"
 
 namespace inverter {
 
@@ -11,6 +12,10 @@ class Poller : public Activity
 public:
 	void begin(const Profile& profile, BaudRate baud);
 	void end();
+
+	// At any time, also for the next inverter
+	void setPace(ReadingPace wanted) { pace = wanted; }
+	ReadingPace readingPace() const { return pace; }
 
 	// Several questions in a row stayed without an answer
 	bool lost() const { return missesInARow >= MaxMisses; }
@@ -22,7 +27,6 @@ public:
 	bool next(Millis now, Request& request) override;
 	void done(const Request& request, Outcome outcome, const uint16_t* values) override;
 
-	static constexpr Millis FastPeriod = 5000;
 	static constexpr Millis MediumPeriod = 10000;
 	static constexpr Millis SlowPeriod = 30000;
 
@@ -38,6 +42,7 @@ private:
 		uint8_t refusals;
 	};
 
+	Millis periodOf(size_t index) const;
 	// How late a read is, in 1/256 of its period. Below 256 it is not due yet.
 	uint32_t lateness(size_t index, Millis now) const;
 	RegisterRange rangeOf(size_t index) const;
@@ -46,6 +51,7 @@ private:
 
 	const Profile* profile = nullptr;
 	BaudRate baud = {};
+	ReadingPace pace;
 	PollPlan plan;
 	SizedRegisterStore<PollPlan::MaxReads, 1536> store;
 	Progress progress[PollPlan::MaxReads] = {};

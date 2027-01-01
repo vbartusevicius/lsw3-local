@@ -18,7 +18,7 @@ public:
 	bool writeValue(size_t index, const RegisterStore& registers, Text& out) const;
 
 private:
-	bool isShown(size_t index) const;
+	bool isShown(size_t index, uint8_t solarInputs) const;
 
 	const Profile* profile = nullptr;
 	const Definition* definition = nullptr;

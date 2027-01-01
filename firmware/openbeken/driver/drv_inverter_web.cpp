@@ -20,6 +20,7 @@ int __wrap_http_fn_empty_url(http_request_t* request);
 #include "drv_inverter_storage.h"
 #include "drv_inverter_web.h"
 #include "solar_page.h"
+#include "inverter/control/control_commands.h"
 #include "inverter/history.h"
 #include "inverter/sections.h"
 #include "inverter/web.h"
@@ -90,11 +91,7 @@ int sendPage(http_request_t* request)
 
 int sendOverview(http_request_t* request)
 {
-	const char* mqtt = !CFG_GetMQTTHost()[0] ? "off" : Main_HasMQTTConnected() ? "connected" : "disconnected";
-	const LoggerFacts logger = { CFG_GetShortDeviceName(), USER_SW_VER, mqtt, static_cast<uint32_t>(g_secondsElapsed),
-		HAL_GetWifiStrength(), InverterNetwork_ClientCount(), InverterNetwork_ReadCount(), static_cast<unsigned>(xPortGetFreeHeapSize()),
-		InverterStorage_State(), InverterStorage_IsBehind(), InverterStorage_Time(),
-		InverterRestart_Name() };
+	const LoggerFacts logger = InverterWeb_LoggerFacts();
 	http_setup(request, httpMimeTypeJson);
 	sendPart<3072>(request, [&](Text& out) { writeOverview(Inverter_Monitor(), logger, g_timeMs, out); });
 	return finish(request);
@@ -153,14 +150,17 @@ int sendSections(http_request_t* request)
 	const char* separator = "";
 	bool more = InverterControl_IsOn();
 	for(size_t i = 0; more; i++)
-		more = sendPart<320>(request, [&](Text& out)
+		more = sendPart<LongestSetting>(request, [&](Text& out)
 		{
 			const Monitor& monitor = Inverter_Monitor();
 			more = monitor.isRecognised() && i < monitor.profile()->settings().size();
 			if(more && writeSetting(monitor, i, separator, out))
 				separator = ",";
 		}) && more;
-	poststr(request, "]}");
+	poststr(request, "],\"rules\":");
+	if(!sendPart<LongestRules>(request, [](Text& out) { InverterControl_WriteRules(out); }))
+		poststr(request, "{}");
+	poststr(request, "}");
 	return finish(request);
 }
 
@@ -182,10 +182,12 @@ int sendModels(http_request_t* request)
 	return finish(request);
 }
 
-int chooseModel(http_request_t* request)
+// Which model it is, or how often its power is read
+int changeReading(http_request_t* request)
 {
-	char id[48];
-	const bool good = isOurs(request) && http_getArg(request->url, "use", id, sizeof(id)) && Inverter_Choose(id);
+	char value[48];
+	const bool good = isOurs(request) && (http_getArg(request->url, "use", value, sizeof(value)) ? Inverter_Choose(value)
+		: http_getArg(request->url, "interval", value, sizeof(value)) && Inverter_SetPace(value));
 	if(!good)
 		request->responseCode = 400;
 	http_setup(request, httpMimeTypeJson);
@@ -241,6 +243,15 @@ extern "C" int __wrap_http_fn_empty_url(http_request_t* request)
 	return finish(request);
 }
 
+LoggerFacts InverterWeb_LoggerFacts(void)
+{
+	const char* mqtt = !CFG_GetMQTTHost()[0] ? "off" : Main_HasMQTTConnected() ? "connected" : "disconnected";
+	return { CFG_GetShortDeviceName(), USER_SW_VER, mqtt, static_cast<uint32_t>(g_secondsElapsed),
+		HAL_GetWifiStrength(), InverterNetwork_ClientCount(), InverterNetwork_ReadCount(), static_cast<unsigned>(xPortGetFreeHeapSize()),
+		InverterStorage_State(), InverterStorage_IsBehind(), InverterStorage_Time(),
+		InverterRestart_Name() };
+}
+
 void InverterWeb_Init(void)
 {
 	// OpenBeken takes the first one the address starts with, so the page itself comes last
@@ -249,7 +260,7 @@ void InverterWeb_Init(void)
 	HTTP_RegisterCallback("/solar/details.json", HTTP_GET, sendDetails, 1);
 	HTTP_RegisterCallback("/solar/sections.json", HTTP_GET, sendSections, 1);
 	HTTP_RegisterCallback("/solar/models.json", HTTP_GET, sendModels, 1);
-	HTTP_RegisterCallback("/solar/model", HTTP_POST, chooseModel, 1);
+	HTTP_RegisterCallback("/solar/model", HTTP_POST, changeReading, 1);
 	HTTP_RegisterCallback("/solar/control.json", HTTP_GET, sendControl, 1);
 	HTTP_RegisterCallback("/solar/control", HTTP_POST, changeControl, 1);
 	HTTP_RegisterCallback("/solar/network", HTTP_POST, allowNetwork, 1);

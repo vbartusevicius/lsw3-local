@@ -52,7 +52,7 @@ void SectionWriter::open(const Cell& state)
 	out.addSafe(state.text).add("\"");
 }
 
-void SectionWriter::writeCells(std::initializer_list<Cell> cells)
+void SectionWriter::writeCells(std::initializer_list<Cell> cells, const DaySlot* slot)
 {
 	const char* between = "[";
 	for(const Cell& cell : cells)
@@ -63,6 +63,13 @@ void SectionWriter::writeCells(std::initializer_list<Cell> cells)
 			out.addFormat(",\"%s\"]", cell.key);
 		between = ",";
 	}
+	if(slot)
+	{
+		out.addFormat(",{\"from\":%u,\"to\":%u,\"charges\":%s", slot->from, slot->to, slot->charges ? "true" : "false");
+		if(slot->level != DaySlot::UnknownLevel)
+			out.addFormat(",\"level\":%u", slot->level);
+		out.add("}");
+	}
 	out.add("]");
 }
 
@@ -72,10 +79,13 @@ void SectionWriter::head(std::initializer_list<Cell> cells)
 	writeCells(cells);
 }
 
-void SectionWriter::row(std::initializer_list<Cell> cells)
+void SectionWriter::row(std::initializer_list<Cell> cells) { writeRow(cells, nullptr); }
+void SectionWriter::row(const DaySlot& slot, std::initializer_list<Cell> cells) { writeRow(cells, &slot); }
+
+void SectionWriter::writeRow(std::initializer_list<Cell> cells, const DaySlot* slot)
 {
 	out.add(rows++ ? "," : ",\"rows\":[");
-	writeCells(cells);
+	writeCells(cells, slot);
 }
 
 bool SectionWriter::close()

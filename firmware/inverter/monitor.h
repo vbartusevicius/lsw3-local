@@ -83,11 +83,15 @@ public:
 	// Nothing is ever written without this
 	bool takes(const ControlWrite& write) const;
 	// The register is unknown until it has been read again, which is soon
-	void readAgain(uint16_t address) { poller.readAgain(address, 1); }
+	void readAgain(uint16_t address, uint16_t count) { poller.readAgain(address, count); }
 	const Identity& identity() const { return detector.identity(); }
 	const RegisterStore& registers() const { return poller.registers(); }
 	Status status() const;
 	const Details& details() const { return extra; }
+
+	// How often the power values are read. The line is slow: with many values it can take longer than that.
+	void setPace(ReadingPace pace) { poller.setPace(pace); }
+	ReadingPace readingPace() const { return poller.readingPace(); }
 
 	BaudRate speed() const { return Speeds[speedIndex]; }
 	ProfileList profiles() const { return list; }
@@ -125,6 +129,9 @@ public:
 	// One write at a time, and before any read. False when it cannot be sent now: no inverter that takes it, or one waiting.
 	bool requestWrite(const ControlWrite& write);
 	WriteState writeState() const { return writing; }
+	// The Modbus exception of the last write that was refused, 0 before the first
+	uint8_t writeRefusal() const { return refusedWith; }
+	bool refusedAsBusy() const;
 	void forgetWrite();
 	// Takes back a write that has not been sent yet. False when it is too late.
 	bool cancelWrite();
@@ -199,6 +206,7 @@ private:
 	uint32_t changeCount = 0;
 	ControlWrite wantedWrite;
 	WriteState writing = WriteState::Idle;
+	uint8_t refusedWith = 0;
 	uint32_t writeCount = 0;
 };
 
