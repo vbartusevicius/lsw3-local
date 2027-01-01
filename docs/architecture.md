@@ -134,7 +134,7 @@ On the logger's second flash chip, 8 MB, which the bootloader does not know. A d
 | Deye string, micro, single-phase and three-phase hybrid, low and high voltage | known device type at `0`, serial number at `3` |
 
 **Deye three-phase** also has 217 values from Deye's own document, V105.4, that ha-solarman does not have: `tools/own_definitions/deye_p3.yaml`, which also says
-what was left out. Registers from 1000 up are not read: V104 and V105 of the document give them different meanings. Nothing was compared with a real Deye yet.
+what was left out. Registers from 1000 up are not read: V104 and V105 of the document give them different meanings. One real Deye was read ([issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)), but its values were not compared with its display yet.
 
 Inverter firmware differs inside a family too. If the inverter refuses a read for details, it is split into smaller ones, and
 only the values of a refused part disappear. A block of common values gets one shorter try, and is dropped after 3 refusals.

@@ -45,7 +45,7 @@ for the inverter. The host also sets the speed: see [Inverter protocol](inverter
 | 6 | Nuvoton 5: reset button |
 
 ## COM (DB9) plug
-We have not seen such a logger. Other projects read Deye inverters through the port it plugs into, all **reported**, not measured:
+We have not seen such a logger. Our firmware reads a Deye SUN-20K-SG05LP3 through this plug on one, at 9600 baud (**reported**, [issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)). Other projects read Deye inverters through the port it plugs into, all **reported**, not measured:
 
 | Pin | Seen from the logger |
 |---|---|

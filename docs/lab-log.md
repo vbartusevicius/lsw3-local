@@ -260,3 +260,6 @@
   Web page back within 40 s, inverter recognised within 25 s of the start, totals as before the update. After 6 minutes: no restart,
   425 answers and 7 failures, all 7 in the first 25 s. This logger's own network was not needed, and it is not a Deye: both
   changes are only tested in simulation.
+- **First real Deye, and first inverter through a DB9 plug**, reported in the same issue: a SUN-20K-SG05LP3-EU-SM2 on the sealed `LSW3_32U_5406_1.0B` logger. Model and 9600 baud were found, the full
+  page appears. Battery switched off, values not compared with the display. The setup network did not fail again. Two faults on the page: "undefined" after the serial number, and settings of a
+  Deye, which cannot be controlled. Both reproduced with a simulated Deye and fixed.

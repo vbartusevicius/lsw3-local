@@ -614,6 +614,7 @@ static void onlyForRecognisedSofars()
 	Bench bench(other);
 	bench.run(Minute);
 	CHECK(bench.monitor.link() == Link::Online && !strcmp(bench.monitor.profile()->id(), "deye-3p-lv"));
+	CHECK(bench.condition() == Condition::NotSupported);	// also while control is off: the page hides its settings by this
 }
 
 // The owner fixed the model. Reading goes by that, but writing needs an inverter that looks like it.

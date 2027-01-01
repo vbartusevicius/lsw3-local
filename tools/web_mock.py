@@ -31,7 +31,7 @@ SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "control-off", "control-active-saver", "control-charge",
           "control-not-passive", "control-stopped", "control-refuse",
           "control-topup", "control-loop", "control-limited", "control-other-mode",
-          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources"]
+          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources", "deye"]
 
 STATE = {"scene": "day", "start": time.time(), "chosen": None, "access": "read", "taken_over": False}
 
@@ -233,6 +233,8 @@ def control_json(scene):
     sc.pop("inverter", None)
     writes = sc.pop("writes", 0)
     out = {key: state[key] for key in CONTROL_DEFAULTS}
+    if scene == "deye":
+        return {**out, "condition": "not_supported", "text": "This inverter cannot be controlled", "writes_hour": 0, "writes": 0}
     out.update(condition="monitoring" if state["enabled"] else "off", text=TEXT_MONITORING if state["enabled"] else TEXT_OFF,
                writes_hour=writes, writes=writes, **{k: v for k, v in inverter_state(scene).items() if v is not None})
     if state["enabled"]:
@@ -310,7 +312,7 @@ def scene_values(scene):
 
     if scene == "day":
         pv, load, bat, soc = 470, 870, 0, 80
-    elif scene == "night":
+    elif scene in ("night", "deye"):
         pv, load, bat, soc = 0, 320, 0, 80
     elif scene == "charging":
         pv, load, bat, soc = 4200, 800, 3200, 65
@@ -637,6 +639,11 @@ def solar_json(scene):
         inv["software"] = ""
         inv["state"] = ""
         inv["mode"] = ""
+
+    elif scene == "deye":
+        inv["model"] = "Deye three-phase hybrid, 48 V battery (untested)"
+        for key in ("software", "mode", "battery_rated_cycles"):
+            del inv[key]
 
     values = scene_values(scene)
     if values is not None:

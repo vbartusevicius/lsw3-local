@@ -114,6 +114,7 @@ async function sceneChecks(page, scene) {
   if (scene === 'fresh' || scene === 'first-hour') expect((scene === 'fresh' || shown.times >= 2) && shown.note.includes('min so far'), 'short-chart', shown);
   if (scene === 'fault') expect(shown.banner.includes('ID002'), 'fault', shown.banner);
   if (scene === 'all-sources') for (const part of ['solar>home', 'battery>home', 'grid>home']) expect(shown.ribbons.includes(part), 'all-sources', shown.ribbons);
+  if (scene === 'deye') expect(await page.evaluate(() => ['bat-mode', 'inv-mode', 'logger-ctrl'].every(id => !document.getElementById(id).offsetParent)), 'no-control', 'settings of an inverter that takes none');
   expect(!shown.health || shown.health.shown === shown.health.wanted, 'health-colour', shown.health);
 }
 

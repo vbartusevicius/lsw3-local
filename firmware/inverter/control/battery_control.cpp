@@ -144,14 +144,14 @@ void BatteryControl::decide(Millis now)
 BatteryControl::Condition BatteryControl::judge() const
 {
 	uint16_t mode;
+	if(monitor.link() == Link::Online && monitor.profile() && !monitor.profile()->takesControl())
+		return Condition::NotSupported;
 	if(!wanted.enabled)
 		return Condition::Off;
 	if(wanted.mode == BatteryMode::Monitor)
 		return Condition::Monitoring;
 	if(monitor.link() != Link::Online || !monitor.profile())
 		return Condition::WaitingForInverter;
-	if(!monitor.profile()->takesControl())
-		return Condition::NotSupported;
 	if(!monitor.takesWrites())
 		return Condition::NotRecognised;
 	if(!monitor.registers().get(holding(StorageModeRegister), mode))

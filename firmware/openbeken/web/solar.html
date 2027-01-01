@@ -515,7 +515,7 @@ function render(){
   show("loading",false);show("unreachable",false);show("content",true);
 
   setText("b-model",inv.model||"Solar");
-  setText("b-meta",inv.serial?inv.serial+" \u00b7 "+inv.software:"");
+  setText("b-meta",[inv.serial,inv.software].filter(Boolean).join(" \u00b7 "));
   var pill=document.getElementById("b-pill");
   clear(pill);
   var pillTxt="";

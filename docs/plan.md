@@ -40,8 +40,8 @@ was done, and when, in the [lab log](lab-log.md).
 
 10. **The setup network may not start.** Seen once on the first start of a sealed `LSW3_32U_5406_1.0B` logger ([issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)); the cause is not known. The SDK can give up after 6 s,
     which OpenBeken does not notice. The logger now restarts once then, on the first start of a version only; after that the power has to be cut. Only tested with a simulated SDK. Worth offering upstream: `HAL_SetupWiFiOpenAccessPoint` should report it.
-11. **`LSW3_32U_5406` and the DB9 plug:** the serial port, an inverter, going back, and whether the bootloader's rescue works through that plug.
-12. **Values of a real Deye three-phase.** Do the added ones read right, does `590` include a second battery, and does a large import show above 32.7 kW? Power per phase in
+11. **`LSW3_32U_5406` and the DB9 plug:** it reads a Deye on one logger. Still open: going back, and whether the bootloader's rescue works through that plug.
+12. **Values of a real Deye three-phase.** One was read, with its battery off; nothing was compared with its display. Do the added ones read right, does `590` include a second battery, and does a large import show above 32.7 kW? Power per phase in
     the details can be wrong by 65,536 W for up to 30 s when it changes sign, as its two words are read apart.
 
 ## Optional, best first
