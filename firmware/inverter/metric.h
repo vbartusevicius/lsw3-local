@@ -13,7 +13,7 @@ enum class Metric : uint8_t
 	ChargeToday, ChargeTotal, DischargeToday, DischargeTotal,
 	Pv1Voltage, Pv1Current, Pv1Power, Pv2Voltage, Pv2Current, Pv2Power,
 	GridFrequency, L1Voltage, L1Current, L1Power, L2Voltage, L2Current, L2Power, L3Voltage, L3Current, L3Power,
-	BatteryVoltage, BatteryCurrent, BatteryTemperature, BatteryHealth, BatteryCycles,
+	BatteryVoltage, BatteryCurrent, BatteryTemperature, BatteryHealth, BatteryCycles, BatteryChargeLimit, BatteryDischargeLimit,
 	Battery2Power, Battery2Charge,
 	InverterTemperature, HeatsinkTemperature, PvInsulation,
 	// Calculated here, see derived.cpp

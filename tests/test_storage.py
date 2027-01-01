@@ -15,7 +15,7 @@ class StorageTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         cls.program = Path(folder.name) / "program"
-        sources = [p for part in ("", "profiles", "definitions", "control", "storage") for p in (LIBRARY / part).glob("*.cpp")]
+        sources = [p for part in ("", "profiles/*/", "definitions/", "control/", "storage/") for p in LIBRARY.glob(part + "*.cpp")]
         subprocess.run([COMPILER, "-std=gnu++14", *STRICT, *map(str, sources), str(LIBRARY / "tests" / "test_storage.cpp"), "-o", str(cls.program)],
                        check=True)
 

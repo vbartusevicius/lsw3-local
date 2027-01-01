@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../profile.h"
+#include "../../profile.h"
 
 namespace inverter {
 
@@ -17,6 +17,7 @@ public:
 	const Definition* definition() const override;
 	Span<Block> blocks() const override;
 	Span<Sensor> sensors() const override;
+	Span<Section> sections() const override;
 	void readStatus(const RegisterStore& registers, Status& status) const override;
 	bool takesControl() const override { return true; }
 	bool steersBattery(uint16_t start, uint16_t count) const override;

@@ -105,6 +105,7 @@ void Poller::refused(size_t index)
 	}
 	if(plan[index].joined)
 	{
+		store.forget(rangeOf(index));	// or it would hide what the smaller reads bring
 		plan.split(index);
 		entry = {};
 		return;

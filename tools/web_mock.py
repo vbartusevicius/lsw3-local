@@ -147,6 +147,7 @@ def open_scene(scene):
     CONTROL_STATE.clear()
     INVERTER_STATE.clear()
     HIDDEN_RULES.clear()
+    DEYE_STATE.clear()
     CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0)
     CONTROL_STATE.update(CONTROL_SCENES.get(scene, {}).get("state", {}))
 
@@ -156,6 +157,8 @@ def apply_control_command(key, value):
     scene = STATE["scene"]
     if scene in CONTROL_SCENES and CONTROL_SCENES[scene].get("refuse_all"):
         return False
+    if scene == "deye" and key in DEYE_SETTINGS:
+        return change_deye(key, value)
     changed = dict(CONTROL_STATE)
     if key == "control":
         if value == "on":
@@ -224,6 +227,79 @@ def apply_control_command(key, value):
     return True
 
 
+OFF_ON, NO_YES, SOURCES = ["Off", "On"], ["No", "Yes"], ["Solar", "Grid", "Generator", "Grid, generator"]
+WORK_MODES = ["Export first", "Zero export to load", "Zero export to CT"]
+# Key: name, present value, and the choices, or the range and unit (firmware/inverter/profiles/deye/sections.cpp)
+DEYE_SETTINGS = {
+    "inverter_mode": ("Work mode", "Zero export to load", WORK_MODES),
+    "sell_solar": ("Sells spare solar power", "No", NO_YES),
+    "sell_power": ("Most power sold", "9000", (0, 24000, "W")),
+    "slots": ("Time of use", "On", OFF_ON),
+    "slots_days": ("Days of time of use", "12345", "days"),
+    **{f"slot{n + 1}_{key}": value for n in range(6) for key, value in {
+        "time": (f"Start of slot {n + 1}", f"{n * 4:02}:00", "time"),
+        "charge": (f"Battery in slot {n + 1}", "20" if n else "80", (0, 100, "%")),
+        "power": (f"Power in slot {n + 1}", "12000" if n else "5000", (0, 32000, "W")),
+        "source": (f"Slot {n + 1} charges from", "Solar" if n else "Grid", SOURCES)}.items()},
+    "grid_shaving": ("Peak shaving from the grid", "On", OFF_ON),
+    "grid_shaving_power": ("Most from the grid", "5000", (0, 16000, "W")),
+    "gen_shaving": ("Peak shaving from the generator", "Off", OFF_ON),
+    "gen_shaving_power": ("Most from the generator", "3000", (0, 16000, "W")),
+}
+DEYE_STATE = {}  # what was changed, and "request" with what became of it
+
+
+def change_deye(key, value):
+    kind = DEYE_SETTINGS[key][2]
+    fits = (value in kind if isinstance(kind, list) else re.fullmatch(r"([01]\d|2[0-3]):[0-5][05]", value) if kind == "time"
+            else re.fullmatch("(?=.)1?2?3?4?5?6?7?", value) if kind == "days" else value.isdigit() and kind[0] <= int(value) <= kind[1])
+    if not fits or not CONTROL_STATE["enabled"]:
+        return False
+    DEYE_STATE.update({key: value, "request": ["waiting", "done"], "setting": key})
+    return True
+
+
+def deye_json():
+    def value(key):
+        return DEYE_STATE.get(key, DEYE_SETTINGS[key][1])
+
+    def cell(key, text="{}"):
+        return [text.format(value(key)), key]
+
+    mode = value("inverter_mode") + (", time of use" if value("slots") == "On" else "")
+    slots = [[[f"{value(f'slot{n}_time')} to {value(f'slot{n % 6 + 1}_time')}", f"slot{n}_time"], cell(f"slot{n}_charge", "{} %"),
+              cell(f"slot{n}_power", "{} W"), cell(f"slot{n}_source")] for n in range(1, 7)]
+    days = " ".join("Mon Tue Wed Thu Fri Sat Sun".split()[int(day) - 1] for day in value("slots_days"))
+    settings = []
+    for key, (name, _, kind) in DEYE_SETTINGS.items() if CONTROL_STATE["enabled"] else ():
+        more = {"kind": "choice", "options": kind} if isinstance(kind, list) else {"kind": kind} if isinstance(kind, str) else \
+            {"kind": "number", "lowest": kind[0], "highest": kind[1], "unit": kind[2]}
+        settings.append({"key": key, "name": name, "value": value(key), **more})
+    return {"settings": settings, "sections": [
+        {"drawer": "Inverter mode", "title": "Mode", "state": mode, "rows": [["Mode", [mode, "inverter_mode"]]]},
+        {"drawer": "Inverter mode", "title": "Time of use", "state": value("slots"), "head": [[days, "slots_days"], "Battery", "Power", "Charges from"],
+         "rows": [["Time of use", cell("slots"), "", ""]] + slots},
+        {"drawer": "Inverter mode", "title": "Peak shaving", "state": "On", "rows": [
+            ["From the grid", cell("grid_shaving"), cell("grid_shaving_power", "Up to {} W")],
+            ["From the generator", cell("gen_shaving"), cell("gen_shaving_power", "Up to {} W")]]},
+        {"drawer": "Export limit", "title": "Selling", "state": "Nothing is sold", "rows": [
+            ["Sells spare solar power", cell("sell_solar")], ["Most power sold", cell("sell_power", "{} W")]]},
+        # One that the page has never heard of
+        {"drawer": "Wind turbine", "title": "Brake", "state": "Released", "rows": [["Brake", "Released"]]}]}
+
+
+def sections_json(scene):
+    """Return the /solar/sections.json payload: how the inverter is set."""
+    if scene in ("unknown", "table-only"):
+        return {"sections": [], "settings": []}
+    if scene == "deye":
+        return deye_json()
+    return {"settings": [], "sections": [
+        {"drawer": "Inverter mode", "title": "Mode", "state": "Passive", "rows": [["Mode", "Passive"]]},
+        {"drawer": "Inverter mode", "title": "Peak shaving", "state": "Set", "rows": [["Most from the grid", "5000 W"], ["Most to the grid", "5000 W"]]},
+        {"drawer": "Export limit", "title": "Selling", "state": "No limit", "rows": [["Most power sold", "No limit"]]}]}
+
+
 def control_json(scene):
     """Return the /solar/control.json payload for the scene."""
     state = dict(CONTROL_STATE)
@@ -234,7 +310,9 @@ def control_json(scene):
     writes = sc.pop("writes", 0)
     out = {key: state[key] for key in CONTROL_DEFAULTS}
     if scene == "deye":
-        return {**out, "condition": "not_supported", "text": "This inverter cannot be controlled", "writes_hour": 0, "writes": 0}
+        request = DEYE_STATE.get("request", [])
+        told = {"setting": DEYE_STATE["setting"], "setting_request": request.pop(0) if len(request) > 1 else request[0]} if request else {}
+        return {**out, "condition": "not_supported", "text": "This inverter cannot be controlled", "writes_hour": 0, "writes": 0, **told}
     out.update(condition="monitoring" if state["enabled"] else "off", text=TEXT_MONITORING if state["enabled"] else TEXT_OFF,
                writes_hour=writes, writes=writes, **{k: v for k, v in inverter_state(scene).items() if v is not None})
     if state["enabled"]:
@@ -641,13 +719,18 @@ def solar_json(scene):
         inv["mode"] = ""
 
     elif scene == "deye":
-        inv["model"] = "Deye three-phase hybrid, 48 V battery (untested)"
-        for key in ("software", "mode", "battery_rated_cycles"):
+        inv["model"] = "Deye three-phase hybrid, 48 V battery"
+        inv["mode"] = sections_json(scene)["sections"][0]["state"]
+        inv["faults"] = ["W31 Battery lost"]
+        for key in ("software", "battery_rated_cycles"):
             del inv[key]
 
     values = scene_values(scene)
     if values is not None:
         assert_physics(values)
+
+    if scene == "deye":
+        values.update(battery_charge_limit=0, battery_discharge_limit=100)
 
     logger = {
         "name": "LSW-3",
@@ -763,6 +846,10 @@ class Handler(BaseHTTPRequestHandler):
             if scene == "unreachable":
                 self.send_error(503); return
             self.send_json(models_json(scene))
+        elif path == "/solar/sections.json":
+            if scene == "unreachable":
+                self.send_error(503); return
+            self.send_json(sections_json(scene))
         elif path == "/solar/control.json":
             if scene == "unreachable":
                 self.send_error(503); return

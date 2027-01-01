@@ -29,6 +29,8 @@ small library of its own, and one inverter family is one class in it.
 | `Monitor` | switches between detecting and polling; gives one seat to a request of another program, and one to the logger's own write |
 | `ModbusClient` | one request at a time, never blocking; checks address, function, length and checksum |
 | `RegisterStore` | the latest registers. What was not read is unknown, never zero |
+| `Section` | how the inverter is set, as tables for the page. Each profile lists its own |
+| `Setting` | one thing the owner may change: register, bits, range. Each profile lists its own |
 | `Metric` | the list of things we publish, the same for every inverter |
 | `derived` | values no inverter reports, such as self-sufficiency and time left; calculated once for everybody |
 | `History` | the last 24 hours in 5-minute steps, in memory |
@@ -40,7 +42,8 @@ small library of its own, and one inverter family is one class in it.
 | `ControlWrite` | the few things that may be written, and nothing else |
 | `BatteryControl` | the battery modes; `BatterySaver` finds the window for one of them, `WritePolicy` decides when a write is really needed |
 | `schedule` | limits and rules of the inverter's own modes: what is valid, and as text |
-| `StorageModeControl`, `ExportLimitControl`, `ScheduleControl` | change a setting that the inverter keeps, once, when the owner asks |
+| `StorageModeControl`, `ExportLimitControl`, `ScheduleControl` | change a setting that a Sofar G3 keeps, once, when the owner asks |
+| `InverterSettingControl` | the same for every `Setting` of a profile |
 | `WriteTurn` | one writer at a time, and a limit of 20 writes an hour and 200 a day |
 | `control_commands`, `control_settings`, `control_entities` | the settings by name, their JSON, and what Home Assistant is told |
 | `LineTest` | asks one question at any speed and shows every byte that comes back, for finding faults |
@@ -53,7 +56,8 @@ small library of its own, and one inverter family is one class in it.
 
 Rules that keep it that way:
 - **The logger itself can only write a `ControlWrite`**, and it cannot be made for any register or value outside its list. Only
-  battery control and the three classes for the inverter's own settings make them, and only after the owner turned control on.
+  battery control and the four classes for the inverter's own settings make them, and only after the owner turned control on. `Monitor::takes` has the last word:
+  a recognised inverter, and a write that its own profile lists.
 - **What other programs write goes another way**: `inverter_server` to `Monitor::seatGuest`, as bytes. It is refused there unless the owner
   allowed it, sent once, never repeated, and never counted as ours. When it changes who decides over the battery
   (`Profile::steersBattery`), battery control stops writing.
@@ -84,8 +88,8 @@ battery that was not read is left out.
 | `self_sufficiency` % | (home - import) / home today, 0 to 100 | home today under 0.1 kWh |
 | `self_consumption` % | (solar - export) / solar today, 0 to 100 | solar today under 0.1 kWh |
 | `inverter_loss` W | solar - battery - inverter output, not below 0 | |
-| `battery_capacity` kWh | rated Ah × voltage × health; rated voltage 51.2 V for BTS batteries | an implausible Ah, voltage or health |
-| `battery_reserve` % | 100 - discharge limit on the grid (`104D`) | |
+| `battery_capacity` kWh | rated Ah × voltage × health; rated voltage 51.2 V for BTS batteries | an implausible Ah, voltage or health; always on a Deye, and with it both times below |
+| `battery_reserve` % | Sofar: 100 - discharge limit on the grid (`104D`). Deye: the charge at which it shuts down (`115`) | Deye: the battery is managed by its voltage |
 | `battery_minutes` | charging: to 100 %; discharging: to the reserve | under 50 W |
 | `backup_minutes` | energy above the off-grid limit (`104E`), divided by home power | home under 50 W |
 | `phase_imbalance` W | highest - lowest grid phase | not three phases |
@@ -135,6 +139,8 @@ On the logger's second flash chip, 8 MB, which the bootloader does not know. A d
 
 **Deye three-phase** also has 217 values from Deye's own document, V105.4, that ha-solarman does not have: `tools/own_definitions/deye_p3.yaml`, which also says
 what was left out. Registers from 1000 up are not read: V104 and V105 of the document give them different meanings. One real Deye was read ([issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)), but its values were not compared with its display yet.
+Names of faults and warnings come from Deye's V104.1, chapter 5.5; V105.4 has none. Fault codes are only shown while the inverter says "Fault", warnings always. Health and the limits for
+charging and discharging are what the battery reports, and left out while it reports nothing. None of this was seen on a real Deye yet.
 
 Inverter firmware differs inside a family too. If the inverter refuses a read for details, it is split into smaller ones, and
 only the values of a refused part disappear. A block of common values gets one shorter try, and is dropped after 3 refusals.
@@ -184,13 +190,22 @@ all this with real browsers.
 ## Add an inverter
 1. Best: add it to ha-solarman, then update the pinned version here. It can then be chosen by hand. Values that only a maker's own document has go into
    `tools/own_definitions/`, in the same format and under the same file name.
-2. To recognise it by itself, add a profile with a fingerprint, as in `profiles/sofar_hyd_es.*`, and list it in
-   `profiles.cpp`.
-3. To give it common values, add blocks and sensors, as in `profiles/deye.cpp`.
+2. To recognise it by itself, add a profile with a fingerprint, as in `profiles/sofar_hyd_es/`, in a folder of its own, and list it in
+   `profiles.cpp`. Every family has the same files: `profile.*`, and `sections.cpp` if it shows how it is set.
+3. To give it common values, add blocks and sensors, as in `profiles/deye/profile.cpp`.
 4. If the logger may control it (`takesControl`), also say in `steersBattery` which registers decide over the battery. Without that, the
    logger does not notice when another program takes over.
 5. Add a simulated inverter to `firmware/inverter/tests/test_inverter.cpp`.
-6. Say "untested" in its name until someone has compared it with a real inverter.
+6. Say "untested" in its name until someone has seen it work with a real inverter.
+
+### Add a section or a setting to one that is there
+Nothing outside the profile changes: the page draws what it gets, in a drawer of any name.
+
+- **A section**: a function that reads the registers and writes rows, and a line in the profile's `Section` table. See `profiles/deye/sections.cpp`. It
+  opens nothing while the registers are unknown.
+- **A setting**: a line in the profile's `Setting` table, and `.with("its_key")` on the cell that shows it. The page, the commands, the limits and reading back
+  come with it. Only with a source for the register and its range. The key `inverter_mode` belongs to the line that shows the mode.
+- Something that only makes sense as several registers at once, like a rule of a Sofar, needs its own kind in `ControlWrite`.
 
 ## What LSW-3 loggers are used with
 From public sources, not tested here:

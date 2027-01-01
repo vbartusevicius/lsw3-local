@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 namespace inverter {
 
@@ -26,5 +27,8 @@ private:
 	size_t used = 0;
 	bool complete = true;
 };
+
+// Digits, perhaps after a minus. Nothing else: "12abc", "+5", "1.5" and " 5" are refused.
+bool parseWhole(const char* text, int32_t& number);
 
 }

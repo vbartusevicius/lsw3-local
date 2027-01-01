@@ -135,6 +135,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
 details.drawer>summary .state{margin-left:auto;padding:0 12px;font-weight:400;color:var(--ink3)}
 details.drawer>summary .state.warn{color:var(--warn)}
 .setting .drawer-body{padding-top:10px}
+.set-part+.set-part{margin-top:14px}.set-part h3{margin:0 0 4px;font-size:13px;font-weight:600}
 .setting .model-pick{margin:4px 0 6px}
 .sec-top{display:flex;align-items:flex-start;justify-content:space-between}
 .bat-link{font:inherit;font-size:12px;line-height:18px;border:0;background:none;color:var(--ink2);cursor:pointer;margin:8px 12px -8px 0;padding:3px 6px;border-radius:6px;
@@ -171,6 +172,9 @@ details.drawer>summary .state.warn{color:var(--warn)}
 .ctrl-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
 .ctrl-confirm{padding:12px;background:var(--surf2);border-radius:8px;margin-top:10px;font-size:13px;color:var(--ink2)}
 .ctrl-confirm .b{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.ctrl-row+.set-part,.ctrl-confirm+.set-part{margin-top:14px}
+.cell-btn{font:inherit;color:inherit;text-align:inherit;background:none;border:0;border-bottom:1px dashed var(--ink3);padding:6px 0;cursor:pointer}
+.cell-btn:hover{color:var(--act)}
 .ctrl-msg{font-size:12px;color:var(--warn);margin-top:6px}
 .ctrl-msg:empty{display:none}
 #ctrl-plan fieldset{border:0;margin:0;padding:0;min-width:0}
@@ -470,6 +474,10 @@ function round(){
     if(!due(S.historyAt,300000))return;
     return fetchJson("/solar/history.json").then(function(h){S.historyAt=Date.now();S.history=h;render();renderChart()});
   }).then(function(){
+    if((S.data.inverter||{}).link!=="online"){S.sections=null;S.sectionsAt=0}
+    // While a change is under way the logger reads that part again, and does not know it for a moment
+    else if(due(S.sectionsAt,30000)&&(S.control||{}).setting_request!=="waiting")return fetchJson("/solar/sections.json").then(function(x){S.sections=x.sections;S.settings=x.settings||[];S.sectionsAt=Date.now();render()});
+  }).then(function(){
     var av=document.getElementById("all-values");
     if(av&&av.open&&due(S.detailsAt,30000))return detailsFrom(0,[]);
   }).then(function(){
@@ -482,13 +490,17 @@ function round(){
     var mayControl=!silent&&!unknown;
     var sent=S.controlSent;
     if(mayControl&&!S.controlBusy&&due(S.controlAt,5000))
-      return fetchJson("/solar/control.json").then(function(c){if(sent===S.controlSent){S.control=c;S.controlAt=Date.now();render()}});
+      return fetchJson("/solar/control.json").then(function(c){if(sent===S.controlSent){takeControl(c);render()}});
   }).catch(function(){
     if(!S.data||!S.unreachSince){S.unreachSince=S.lastSeen||new Date();}
     show("loading",false);show("unreachable",true);
     document.getElementById("content").classList.add("greyed");
     setText("unreach-since",S.lastSeen?"Last seen "+fmtTime(S.lastSeen):"");
   }).then(function(){S.busy=false;S.timer=setTimeout(round,S.again?50:5000);S.again=false});
+}
+function takeControl(c){
+  if(S.control&&S.control.setting_request==="waiting"&&c.setting_request!=="waiting"){S.sectionsAt=0;soon()}
+  S.control=c;S.controlAt=Date.now();
 }
 function soon(){if(S.busy)S.again=true;else round()}
 function detailsFrom(from,rows){
@@ -518,12 +530,12 @@ function render(){
   setText("b-meta",[inv.serial,inv.software].filter(Boolean).join(" \u00b7 "));
   var pill=document.getElementById("b-pill");
   clear(pill);
-  var pillTxt="";
-  if(inv.fault){pill.className="pill warn";pillTxt="Fault"}
+  var pillTxt="",named=!!inv.faults&&inv.faults.length>0&&!silent,warned=inv.fault||named;
+  if(warned){pill.className="pill warn";pillTxt=inv.fault?"Fault":"Warning"}
   else if(silent){pill.className="pill mute";pillTxt="Silent"}
   else if(inv.link==="online"){pill.className="pill ok";pillTxt=inv.state||"Online"}
   else{pill.className="pill mute";pillTxt="Not recognised"}
-  pill.appendChild(icon(inv.fault?"warn":inv.link==="online"?"check":"dot",14));
+  pill.appendChild(icon(warned?"warn":inv.link==="online"?"check":"dot",14));
   pill.appendChild(document.createTextNode(pillTxt));
 
   document.getElementById("content").classList.remove("greyed");
@@ -531,7 +543,7 @@ function render(){
   // Banner
   var banner=document.getElementById("banner");
   clear(banner);
-  if(inv.fault&&inv.faults&&inv.faults.length){
+  if(named){
     banner.className="banner";banner.appendChild(document.createTextNode(inv.faults[0]));
     show("banner",true);
   } else if(silent){
@@ -579,13 +591,80 @@ function render(){
   var cond=S.control&&S.control.condition;
   var ctrlVisible=!!cond&&cond!=="not_supported"&&cond!=="not_recognised"&&!silent&&!unknown;
   S.controlVisible=ctrlVisible;
-  ["bat-mode","inv-mode","logger-ctrl"].forEach(function(id){show(id,ctrlVisible)});
+  ["bat-mode","inv-mode"].forEach(function(id){show(id,ctrlVisible)});
+  // Other inverters have no battery modes, but perhaps settings
+  var hasSettings=!!S.control&&!silent&&!unknown&&(S.sections||[]).some(takesSettings);
+  show("logger-ctrl",ctrlVisible||hasSettings);
   show("export",ctrlVisible&&S.control.export_limit!=null);
-  if(ctrlVisible)renderControl();else show("bat-link",false);
+  if(ctrlVisible||hasSettings)renderControl();
+  if(!ctrlVisible)show("bat-link",false);
+  renderSections(ctrlVisible);
+}
+// How the inverter is set. The logger names the drawers; only these two also have controls, where it may change the inverter.
+var CONTROL_DRAWERS={"Inverter mode":"inv-mode","Export limit":"export"};
+function renderSections(control){
+  var drawers={},on=control&&S.control.enabled;
+  (S.sections||[]).forEach(function(s){(drawers[s.drawer]=drawers[s.drawer]||[]).push(s)});
+  document.querySelectorAll(".setting.extra").forEach(function(box){box.style.display="none"});
+  ["ctrl-inv","ctrl-plan","ctrl-export"].forEach(function(id){show(id,control)});
+  Object.keys(CONTROL_DRAWERS).forEach(function(name){if(!drawers[name])redraw(CONTROL_DRAWERS[name]+"-sections",0,function(){return[]})});
+  Object.keys(drawers).forEach(function(name){
+    var id=CONTROL_DRAWERS[name]||"set-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-"),own=control&&!!CONTROL_DRAWERS[name];
+    if(!document.getElementById(id))setting(id,name,[]).classList.add("extra");
+    show(id,true);
+    if(!own)setState(id,drawers[name][0].state);
+    var takes=!own&&!!S.control&&drawers[name].some(takesSettings),open=takes&&S.control.enabled,asked=S.controlFrom===id?S.controlConfirm:null,edited=open&&settingOf(asked);
+    redraw(id+"-sections",own&&on?0:[drawers[name],takes,open,open&&S.settings,S.control&&S.control.setting_request==="waiting",!open&&asked==="on"],function(){
+      return own&&on?[]:(takes&&!open?readOnly(id,S.control):[]).concat(drawers[name].map(function(s){return sectionTable(s,open&&id)}))});
+    redraw(id+"-edit",[edited&&edited.key,open&&settingFrom(id)&&S.control.setting_request],function(){return[edited?settingEditor(edited):null,open&&settingFrom(id)?requestText(S.control.setting_request):null]});
+  });
+}
+// A cell is a text, or a text and the key of the setting behind it
+function takesSettings(s){return[s.head||[]].concat(s.rows).some(function(cells){return cells.some(Array.isArray)})}
+function settingOf(key){return(S.settings||[]).filter(function(x){return x.key===key})[0]}
+// What became of the last change is told in the drawer where it was made
+function settingFrom(id){return S.settingFrom===id}
+function sectionTable(s,from){
+  function cell(c){
+    var text=Array.isArray(c)?c[0]:c,what=from&&Array.isArray(c)&&settingOf(c[1]);
+    return what?h("button",{type:"button",class:"cell-btn","data-setting":what.key,disabled:S.control.setting_request==="waiting","aria-label":"Change "+what.name+": "+text,onclick:function(){S.settingFrom=null;ask(what.key,from)}},text):text;
+  }
+  function line(tag,cells){return h("tr",{},cells.map(function(c){return h(tag,{},cell(c))}))}
+  return h("div",{class:"set-part"},[h("h3",{},s.title),h("table",{class:"tbl"},[s.head?h("thead",{},[line("th",s.head)]):null,
+    h("tbody",{},s.rows.map(function(x){return line("td",x)}))])]);
+}
+function settingError(x,v){
+  return x.kind==="number"?(whole(v)!=null&&+v>=x.lowest&&+v<=x.highest?"":x.lowest+" to "+x.highest+" "+x.unit)
+    :x.kind==="time"?(/^([01]\d|2[0-3]):[0-5][05]$/.test(v)?"":"In steps of 5 minutes"):x.kind==="days"&&!v?"Choose a day":x.kind==="choice"&&!v?"Choose one":"";
+}
+function settingEditor(x){
+  var v=x.value,input,box,hint=h("div",{class:"hint"});
+  function set(value){
+    v=value;
+    var error=settingError(x,v);
+    hint.textContent=error;box.classList.toggle("invalid",!!error);
+    box.querySelectorAll("[data-day]").forEach(function(b){b.setAttribute("aria-pressed",String(v.indexOf(b.getAttribute("data-day"))>=0))});
+    yes.disabled=!!error||v===x.value;
+  }
+  if(x.kind==="choice"){
+    input=h("select",{"aria-label":x.name,onchange:function(){set(input.value)}},(v?[]:[h("option",{value:""},"Another")]).concat(x.options.map(function(o){return h("option",{value:o},o)})));
+    input.value=v;
+  }else if(x.kind==="days")input=dayButtons(function(n){set(toggleDay(v,n))});
+  else{
+    var typed=h("input",{type:x.kind==="time"?"time":"text",step:x.kind==="time"?"300":null,inputmode:x.kind==="time"?null:"numeric",maxlength:x.kind==="time"?null:"5",autocomplete:"off","aria-label":x.name,class:"num"});
+    typed.value=v;
+    typed.addEventListener("input",function(){set(typed.value.trim())});
+    input=h("div",{class:"in"},[typed,x.unit?h("span",{class:"u"},x.unit):null]);
+  }
+  box=h("div",{class:"ctrl-field"},[h("span",{class:"name"},x.name),input,hint]);
+  var yes=button("Save in the inverter",function(){S.settingFrom=S.controlFrom;ctrlSend([[x.key,v]])},"primary");
+  set(v);
+  return h("div",{class:"ctrl-confirm"},[box,h("div",{},"The inverter keeps this also without the logger."+(/sell|mode/.test(x.key)?" Do not sell more than your grid operator allows.":"")),
+    h("div",{class:"b"},[yes,button("Cancel",function(){ask(null)})])]);
 }
 function srSentence(d){
   var inv=d.inverter||{},v=d.values;
-  if(inv.fault&&inv.faults&&inv.faults.length)return"Inverter fault: "+inv.faults[0];
+  if(inv.faults&&inv.faults.length&&inv.link!=="silent")return(inv.fault?"Inverter fault: ":"Inverter warning: ")+inv.faults[0];
   if(inv.link==="silent")return"The inverter has not answered. This is normal when there is no sun.";
   if(inv.link==="unknown")return"Unrecognised inverter. Choose a model.";
   if(!v||!Object.keys(v).length)return"Table-only inverter.";
@@ -602,20 +681,30 @@ function srSentence(d){
   return parts.join(" ");
 }
 
+function drawer(id,title,inside){
+  var chev=svg("svg",{viewBox:"0 0 24 24"},svg("polyline",{points:"6 9 12 15 18 9"}));
+  var sum=h("summary",{},[h("span",{},title),h("span",{class:"chv-box"},chev)]);
+  var body=h("div",{class:"drawer-body"},inside||[]);
+  var box=h("details",{class:"drawer",id:id},[sum,body]);
+  document.getElementById("content").appendChild(box);
+  return box;
+}
+// One row for each setting of the inverter. Closed, it shows what the inverter has now.
+function setting(id,title,parts){
+  var box=drawer(id,title,parts.map(function(x){return h("div",{id:x})}).concat(h("div",{id:id+"-sections"}),h("div",{id:id+"-edit"}),h("div",{class:"ctrl-msg",role:"status"})));
+  box.classList.add("setting");box.style.display="none";
+  box.querySelector("summary").insertBefore(h("span",{class:"state num",id:id+"-state"}),box.querySelector(".chv-box"));
+  var values=document.getElementById("all-values");
+  if(values)values.parentNode.insertBefore(box,values);
+  return box;
+}
+
 // Built once: open sections, search text, chart, toggles survive every update
 function buildFrame(){
   var content=document.getElementById("content");
   if(content.firstChild)return;
   function section(id,title,inside){
     content.appendChild(h("section",{class:"sheet",id:id},[title?h("h2",{class:"sec-h"},title):null,h("div",{class:"sec-body"},inside||[])]));
-  }
-  function drawer(id,title,inside){
-    var chev=svg("svg",{viewBox:"0 0 24 24"},svg("polyline",{points:"6 9 12 15 18 9"}));
-    var sum=h("summary",{},[h("span",{},title),h("span",{class:"chv-box"},chev)]);
-    var body=h("div",{class:"drawer-body"},inside||[]);
-    var box=h("details",{class:"drawer",id:id},[sum,body]);
-    content.appendChild(box);
-    return box;
   }
   // Banner
   content.appendChild(h("div",{class:"banner",id:"banner",style:"display:none"}));
@@ -634,12 +723,6 @@ function buildFrame(){
   section("today-sec","Today");
   // Chart
   section("chart-sec","Last 24 hours",[renderChartSection()]);
-  // One row for each setting of the inverter. Closed, it shows what the inverter has now.
-  function setting(id,title,parts){
-    var box=drawer(id,title,parts.map(function(x){return h("div",{id:x})}).concat(h("div",{class:"ctrl-msg",role:"status"})));
-    box.classList.add("setting");box.style.display="none";
-    box.querySelector("summary").insertBefore(h("span",{class:"state num",id:id+"-state"}),box.querySelector(".chv-box"));
-  }
   setting("bat-mode","Battery mode",["ctrl-top","ctrl-modes","ctrl-fields","ctrl-end","ctrl-facts"]);
   setting("inv-mode","Inverter mode",["ctrl-inv","ctrl-plan"]);
   setting("export","Export limit",["ctrl-export"]);
@@ -692,7 +775,7 @@ function renderCondStrip(d){
     div.appendChild(e);
   }
   items.forEach(function(i){add("warn-item","warn",i.t+(i.n?" "+i.n:""))});
-  if(!items.length&&!inv.fault)add("ok-item","check","All good");
+  if(!items.length&&!inv.fault&&!(inv.faults||[]).length)add("ok-item","check","All good");
   if(items.length>1)return div;
   var volts=[v.l1_voltage,v.l2_voltage,v.l3_voltage].filter(function(x){return x!=null});
   if(v.inverter_temperature!=null&&v.inverter_temperature<=75)add("reading","temp",Math.round(v.inverter_temperature)+" \u00b0C","Inverter temperature");
@@ -839,6 +922,9 @@ function renderBattery(d){
   if(v.battery_capacity!=null)line.appendChild(h("span",{},fmtNum(v.battery_capacity*soc/100,1)+" of "+fmtNum(v.battery_capacity,1)+" kWh"));
   if(v.backup_minutes!=null)line.appendChild(h("span",{class:"r",title:"At the present use"},[icon("plug",16),h("span",{},fmtMin(v.backup_minutes)+" backup")]));
   if(line.firstChild)wrap.appendChild(line);
+  if(v.battery_charge_limit!=null&&v.battery_discharge_limit!=null)wrap.appendChild(h("div",{class:"bat-line num",id:"bat-limits",title:"What the battery allows now"},[
+    h("span",{},v.battery_charge_limit?"Charge up to "+v.battery_charge_limit+" A":"No charging allowed"),
+    h("span",{},v.battery_discharge_limit?"Discharge up to "+v.battery_discharge_limit+" A":"No discharging allowed")]));
   var arcs=h("div",{class:"bat-arcs"}),t=v.battery_temperature,health=v.battery_soh,cycles=v.battery_cycles,rated=inv.battery_rated_cycles;
   if(t!=null)arcs.appendChild(gauge("temperature",Math.round(t)+"\u00b0","Temperature",t/55,t<5||t>45));
   if(health!=null)arcs.appendChild(gauge("health",Math.round(health)+"%","Health",health/100,health<80));
@@ -1034,6 +1120,7 @@ var VAL_NAMES={
   l3_voltage:"L3 voltage",l3_current:"L3 current",l3_power:"L3 power",
   battery_voltage:"Battery voltage",battery_current:"Battery current",battery_temperature:"Battery temperature",
   battery_soh:"Battery health",battery_cycles:"Battery cycles",
+  battery_charge_limit:"Battery charge limit",battery_discharge_limit:"Battery discharge limit",
   inverter_temperature:"Inverter temperature",heatsink_temperature:"Heatsink temperature",
   pv_insulation:"PV insulation",self_sufficiency:"Self-sufficiency",self_consumption:"Self-consumption",
   inverter_loss:"Inverter loss",battery_capacity:"Battery capacity",battery_reserve:"Battery reserve",
@@ -1047,7 +1134,7 @@ var VAL_UNITS={pv_power:"W",load_power:"W",grid_power:"W",battery_power:"W",inve
   grid_frequency:"Hz",l1_voltage:"V",l1_current:"A",l1_power:"W",
   l2_voltage:"V",l2_current:"A",l2_power:"W",l3_voltage:"V",l3_current:"A",l3_power:"W",
   battery_voltage:"V",battery_current:"A",battery_temperature:"\u00b0C",
-  battery_soh:"%",battery_cycles:"",inverter_temperature:"\u00b0C",heatsink_temperature:"\u00b0C",
+  battery_soh:"%",battery_cycles:"",battery_charge_limit:"A",battery_discharge_limit:"A",inverter_temperature:"\u00b0C",heatsink_temperature:"\u00b0C",
   pv_insulation:"k\u03a9",self_sufficiency:"%",self_consumption:"%",inverter_loss:"W",
   battery_capacity:"kWh",battery_reserve:"%",battery_minutes:"min",backup_minutes:"min",phase_imbalance:"W"
 };
@@ -1194,7 +1281,7 @@ function useModel(){
   var id=document.getElementById("model-select").value;
   fetch("/solar/model?use="+encodeURIComponent(id),{method:"POST",headers:{"X-Requested-With":"solar"},body:""}).then(function(r){
     if(!r.ok)throw 0;
-    S.models=null;S.details=null;show("model-panel",false);soon();
+    S.models=null;S.details=null;S.sectionsAt=0;show("model-panel",false);soon();
   }).catch(function(){setText("model-err","The logger did not accept this. Try again.")});
 }
 
@@ -1281,8 +1368,8 @@ function confirmBox(text,yes,sends,later){
 }
 // Asks in the part of the page where the button was pressed. A refusal is shown there, too.
 function ask(what,from){
-  S.controlConfirm=what;S.controlFrom=from||S.controlFrom;S.controlMsg="";renderControl();
-  var first=document.querySelector("#"+S.controlFrom+" .ctrl-confirm button");
+  S.controlConfirm=what;S.controlFrom=from||S.controlFrom;S.controlMsg="";renderControl();renderSections(S.controlVisible);
+  var first=document.querySelector("#"+S.controlFrom+" .ctrl-confirm select,#"+S.controlFrom+" .ctrl-confirm input,#"+S.controlFrom+" .ctrl-confirm button");
   if(first)first.focus();
 }
 // Draws a part again only when it changed. A field that is being typed in must stay the same element.
@@ -1306,7 +1393,16 @@ function renderControl(){
   renderBatteryLink(c);
   ["ctrl-modes","ctrl-fields","ctrl-end","ctrl-facts"].forEach(function(id){show(id,on)});
   redraw("logger-ctrl",[on,asked==="off"||asked==="on"&&from==="logger-sec"?asked:"",c.mode,limits],function(){return controlSwitch(c,asked)});
-  var locked=!on&&asked==="on"?from+c.mode:"";
+  if(!S.controlVisible)["ctrl-top","ctrl-inv","ctrl-export"].forEach(function(id){redraw(id,0,function(){return[]})});
+  else renderOwnParts(c,asked,draft);
+  document.querySelectorAll(".ctrl-msg").forEach(function(e){
+    var message=e.closest("details").id===from?S.controlMsg:"";
+    if(e.textContent!==message)e.textContent=message;
+  });
+}
+// Battery mode, inverter mode and export limit of an inverter that the logger controls
+function renderOwnParts(c,asked,draft){
+  var on=c.enabled,limits=windowText(c),locked=!on&&asked==="on"?S.controlFrom+c.mode:"";
   redraw("ctrl-top",[on,c.condition,c.taken_over,c.text,limits,asked==="passive",locked],function(){return on?controlTop(c,asked):readOnly("bat-mode",c)});
   redraw("ctrl-inv",[on,c.storage_mode,c.storage_request,asked==="mode"?draft.storage_mode:"",locked],function(){return on?inverterModePart(c,asked):readOnly("inv-mode",c)});
   renderPlan(c,asked);
@@ -1320,10 +1416,6 @@ function renderControl(){
     redraw("ctrl-end",0,controlEnd);
     updateFields();
   }
-  document.querySelectorAll(".ctrl-msg").forEach(function(e){
-    var message=e.closest("details").id===from?S.controlMsg:"";
-    if(e.textContent!==message)e.textContent=message;
-  });
 }
 function setState(id,text,warn){setText(id+"-state",text);document.getElementById(id+"-state").classList.toggle("warn",!!warn)}
 function shortMode(id){var m=inverterMode(id);return m?m.name.replace(/ \(.*/,""):"Another mode"}
@@ -1344,18 +1436,18 @@ function openRuler(){
 }
 // Whether the logger may change the inverter at all
 function askOn(from,c){
-  return S.controlConfirm==="on"&&S.controlFrom===from?confirmBox("You can then change the inverter here and from Home Assistant. "+(c.mode==="monitor"?"Nothing changes until you choose something."
-    :"It goes on with the battery mode \u201c"+modeOf(c.mode).name+"\u201d at once. Make sure nothing else controls the battery."),"Turn on",[["control","on"]]):null;
+  return S.controlConfirm==="on"&&S.controlFrom===from?confirmBox("You can then change the inverter here and "+(S.controlVisible?"from Home Assistant":"over MQTT")+". "+(c.mode==="monitor"?"Nothing changes until you choose something."
+    :!S.controlVisible?"Make sure nothing else controls it.":"It goes on with the battery mode \u201c"+modeOf(c.mode).name+"\u201d at once. Make sure nothing else controls the battery."),"Turn on",[["control","on"]]):null;
 }
 function readOnly(id,c){
   return[h("div",{class:"ctrl-row"},[h("div",{class:"ctrl-status"},"Inverter control is off, so this cannot be changed."),button("Turn on",function(){ask("on",id)},"allow")]),askOn(id,c)];
 }
 function controlSwitch(c,asked){
   var on=c.enabled,limits=windowText(c);
-  return option("Inverter control","Lets you set battery mode, inverter mode and export limit, on this page and in Home Assistant (MQTT).",[h("b",{},on?"On":"Off"),
+  return option("Inverter control",S.controlVisible?"Lets you set battery mode, inverter mode and export limit, on this page and in Home Assistant (MQTT).":"Lets you change the settings of the inverter on this page and over MQTT.",[h("b",{},on?"On":"Off"),
       button(on?"Turn off":"Turn on",function(){ask(on?"off":"on","logger-sec")},"switch")]).concat([
     askOn("logger-sec",c),
-    on&&asked==="off"?confirmBox("You can then change nothing here or from Home Assistant. The inverter keeps its mode, its export limit and the last battery limits"+(limits?" ("+limits+")":"")+".","Turn off",[["control","off"]]):null]);
+    on&&asked==="off"?confirmBox(S.controlVisible?"You can then change nothing here or from Home Assistant. The inverter keeps its mode, its export limit and the last battery limits"+(limits?" ("+limits+")":"")+".":"You can then change nothing here or over MQTT. The inverter keeps its settings.","Turn off",[["control","off"]]):null]);
 }
 function controlText(c){
   var cond=c.condition,limits=windowText(c);
@@ -1479,16 +1571,18 @@ function planPart(id,c,asked){
   return all.concat(requestText(c.schedule_request));
 }
 var MONTHS=["January","February","March","April","May","June","July","August","September","October","November","December"];
+function dayButtons(press){
+  return h("div",{class:"plan-days",role:"group","aria-label":"Weekdays"},["Mo","Tu","We","Th","Fr","Sa","Su"].map(function(x,i){
+    return h("button",{type:"button","data-day":String(i+1),onclick:function(){press(String(i+1))}},x)}));
+}
+function toggleDay(days,n){return(days.indexOf(n)<0?days+n:days.replace(n,"")).split("").sort().join("")}
 function planField(id,f){
   var k=f[0],kind=f[2],d=S.plan.draft,part=k.slice(-1)==="2"?"Discharge: ":id==="timing"?"Charge: ":"",name=kind==="on"?f[1]:part+f[1],inside;
   function set(v){S.plan.draft[k]=v;updatePlan()}
   function two(v){return(v.length<2?"0":"")+v}
   if(kind==="on")inside=h("div",{class:"ctrl-toggle",role:"group","aria-label":name},[["Off","off"],["On","on"]].map(function(x){
     return h("button",{type:"button","data-on":x[1],onclick:function(){set(x[1])}},x[0])}));
-  else if(kind==="days")inside=h("div",{class:"plan-days",role:"group","aria-label":"Weekdays"},["Mo","Tu","We","Th","Fr","Sa","Su"].map(function(x,i){
-    var n=String(i+1);
-    return h("button",{type:"button","data-day":n,onclick:function(){var v=S.plan.draft.days.replace("0","");
-      set((v.indexOf(n)<0?v+n:v.replace(n,"")).split("").sort().join(""))}},x)}));
+  else if(kind==="days")inside=dayButtons(function(n){set(toggleDay(S.plan.draft.days.replace("0",""),n))});
   else if(kind==="day"){
     var parts=d[k].split("-"),month=h("select",{"aria-label":name+", month",onchange:both},[h("option",{value:"00"},"Month")].concat(MONTHS.map(function(m,i){return h("option",{value:two(String(i+1))},m)}))),
       day=h("input",{type:"text",inputmode:"numeric",maxlength:"2","aria-label":name+", day",class:"num"});
@@ -1584,7 +1678,7 @@ function ctrlSend(sends){
   S.controlBusy=true;S.controlSent++;S.controlMsg="";renderControl();
   function done(message){
     S.controlBusy=false;S.controlMsg=message;
-    return fetchJson("/solar/control.json").then(function(c){S.control=c;S.controlAt=Date.now()})
+    return fetchJson("/solar/control.json").then(function(c){if(c.enabled!==S.control.enabled){S.sectionsAt=0;soon()}takeControl(c)})
       .catch(function(){S.controlMsg=message||"Could not read the logger"}).then(function(){S.controlSent++;render()});
   }
   function sendOne(i){
@@ -1593,7 +1687,7 @@ function ctrlSend(sends){
     fetch("/solar/control?key="+encodeURIComponent(k)+"&value="+encodeURIComponent(sends[i][1]),{method:"POST",headers:{"X-Requested-With":"solar"},body:""}).then(function(r){
       if(!r.ok)throw 0;
       return r.json();
-    }).then(function(d){if(!d.ok)throw 0}).then(function(){sendOne(i+1)},function(){done("The logger refused: "+(FIELDS[k]?FIELDS[k].name:k.replace(/_/g," "))+".")});
+    }).then(function(d){if(!d.ok)throw 0}).then(function(){sendOne(i+1)},function(){done("The logger refused: "+(FIELDS[k]?FIELDS[k].name:settingOf(k)?settingOf(k).name:k.replace(/_/g," "))+".")});
   }
   sendOne(0);
 }

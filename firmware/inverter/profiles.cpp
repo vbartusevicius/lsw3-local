@@ -3,10 +3,10 @@
 #include <string.h>
 
 #include "detector.h"
-#include "profiles/deye.h"
+#include "profiles/deye/profile.h"
 #include "profiles/listed.h"
-#include "profiles/sofar_g3.h"
-#include "profiles/sofar_hyd_es.h"
+#include "profiles/sofar_g3/profile.h"
+#include "profiles/sofar_hyd_es/profile.h"
 
 namespace inverter {
 

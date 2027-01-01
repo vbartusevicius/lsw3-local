@@ -6,6 +6,18 @@ namespace inverter {
 
 namespace {
 
+int32_t read32(const uint16_t* values) { return static_cast<int32_t>(static_cast<uint32_t>(values[0]) << 16 | values[1]); }
+ClockTime timeOf(uint16_t value) { return { static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xFF) }; }
+DayOfYear dayOf(uint16_t value) { return { static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xFF) }; }
+
+bool areZero(const uint16_t* values, size_t count)
+{
+	bool zero = true;
+	for(size_t i = 0; i < count; i++)
+		zero = zero && !values[i];
+	return zero;
+}
+
 bool isWithin(int32_t value, int32_t low, int32_t high) { return value >= low && value <= high; }
 
 // Takes a line apart. After the first thing that does not fit, everything else fails too.
@@ -122,6 +134,38 @@ bool TimeOfUseRule::isValid() const
 	return slot < Slots && from.isValid() && to.isValid() && !(on && from == to) && isWithin(target, LeastTarget, 100)
 		&& isWithin(watts, TimingRule::LeastWatts, TimingRule::MostWatts) && first.isValid() && last.isValid()
 		&& weekdays && weekdays <= EveryDay;
+}
+
+bool decodeRule(const uint16_t* values, PeakShaving& limits)
+{
+	limits = { read32(values), read32(values + 2) };
+	return limits.buy >= 0 && limits.sell >= 0;
+}
+
+bool decodeRule(const uint16_t* values, TimingRule& rule)
+{
+	if(values[0] >= TimingRule::Slots || values[1] > 3 || !areZero(values + 10, 4))
+		return false;
+	rule.slot = static_cast<uint8_t>(values[0]);
+	rule.charge = { (values[1] & 1) != 0, timeOf(values[2]), timeOf(values[3]), read32(values + 6) };
+	rule.discharge = { (values[1] & 2) != 0, timeOf(values[4]), timeOf(values[5]), read32(values + 8) };
+	return true;
+}
+
+bool decodeRule(const uint16_t* values, TimeOfUseRule& rule)
+{
+	if(values[0] >= TimeOfUseRule::Slots || values[1] > 1 || values[4] > 100 || values[9] > TimeOfUseRule::EveryDay || !areZero(values + 10, 5))
+		return false;
+	rule.slot = static_cast<uint8_t>(values[0]);
+	rule.on = values[1] != 0;
+	rule.from = timeOf(values[2]);
+	rule.to = timeOf(values[3]);
+	rule.target = static_cast<uint8_t>(values[4]);
+	rule.watts = read32(values + 5);
+	rule.first = dayOf(values[7]);
+	rule.last = dayOf(values[8]);
+	rule.weekdays = static_cast<uint8_t>(values[9]);
+	return true;
 }
 
 void writeRule(const PeakShaving& limits, Text& out)

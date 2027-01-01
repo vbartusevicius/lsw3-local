@@ -3,7 +3,7 @@
 #include "../control/control_commands.h"
 #include "../control/control_entities.h"
 #include "../model_choice.h"
-#include "../profiles/sofar_g3.h"
+#include "../profiles/sofar_g3/profile.h"
 #include "../web.h"
 #include "simulated_sofar.h"
 
@@ -27,13 +27,14 @@ static SimulatedInverter deye()
 	putText(i, 3, "2301234567");
 	i.set(500, { 2 });
 	i.set(0x1110, { 3 });	// even with a register that looks like passive mode
+	i.isDeye = true;
 	return i;
 }
 
 struct Bench
 {
 	explicit Bench(SimulatedInverter& inverter, Millis start = 0, ProfileList profiles = detectableProfiles())
-		: inverter(inverter), now(start), monitor(inverter, profiles), control(monitor), storage(control, monitor), exportLimit(control, monitor), schedule(control, monitor)
+		: inverter(inverter), now(start), monitor(inverter, profiles), control(monitor), storage(control, monitor), exportLimit(control, monitor), schedule(control, monitor), setting(control, monitor)
 	{
 		monitor.start(now);
 	}
@@ -48,6 +49,7 @@ struct Bench
 				storage.tick(now);
 				exportLimit.tick(now);
 				schedule.tick(now);
+				setting.tick(now);
 				control.tick(now);
 			}
 		}
@@ -64,6 +66,7 @@ struct Bench
 	StorageModeControl storage;
 	ExportLimitControl exportLimit;
 	ScheduleControl schedule;
+	InverterSettingControl setting;
 };
 
 static ControlSettings settingsFor(BatteryMode mode)
@@ -1358,7 +1361,7 @@ static std::string reportOf(const Bench& bench)
 {
 	char buffer[1280];	// of sendControl() in drv_inverter_web.cpp
 	Text text(buffer, sizeof(buffer));
-	writeControl(bench.control, bench.storage, bench.exportLimit, bench.schedule, bench.monitor, text);
+	writeControl(bench.control, bench.storage, bench.exportLimit, bench.schedule, bench.setting, bench.monitor, text);
 	CHECK(text.fits());
 	if(getenv("SHOW_JSON"))
 		printf("JSON %s\n", buffer);
@@ -2179,8 +2182,100 @@ static void reportFitsItsBuffer()
 	CHECK(length < 1050);	// what is left is for longer names of the condition and the results
 }
 
+// A Deye takes its own settings, and nothing that is meant for a Sofar
+static void settingsOfADeyeAreChanged()
+{
+	settingWritesAllowed = true;
+	SimulatedInverter inverter = deye();
+	inverter.set(142, { 1, 9000, 0, 1, 0x0100 | 0x7F << 1 });
+	inverter.set(148, { 0, 500, 900, 1300, 1730, 2200 });
+	inverter.set(172, { 0x0020, 0, 0, 0, 0, 0 });
+	inverter.set(178, { 0xAA9A });
+	Bench bench(inverter);
+	const auto change = [&](const char* key, const char* value)
+	{
+		const bool taken = bench.setting.change(key, value);
+		bench.run(5 * Second);
+		return taken && bench.setting.result() == ChangeResult::Done && !strcmp(bench.setting.lastKey(), key);
+	};
+	bench.run(Minute);
+	CHECK(!change("inverter_mode", "Export first") && bench.writes() == 0);	// control is off
+	bench.control.apply(settingsFor(BatteryMode::Charge));
+	bench.run(Minute);
+	CHECK(bench.writes() == 0 && !bench.storage.request(StorageMode::SelfUse) && !bench.exportLimit.limit(1000));
+
+	CHECK(change("inverter_mode", "Export first") && bench.writes() == 1 && bench.last().start == 142 && bench.last().values == std::vector<uint16_t>{ 0 });
+	CHECK(change("inverter_mode", "Export first") && bench.writes() == 1);
+	// The other bits of a register stay, also those of a change a moment ago
+	CHECK(change("slots", "On") && inverter.registers[146] == (0x0100 | 0xFF));
+	CHECK(change("slots_days", "12345") && inverter.registers[146] == (0x0100 | 0x1F << 1 | 1));
+	CHECK(change("slot1_source", "Grid, generator") && inverter.registers[172] == 0x0023);
+	CHECK(change("grid_shaving", "On") && inverter.registers[178] == 0xAABA);
+	CHECK(change("slot2_time", "05:30") && inverter.registers[149] == 530);
+	const size_t before = bench.writes();
+	const struct { const char* key; const char* value; } wrong[] = {
+		{ "inverter_mode", "Passive" }, { "inverter_mode", "" }, { "inverter_mode", "1" }, { "sell_power", "24001" }, { "sell_power", "-1" }, { "sell_power", "65537" },
+		{ "sell_power", "" }, { "slot1_time", "24:00" }, { "slot1_time", "5:00" }, { "slot1_time", "05:01" }, { "slot1_time", "05:60" }, { "slot1_time", "05:0:" },
+		{ "slots_days", "" }, { "slots_days", "18" }, { "slots_days", "11" }, { "slots_days", "21" }, { "slot1_charge", "101" }, { "slot7_charge", "50" }, { "", "1" },
+	};
+	for(const auto& item : wrong)
+		CHECK(!change(item.key, item.value));
+	CHECK(bench.writes() == before);
+
+	// One that is not there when the order comes, one that is refused, and no answer
+	inverter.refuseAll = true;
+	CHECK(bench.setting.change("sell_power", "100") && !bench.setting.change("sell_power", "200"));
+	bench.run(5 * Second);
+	CHECK(bench.setting.result() == ChangeResult::Refused && inverter.registers[143] == 9000);
+	inverter.refuseAll = false;
+	inverter.loseReplies = 1;
+	CHECK(change("sell_power", "300") && inverter.registers[143] == 300);
+
+	// More than twenty in an hour
+	for(int watts = 1000; watts < 1030; watts++)
+		change("sell_power", std::to_string(watts).c_str());
+	CHECK(bench.writes() == WriteBudget::MostPerHour - WriteBudget::KeptForSwitches && bench.setting.result() == ChangeResult::TooManyWrites);
+	CHECK(change("slots", "Off") && bench.writes() == WriteBudget::MostPerHour - 3);
+
+	// Changed on the inverter's own screen since the last read
+	bench.run(2 * Hour);
+	inverter.registers[146] = 0x0100 | 0x7F << 1 | 1;
+	CHECK(change("slots_days", "67") && inverter.registers[146] == (0x0100 | 0x60 << 1 | 1));
+	inverter.registers[143] = 5;
+	CHECK(change("sell_power", "1015") && inverter.registers[143] == 1015);	// what the logger still believed to be there
+	size_t writes = bench.writes();
+	CHECK(bench.setting.change("sell_power", "700"));
+	bench.control.apply(ControlSettings());
+	bench.run(Minute);
+	CHECK(bench.writes() == writes && bench.setting.result() == ChangeResult::Cancelled);
+	bench.control.apply(settingsFor(BatteryMode::Monitor));
+	inverter.refusedReads = { 143 };
+	CHECK(bench.setting.change("sell_power", "700") && !bench.setting.change("slots", "On"));
+	bench.run(Minute);
+	CHECK(bench.writes() == writes && bench.setting.result() == ChangeResult::NoAnswer);
+	inverter.refusedReads.clear();
+
+	// The owner chose this model, but the inverter is another
+	SimulatedInverter other = sofar();
+	Bench chosen(other, 0, allProfiles());
+	chosen.monitor.choose(findProfile(allProfiles(), "deye-3p-lv"), chosen.now);
+	chosen.control.apply(settingsFor(BatteryMode::Monitor));
+	chosen.run(Minute);
+	CHECK(!chosen.setting.change("inverter_mode", "Export first") && !chosen.setting.change("slots", "On") && chosen.writes() == 0);
+
+	// A write for a Deye never goes to a Sofar
+	Bench sofarBench(other);
+	sofarBench.control.apply(settingsFor(BatteryMode::Monitor));
+	sofarBench.run(Minute);
+	ControlWrite write;
+	CHECK(ControlWrite::setting(bench.monitor.profile()->settings()[0], "Export first", 1, write) && bench.monitor.takes(write));
+	CHECK(!sofarBench.monitor.takes(write) && !sofarBench.monitor.requestWrite(write) && !sofarBench.setting.change("inverter_mode", "Export first"));
+	settingWritesAllowed = false;
+}
+
 int main()
 {
+	settingsOfADeyeAreChanged();
 	framesAreExact();
 	writesHaveLimits();
 	simulatorIsStrict();

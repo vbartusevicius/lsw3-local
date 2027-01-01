@@ -43,6 +43,6 @@ bool parseSettings(const char* text, ControlSettings& settings);
 
 // Everything about control as one JSON object. Unknown members are left out.
 void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const ExportLimitControl& exportLimit,
-	const ScheduleControl& schedule, const Monitor& monitor, Text& out);
+	const ScheduleControl& schedule, const InverterSettingControl& setting, const Monitor& monitor, Text& out);
 
 }

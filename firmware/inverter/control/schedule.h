@@ -11,6 +11,7 @@ namespace inverter {
 struct PeakShaving
 {
 	static constexpr int32_t LeastWatts = 100, MostWatts = 50000;
+	static constexpr size_t Registers = 4;
 
 	int32_t buy, sell;	// W, at most from and to the grid
 
@@ -37,6 +38,7 @@ struct TimingRule
 {
 	static constexpr uint8_t Slots = 4;	// of rules valid at the same time the lowest counts
 	static constexpr int32_t LeastWatts = 100, MostWatts = 20000;
+	static constexpr size_t Registers = 14;
 
 	struct Part
 	{
@@ -59,6 +61,7 @@ struct TimeOfUseRule
 	// The inverter has a ninth, which is its self-use mode with other settings in it. It must never be written.
 	static constexpr uint8_t Slots = 8;
 	static constexpr uint8_t LeastTarget = 30, EveryDay = 0x7F;
+	static constexpr size_t Registers = 15;
 
 	uint8_t slot;
 	bool on;
@@ -70,6 +73,11 @@ struct TimeOfUseRule
 
 	bool isValid() const;
 };
+
+// From as many registers as the rule has. False for something that this firmware does not know; what is read may still not be valid.
+bool decodeRule(const uint16_t* values, PeakShaving& limits);
+bool decodeRule(const uint16_t* values, TimingRule& rule);
+bool decodeRule(const uint16_t* values, TimeOfUseRule& rule);
 
 // As commands and reports have them:
 //   5000 3000                                          bought, sold

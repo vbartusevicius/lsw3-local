@@ -181,6 +181,10 @@ part of this was tried on a real inverter: see [what was tried](../README.md#wha
 - **Turn off**, under **Logger**, **Inverter control**, locks all three again. It sends nothing: the inverter keeps its mode and its
   last limits. The page hides these settings while the inverter does not answer. `inverterControl control off` in OpenBeken's console works then, too.
 
+**A Deye three-phase 48 V hybrid** shows **Inverter mode** with its work mode, time of use and peak shaving, and **Export limit**. With Inverter control on, every underlined value can be
+changed: press it, choose, **Save in the inverter**. It is done when the page shows the new value, a few seconds later. **Nobody has tried this on a real Deye yet:** compare the
+first change with the inverter's screen.
+
 The battery's own section names the mode that decides over it, and leads to that setting. It turns red when the logger stopped.
 
 | Shown | Meaning |

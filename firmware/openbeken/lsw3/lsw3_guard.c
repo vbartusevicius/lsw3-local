@@ -21,7 +21,7 @@ typedef struct
 // name ends in _set are not here: without values they store empty ones.
 static const char* const HarmlessPages[] = {
 	"/", "/index", "/about", "/ota", "/logs", "/app", "/api/info", "/favicon.ico", "/spiflash",
-	"/solar", "/solar.json", "/solar/history.json", "/solar/details.json", "/solar/models.json", "/solar/control.json", "/solar/restarts",
+	"/solar", "/solar.json", "/solar/history.json", "/solar/details.json", "/solar/sections.json", "/solar/models.json", "/solar/control.json", "/solar/restarts",
 	"/inverter", "/inverter_all",
 	"/cfg", "/cfg_wifi", "/cfg_mqtt", "/cfg_generic", "/cfg_startup", "/cfg_name", "/cfg_ip", "/cfg_ping", "/cmd_tool",
 	"/cfg_pins", "/cfg_mac", "/cfg_webapp", "/ha_cfg", "/startup_command",

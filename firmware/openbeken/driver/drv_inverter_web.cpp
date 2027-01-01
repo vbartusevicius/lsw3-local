@@ -21,6 +21,7 @@ int __wrap_http_fn_empty_url(http_request_t* request);
 #include "drv_inverter_web.h"
 #include "solar_page.h"
 #include "inverter/history.h"
+#include "inverter/sections.h"
 #include "inverter/web.h"
 
 #if ENABLE_DRIVER_INVERTER
@@ -142,6 +143,27 @@ int sendDetails(http_request_t* request)
 	return finish(request);
 }
 
+int sendSections(http_request_t* request)
+{
+	http_setup(request, httpMimeTypeJson);
+	poststr(request, "{\"sections\":");
+	if(!sendPart<3072>(request, [](Text& out) { writeSections(Inverter_Monitor(), out); }))
+		poststr(request, "[]");
+	poststr(request, ",\"settings\":[");
+	const char* separator = "";
+	bool more = InverterControl_IsOn();
+	for(size_t i = 0; more; i++)
+		more = sendPart<320>(request, [&](Text& out)
+		{
+			const Monitor& monitor = Inverter_Monitor();
+			more = monitor.isRecognised() && i < monitor.profile()->settings().size();
+			if(more && writeSetting(monitor, i, separator, out))
+				separator = ",";
+		}) && more;
+	poststr(request, "]}");
+	return finish(request);
+}
+
 int sendModels(http_request_t* request)
 {
 	http_setup(request, httpMimeTypeJson);
@@ -225,6 +247,7 @@ void InverterWeb_Init(void)
 	HTTP_RegisterCallback("/solar.json", HTTP_GET, sendOverview, 1);
 	HTTP_RegisterCallback("/solar/history.json", HTTP_GET, sendHistory, 1);
 	HTTP_RegisterCallback("/solar/details.json", HTTP_GET, sendDetails, 1);
+	HTTP_RegisterCallback("/solar/sections.json", HTTP_GET, sendSections, 1);
 	HTTP_RegisterCallback("/solar/models.json", HTTP_GET, sendModels, 1);
 	HTTP_RegisterCallback("/solar/model", HTTP_POST, chooseModel, 1);
 	HTTP_RegisterCallback("/solar/control.json", HTTP_GET, sendControl, 1);

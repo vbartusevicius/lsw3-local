@@ -12,7 +12,7 @@ COMPILER = shutil.which("c++") or shutil.which("g++")
 
 def build(folder, sanitizer="address,undefined"):
     program = Path(folder) / "gateway_host"
-    sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("*/*.cpp"), DRIVER / "inverter_server.cpp"]
+    sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("*/*.cpp"), *LIBRARY.glob("profiles/*/*.cpp"), DRIVER / "inverter_server.cpp"]
     sources = [s for s in sources if s.parent.name != "tests"] + [LIBRARY / "tests" / "gateway_host.cpp"]
     subprocess.run([COMPILER, "-std=gnu++14", "-O1", "-g", "-Wall", "-Wextra", "-Wconversion", "-Werror", "-Wno-format-nonliteral",
                     "-Wno-format-security", "-Wno-sign-conversion", f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all", "-pthread",

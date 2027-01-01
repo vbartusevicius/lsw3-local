@@ -2,8 +2,24 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 namespace inverter {
+
+bool parseWhole(const char* text, int32_t& number)
+{
+	constexpr size_t MostDigits = 6;
+	const bool negative = *text == '-';
+	const char* digits = text + negative;
+	const size_t length = strlen(digits);
+	if(!length || length > MostDigits || strspn(digits, "0123456789") != length)
+		return false;
+	int32_t value = 0;
+	for(const char* c = digits; *c; c++)
+		value = value * 10 + (*c - '0');
+	number = negative ? -value : value;
+	return true;
+}
 
 Text::Text(char* buffer, size_t capacity) : buffer(buffer), capacity(capacity)
 {

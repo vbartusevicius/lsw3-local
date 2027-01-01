@@ -349,7 +349,7 @@ class InverterLibraryTest(unittest.TestCase):
         return result.stdout
 
     def test_library(self):
-        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
+        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
                    LIBRARY / "tests" / "test_inverter.cpp"]
         out = self.run_program(sources, "-std=gnu++14", *STRICT, env={"SHOW_JSON": "1"})
         documents = [json.loads(line[5:]) for line in out.splitlines() if line.startswith("JSON ")]
@@ -361,14 +361,14 @@ class InverterLibraryTest(unittest.TestCase):
             self.assertEqual(entities.get(known[0]), known)
 
     def test_control(self):
-        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
+        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
                    LIBRARY / "tests" / "test_control.cpp"]
         out = self.run_program(sources, "-std=gnu++14", *STRICT, env={"SHOW_JSON": "1"})
         documents = [json.loads(line[5:]) for line in out.splitlines() if line.startswith("JSON ")]
         self.assertEqual(sum("cmd_t" in d for d in documents), 10)
 
     def test_guests(self):
-        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
+        sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),
                    LIBRARY / "tests" / "test_guests.cpp"]
         self.run_program(sources, "-std=gnu++14", *STRICT)
 

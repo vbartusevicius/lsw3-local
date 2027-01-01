@@ -3,6 +3,7 @@
 #include "decode.h"
 #include "definitions/definitions.h"
 #include "metric.h"
+#include "sections.h"
 #include "types.h"
 
 namespace inverter {
@@ -38,7 +39,7 @@ struct Identity
 // What is needed to turn a charge level into energy and time
 struct BatteryFacts
 {
-	double ampereHours;
+	double ampereHours;		// 0 while unknown
 	double ratedVolts;		// 0 when the measured voltage is the one to use
 	double reserve;			// lowest charge in % while the grid is there
 	double backupReserve;	// and without it
@@ -50,7 +51,8 @@ struct Status
 	const char* state;	// nullptr while unknown
 	const char* mode;
 	bool fault;
-	char faults[48];
+	char faults[128];
+	bool namesFaults;		// not only their numbers
 };
 
 // One inverter family. To support another one, add a class like this and list it in profiles.cpp.
@@ -72,7 +74,11 @@ public:
 	virtual Span<Block> blocks() const = 0;
 	virtual Span<Sensor> sensors() const = 0;
 	virtual void readStatus(const RegisterStore& registers, Status& status) const = 0;
-	// Whether what control/control_write.h can write is meant for this family
+	// How it is set, to look at
+	virtual Span<Section> sections() const { return {}; }
+	// What its owner may change, each on its own
+	virtual Span<Setting> settings() const { return {}; }
+	// Whether what control/control_write.h has for a Sofar G3 is meant for this family
 	virtual bool takesControl() const { return false; }
 	// Whether a write there changes who decides what the battery does. Only registers that are read and written with 3 and 16.
 	virtual bool steersBattery(uint16_t, uint16_t) const { return false; }

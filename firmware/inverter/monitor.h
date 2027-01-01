@@ -78,8 +78,12 @@ public:
 	const Profile* choice() const { return chosen; }
 	// Whether the inverter itself showed that the profile fits. An owner can choose one for an inverter that is another.
 	bool isRecognised() const { return state == Link::Online && active && recognised; }
-	// Nothing is ever written without this
+	// Whether it takes what control/control_write.h has for a Sofar G3
 	bool takesWrites() const { return isRecognised() && active->takesControl(); }
+	// Nothing is ever written without this
+	bool takes(const ControlWrite& write) const;
+	// The register is unknown until it has been read again, which is soon
+	void readAgain(uint16_t address) { poller.readAgain(address, 1); }
 	const Identity& identity() const { return detector.identity(); }
 	const RegisterStore& registers() const { return poller.registers(); }
 	Status status() const;

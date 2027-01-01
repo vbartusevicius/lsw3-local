@@ -133,6 +133,17 @@ bool ControlWrite::timeOfUseRule(const TimeOfUseRule& rule, ControlWrite& write)
 	return true;
 }
 
+bool ControlWrite::setting(const Setting& setting, const char* text, uint16_t before, ControlWrite& write)
+{
+	uint16_t after;
+	if(!setting.change(text, before, after))
+		return false;
+	write = ControlWrite(setting.address, 1);
+	write.source = &setting;
+	write.values[0] = after;
+	return true;
+}
+
 bool ControlWrite::timingSlot(uint8_t slot, ControlWrite& write)
 {
 	if(slot >= TimingRule::Slots)

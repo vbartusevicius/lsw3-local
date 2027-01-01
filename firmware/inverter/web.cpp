@@ -84,7 +84,9 @@ void writeOverview(const Monitor& monitor, const LoggerFacts& logger, Millis now
 	add(out, "mode", status.mode);
 	if(status.state)
 		out.add(status.fault ? ",\"fault\":true" : ",\"fault\":false");
-	if(status.fault)
+	if(status.namesFaults)
+		out.add(",\"faults\":[\"").addSafe(status.faults).add("\"]");
+	else if(status.fault)
 	{
 		Text names(buffer, sizeof(buffer));
 		const bool named = writeDetailNamed(monitor, "Device Fault", names);

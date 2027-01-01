@@ -11,7 +11,7 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 - OpenBeken does the general work (Wi-Fi, MQTT, web page, Home Assistant). We add only what this board needs, written so
   it can be offered upstream.
 - Read-only towards the inverter, unless its owner allows more. There are two permissions, both off by default:
-  - **our own control** follows `docs/battery-control.md`: one place that writes, only a `ControlWrite`, and only on change;
+  - **our own control** follows `docs/battery-control.md`: one place that writes, only a `ControlWrite`, only what the recognised profile takes, and only on change;
   - **other programs** in the network, `docs/interfaces.md`: what they write is passed on unchanged and once, as the stock firmware does.
     Only `Monitor::seatGuest` takes it, and it asks `GuestAccess` first. Our own code never writes this way.
 

@@ -29,22 +29,6 @@ const StorageModeName StorageModes[] = {
 };
 
 constexpr int StorageVersion = 1;
-constexpr size_t MostDigits = 6;
-
-// Digits, perhaps after a minus. Nothing else: "12abc", "+5", "1.5" and " 5" are refused.
-bool parseWhole(const char* text, int32_t& number)
-{
-	const bool negative = *text == '-';
-	const char* digits = text + negative;
-	const size_t length = strlen(digits);
-	if(!length || length > MostDigits || strspn(digits, "0123456789") != length)
-		return false;
-	int32_t value = 0;
-	for(const char* c = digits; *c; c++)
-		value = value * 10 + (*c - '0');
-	number = negative ? -value : value;
-	return true;
-}
 
 bool applyNumber(const char* key, const char* value, ControlSettings& settings)
 {
@@ -243,7 +227,7 @@ bool parseSettings(const char* text, ControlSettings& settings)
 }
 
 void writeControl(const BatteryControl& battery, const StorageModeControl& storage, const ExportLimitControl& exportLimit,
-	const ScheduleControl& schedule, const Monitor& monitor, Text& out)
+	const ScheduleControl& schedule, const InverterSettingControl& setting, const Monitor& monitor, Text& out)
 {
 	const ControlSettings& settings = battery.settings();
 	const ControlReport report = battery.report();
@@ -278,6 +262,8 @@ void writeControl(const BatteryControl& battery, const StorageModeControl& stora
 	addRule<TimingRule>("timing", schedule, out);
 	addRule<TimeOfUseRule>("time_of_use", schedule, out);
 	addName("schedule_request", resultName(schedule.result()));
+	addName("setting", setting.lastKey());
+	addName("setting_request", resultName(setting.result()));
 	out.add("}");
 }
 

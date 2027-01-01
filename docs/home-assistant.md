@@ -102,7 +102,8 @@ Create an empty automation, choose **Edit in YAML**, and paste one. Replace `not
 entity. If your phone has none, use the action `notify.mobile_app_MY_PHONE` and remove `target`.
 
 ### Tell me about a fault
-"Faults" lists the fault numbers. It exists only for Sofar G3 / HYD: for others, use a fixed text.
+"Faults" lists the fault numbers on a Sofar G3 / HYD. On a Deye three-phase 48 V hybrid it has numbers and names, and warnings (`W31 Battery lost`), which do not turn
+"Fault" on. For others, use a fixed text.
 
 ```yaml
 alias: Inverter fault

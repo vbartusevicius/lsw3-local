@@ -74,10 +74,22 @@ void Monitor::dismissGuest()
 	guestState = GuestState::Empty;
 }
 
+bool Monitor::takes(const ControlWrite& write) const
+{
+	if(write.isEmpty() || !isRecognised())
+		return false;
+	if(!write.ofSetting())
+		return active->takesControl();
+	for(const Setting& setting : active->settings())
+		if(&setting == write.ofSetting())
+			return true;
+	return false;
+}
+
 bool Monitor::requestWrite(const ControlWrite& write)
 {
 	// What another program is just writing may change what this one was meant for
-	if(!takesWrites() || write.isEmpty() || writing == WriteState::Waiting || guestWriteIsOut)
+	if(!takes(write) || writing == WriteState::Waiting || guestWriteIsOut)
 		return false;
 	wantedWrite = write;
 	writing = WriteState::Waiting;
@@ -158,7 +170,11 @@ void Monitor::tick(Millis now)
 	if(who == Asker::Guest)
 		guestDone(outcome);
 	if(who == Asker::Writer)
+	{
 		writing = writeStateOf(outcome);
+		if(wantedWrite.ofSetting())	// the next change to the same register must not bring back the other bits it had before
+			poller.readAgain(wantedWrite.start(), wantedWrite.size());
+	}
 	if(who != Asker::Own)	// the poller and the detector never see what was not theirs
 		return;
 	(outcome == Outcome::Answered ? answered : failed)++;

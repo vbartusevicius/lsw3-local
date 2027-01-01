@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../profile.h"
+#include "../../profile.h"
 
 namespace inverter {
 
-// Deye and the same inverters under other names, such as Sunsynk. Register 0 says which family it is. Untested: built
-// from published register lists.
+// Deye and the same inverters under other names, such as Sunsynk. Register 0 says which family it is. Built from
+// published register lists; only the three-phase one with a 48 V battery was seen working.
 class Deye final : public Profile
 {
 public:
@@ -19,7 +19,10 @@ public:
 	const Definition* definition() const override { return findDefinition(definitionId); }
 	Span<Block> blocks() const override { return ownBlocks; }
 	Span<Sensor> sensors() const override { return ownSensors; }
+	Span<Section> sections() const override;
+	Span<Setting> settings() const override;
 	void readStatus(const RegisterStore& registers, Status& status) const override;
+	bool readBattery(const RegisterStore& registers, BatteryFacts& battery) const override;
 
 private:
 	const char* ownId;

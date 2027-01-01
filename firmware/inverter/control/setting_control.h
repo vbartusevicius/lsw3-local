@@ -36,6 +36,9 @@ protected:
 	// The same, but what was just confirmed goes before registers that were not read since
 	bool latest(const ControlWrite& like, uint16_t (&values)[ControlWrite::MaxRegisters]) const;
 	bool isIdle() const { return phase == Phase::Idle; }
+	bool isOn() const { return battery.settings().enabled; }
+	// For what happens before there is an order
+	void tell(ChangeResult result) { last = result; }
 
 	Monitor& monitor;
 
@@ -50,6 +53,9 @@ private:
 	};
 
 	bool isAllowed() const;
+	bool hasBudget() const;
+	// Done only once the registers show it
+	bool hasToShow() const { return us == WriteTurn::Writer::Schedule || us == WriteTurn::Writer::Setting; }
 	bool isOvertaken() const;	// another program wrote there after the order
 	bool isThere() const;		// what is wanted
 	bool isUnchanged() const;	// what was there before
@@ -95,6 +101,31 @@ public:
 	bool limit(int32_t watts);
 	// Keeps the watts. Turning on needs some: 0 would silently stop all export.
 	bool turn(bool on);
+};
+
+// The settings that the profile of an inverter lists
+class InverterSettingControl : public SettingControl
+{
+public:
+	InverterSettingControl(BatteryControl& battery, Monitor& monitor) : SettingControl(battery, monitor, WriteTurn::Writer::Setting) {}
+
+	// False for anything that the profile does not list or that is out of range, and while an earlier change is under way
+	bool change(const char* key, const char* value);
+	void cancel();
+	void tick(Millis now);
+	// Which one the result is about. nullptr before the first
+	const char* lastKey() const { return latestKey; }
+
+private:
+	static constexpr Millis LongestRead = 30000;
+
+	void order();
+
+	const char* latestKey = nullptr;
+	// Waits for a fresh look at the register: it may have been changed on the inverter since, and its other bits are written back
+	const Setting* next = nullptr;
+	char nextValue[Setting::LongestValue + 1] = {};
+	Stopwatch asked;
 };
 
 // Limits and rules for the inverter's own modes. It shows one rule of each kind at a time; only that one can be changed.

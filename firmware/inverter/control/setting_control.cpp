@@ -1,22 +1,8 @@
 #include "setting_control.h"
 
+#include <string.h>
+
 namespace inverter {
-
-namespace {
-
-int32_t read32(const uint16_t* values) { return static_cast<int32_t>(static_cast<uint32_t>(values[0]) << 16 | values[1]); }
-ClockTime timeOf(uint16_t value) { return { static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xFF) }; }
-DayOfYear dayOf(uint16_t value) { return { static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xFF) }; }
-
-bool areZero(const uint16_t* values, size_t count)
-{
-	bool zero = true;
-	for(size_t i = 0; i < count; i++)
-		zero = zero && !values[i];
-	return zero;
-}
-
-}
 
 const char* resultName(ChangeResult result)
 {
@@ -74,13 +60,20 @@ bool SettingControl::isUnchanged() const
 bool SettingControl::isAllowed() const
 {
 	uint16_t values[ControlWrite::MaxRegisters];
-	return battery.settings().enabled && monitor.takesWrites() && current(wanted, values);
+	return battery.settings().enabled && monitor.takes(wanted) && current(wanted, values);
+}
+
+// Only battery control needs half of the writes for itself, and it does not run on an inverter with such settings
+bool SettingControl::hasBudget() const
+{
+	const Setting* setting = wanted.ofSetting();
+	return !setting ? turn.budget().leavesRoom() : turn.budget().leavesSwitches() || (setting->isSwitch() && turn.budget().allowsAnother());
 }
 
 bool SettingControl::request(const ControlWrite& order)
 {
 	uint16_t now[ControlWrite::MaxRegisters];
-	if(!battery.settings().enabled || !monitor.takesWrites() || !latest(order, now))
+	if(!battery.settings().enabled || !monitor.takes(order) || !latest(order, now))
 		return false;
 	if(phase != Phase::Idle && phase != Phase::Settling)
 		return order == wanted;
@@ -133,7 +126,7 @@ void SettingControl::tick(Millis now)
 	if((phase == Phase::Queued || phase == Phase::Checking) && isOvertaken())
 		finish(ChangeResult::Cancelled);
 	if(phase == Phase::Settling && isOvertaken())
-		finish(us == WriteTurn::Writer::Schedule ? ChangeResult::NotShown : ChangeResult::Done);
+		finish(hasToShow() ? ChangeResult::NotShown : ChangeResult::Done);
 	switch(phase)
 	{
 		case Phase::Idle: unsure = unsure && !since.passed(now, ReadAgain); break;
@@ -148,7 +141,7 @@ void SettingControl::queued(Millis now)
 {
 	if(!isAllowed())
 		finish(ChangeResult::Cancelled);
-	else if(!turn.budget().leavesRoom())
+	else if(!hasBudget())
 		finish(ChangeResult::TooManyWrites);
 	else if(turn.submit(us, wanted, now))
 		phase = Phase::Sent;
@@ -165,7 +158,7 @@ void SettingControl::sent(Millis now)
 	wasOffline = false;
 	if(result == WriteState::Confirmed)
 	{
-		if(us != WriteTurn::Writer::Schedule)	// a schedule is only done once it is shown
+		if(!hasToShow())
 			last = ChangeResult::Done;
 		phase = Phase::Settling;
 	}
@@ -185,7 +178,7 @@ void SettingControl::settling(Millis now)
 	if(wanted.hasResult() ? saved(result) : isThere())
 		finish(result);
 	else if(isOver)		// the inverter took it, but the registers do not show it, perhaps only not yet
-		finish(us == WriteTurn::Writer::Schedule ? ChangeResult::NotShown : ChangeResult::Done);
+		finish(hasToShow() ? ChangeResult::NotShown : ChangeResult::Done);
 }
 
 // The result was read together with the rule, so it is a new one when the rule is
@@ -229,8 +222,7 @@ bool StorageModeControl::request(StorageMode mode)
 		uint16_t values[ControlWrite::MaxRegisters];
 		if(!ControlWrite::peakShaving(limits, like) || !current(like, values))
 			return false;
-		limits = { read32(values), read32(values + 2) };
-		if(!limits.isValid())
+		if(!decodeRule(values, limits) || !limits.isValid())
 			return false;
 	}
 	return ControlWrite::storageMode(mode, order) && SettingControl::request(order);
@@ -240,10 +232,8 @@ bool ScheduleControl::stored(PeakShaving& limits) const
 {
 	ControlWrite like;
 	uint16_t values[ControlWrite::MaxRegisters];
-	if(!monitor.takesWrites() || !ControlWrite::peakShaving({ PeakShaving::LeastWatts, PeakShaving::LeastWatts }, like) || !current(like, values))
-		return false;
-	limits = { read32(values), read32(values + 2) };
-	return limits.buy >= 0 && limits.sell >= 0;
+	return monitor.takesWrites() && ControlWrite::peakShaving({ PeakShaving::LeastWatts, PeakShaving::LeastWatts }, like) && current(like, values)
+		&& decodeRule(values, limits);
 }
 
 bool ScheduleControl::stored(TimingRule& rule) const
@@ -251,33 +241,15 @@ bool ScheduleControl::stored(TimingRule& rule) const
 	const TimingRule::Part any = { false, { 0, 0 }, { 0, 0 }, 0 };
 	ControlWrite like;
 	uint16_t values[ControlWrite::MaxRegisters];
-	if(!monitor.takesWrites() || !ControlWrite::timingRule({ 0, any, any }, like) || !current(like, values) || values[0] >= TimingRule::Slots
-		|| values[1] > 3 || !areZero(values + 10, 4))
-		return false;
-	rule.slot = static_cast<uint8_t>(values[0]);
-	rule.charge = { (values[1] & 1) != 0, timeOf(values[2]), timeOf(values[3]), read32(values + 6) };
-	rule.discharge = { (values[1] & 2) != 0, timeOf(values[4]), timeOf(values[5]), read32(values + 8) };
-	return true;
+	return monitor.takesWrites() && ControlWrite::timingRule({ 0, any, any }, like) && current(like, values) && decodeRule(values, rule);
 }
 
 bool ScheduleControl::stored(TimeOfUseRule& rule) const
 {
 	ControlWrite like;
 	uint16_t values[ControlWrite::MaxRegisters];
-	if(!monitor.takesWrites() || !ControlWrite::timeOfUseRule({ 0, false, { 0, 0 }, { 0, 0 }, 100, TimingRule::LeastWatts, { 1, 1 }, { 1, 1 }, 1 }, like)
-		|| !current(like, values) || values[0] >= TimeOfUseRule::Slots || values[1] > 1 || values[4] > 100 || values[9] > TimeOfUseRule::EveryDay
-		|| !areZero(values + 10, 5))
-		return false;
-	rule.slot = static_cast<uint8_t>(values[0]);
-	rule.on = values[1] != 0;
-	rule.from = timeOf(values[2]);
-	rule.to = timeOf(values[3]);
-	rule.target = static_cast<uint8_t>(values[4]);
-	rule.watts = read32(values + 5);
-	rule.first = dayOf(values[7]);
-	rule.last = dayOf(values[8]);
-	rule.weekdays = static_cast<uint8_t>(values[9]);
-	return true;
+	return monitor.takesWrites() && ControlWrite::timeOfUseRule({ 0, false, { 0, 0 }, { 0, 0 }, 100, TimingRule::LeastWatts, { 1, 1 }, { 1, 1 }, 1 }, like)
+		&& current(like, values) && decodeRule(values, rule);
 }
 
 bool ScheduleControl::change(const PeakShaving& limits)
@@ -311,6 +283,58 @@ bool ScheduleControl::showTimeOfUse(uint8_t slot)
 {
 	ControlWrite order;
 	return ask(ControlWrite::timeOfUseSlot(slot, order), order);
+}
+
+bool InverterSettingControl::change(const char* key, const char* value)
+{
+	const Setting* setting = monitor.profile() ? findSetting(monitor.profile()->settings(), key) : nullptr;
+	uint16_t before;
+	ControlWrite like;
+	if(!setting || !isOn() || !isIdle() || next || strlen(value) > Setting::LongestValue || !monitor.registers().get(holding(setting->address), before)
+		|| !ControlWrite::setting(*setting, value, before, like) || !monitor.takes(like))
+		return false;
+	strcpy(nextValue, value);
+	next = setting;
+	latestKey = setting->key;
+	asked.stop();
+	tell(ChangeResult::Waiting);
+	monitor.readAgain(setting->address);
+	return true;
+}
+
+void InverterSettingControl::order()
+{
+	uint16_t before;
+	ControlWrite write;
+	if(!monitor.registers().get(holding(next->address), before))
+		return;
+	if(!ControlWrite::setting(*next, nextValue, before, write) || !request(write))
+		tell(ChangeResult::Cancelled);
+	next = nullptr;
+}
+
+void InverterSettingControl::cancel()
+{
+	if(next)
+		tell(ChangeResult::Cancelled);
+	next = nullptr;
+	SettingControl::cancel();
+}
+
+void InverterSettingControl::tick(Millis now)
+{
+	if(next && !isOn())
+		cancel();
+	if(next && !asked.isRunning())
+		asked.start(now);
+	if(next)
+		order();
+	if(next && asked.passed(now, LongestRead))
+	{
+		next = nullptr;
+		tell(ChangeResult::NoAnswer);
+	}
+	SettingControl::tick(now);
 }
 
 bool ExportLimitControl::stored(bool& enabled, int32_t& watts) const

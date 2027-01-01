@@ -41,8 +41,12 @@ was done, and when, in the [lab log](lab-log.md).
 10. **The setup network may not start.** Seen once on the first start of a sealed `LSW3_32U_5406_1.0B` logger ([issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1)); the cause is not known. The SDK can give up after 6 s,
     which OpenBeken does not notice. The logger now restarts once then, on the first start of a version only; after that the power has to be cut. Only tested with a simulated SDK. Worth offering upstream: `HAL_SetupWiFiOpenAccessPoint` should report it.
 11. **`LSW3_32U_5406` and the DB9 plug:** it reads a Deye on one logger. Still open: going back, and whether the bootloader's rescue works through that plug.
-12. **Values of a real Deye three-phase.** One was read, with its battery off; nothing was compared with its display. Do the added ones read right, does `590` include a second battery, and does a large import show above 32.7 kW? Power per phase in
+12. **Values of a real Deye three-phase.** One was read, with its battery off; nothing was compared with its display. Do the added ones read right, does `590` include a second battery, does a large import show above 32.7 kW, and are the fault
+    names, battery health and limits, and the mode right? Power per phase in
     the details can be wrong by 65,536 W for up to 30 s when it changes sign, as its two words are read apart.
+
+13. **Change a setting of a real Deye.** Built from Deye's document and tested with a simulated inverter only. Its owner has to agree to each step: first save what a slot already has plus or minus
+    one percent, and compare with the display; then the work mode. Does it take one register at a time, and keep to its own limits above the ranges of small models?
 
 ## Optional, best first
 1. **Try network writes on a real inverter.** The setting is built and tested with a simulated one. Each step needs the owner's go-ahead: write a

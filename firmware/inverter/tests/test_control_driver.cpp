@@ -281,6 +281,53 @@ static void turnedOff()
 	CHECK(count("homeassistant/", true) == 0);
 	link = INVERTER_LINK_OFF;	// the driver was stopped
 	CHECK(!command("control off"));
+	link = INVERTER_LINK_ONLINE;
+}
+
+static std::string sections()
+{
+	ask(HTTP_GET, "/solar/sections.json", "solar/sections.json", {});
+	return answer;
+}
+
+// Another inverter on the same logger: its own settings, and no battery control
+static void settingsOfADeye()
+{
+	const std::vector<std::string> ours = { "Host: 192.168.1.2", "X-Requested-With: solar" };
+	CHECK(command("control off"));
+	run(60);
+	CHECK(sections().find("\"settings\":[]}") != std::string::npos && sections().find("\"state\":\"Passive\"") != std::string::npos);
+	simulated.registers.clear();
+	simulated.rules.clear();
+	simulated.isDeye = true;
+	simulated.set(0, { 0x0500, 1, 0x0104 });
+	putText(simulated, 3, "2301234567");
+	simulated.set(500, { 2 });
+	simulated.set(142, { 1, 9000, 0, 1, 0xFF });
+	simulated.on = false;
+	run(120);
+	simulated.on = true;
+	run(180);
+	CHECK(sections().find("[\"Mode\",[\"Zero export to load, time of use\",\"inverter_mode\"]]") != std::string::npos && sections().find("\"settings\":[]}") != std::string::npos);
+	CHECK(post("solar/control?key=slots&value=Off", ours) == 400);
+	published.clear();
+	CHECK(command("control on"));
+	run(60);
+	CHECK(!count("homeassistant/") && count("inverter/control"));
+	CHECK(sections().find("\"settings\":[{\"key\":\"inverter_mode\",\"name\":\"Work mode\",\"kind\":\"choice\",\"value\":\"Zero export to load\",\"options\":[\"Export first\",") != std::string::npos);
+	CHECK(answer.find("\"key\":\"gen_shaving_power\"") != std::string::npos && answer.substr(answer.size() - 3) == "}]}");
+	if(getenv("SHOW_JSON"))
+		printf("JSON %s\n", answer.c_str());
+	settingWritesAllowed = true;
+	const size_t before = simulated.writes.size();
+	CHECK(post("solar/control?key=inverter_mode&value=Export first", {}) == 400);
+	CHECK(post("solar/control?key=inverter_mode&value=Export first", ours) == 200 && stateHas("\"setting\":\"inverter_mode\",\"setting_request\":\"waiting\""));
+	run(5);
+	CHECK(simulated.writes.size() == before + 1 && simulated.registers[142] == 0 && stateHas("\"setting_request\":\"done\""));
+	CHECK(receive("logger1/inverter/set/slot2_time", "05:30") == 1);
+	run(5);
+	CHECK(simulated.registers[149] == 530 && !command("storage_mode self_use") && !command("sell_power 99999"));
+	settingWritesAllowed = false;
 }
 
 int main(int count, char** arguments)
@@ -313,6 +360,7 @@ int main(int count, char** arguments)
 	exportLimitByCommand();
 	schedulesByCommand();
 	turnedOff();
+	settingsOfADeye();
 	CHECK(forbiddenRequests == 0);
 	printf("FILE %s", files["/battery.cfg"].c_str());
 	printf(failures ? "%d checks FAILED\n" : "all checks passed\n", failures);

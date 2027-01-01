@@ -90,7 +90,7 @@ bool capacity(const Readings& readings, double& value)
 		return false;
 	if(facts.ratedVolts > 0)
 		volts = facts.ratedVolts;
-	if(volts < LeastVolts || health <= 0 || health > 100)
+	if(facts.ampereHours <= 0 || volts < LeastVolts || health <= 0 || health > 100)
 		return false;
 	value = facts.ampereHours * volts * health / 100 / 1000;
 	return true;

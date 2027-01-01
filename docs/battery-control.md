@@ -78,19 +78,30 @@ without the logger. Not tried on a real inverter:
 
 **Do not lift a limit that your grid operator demands.**
 
+## Settings of other inverters
+A **Deye three-phase 48 V** hybrid takes its work mode, time of use, peak shaving and selling, [each on its own](interfaces.md#settings-of-the-inverter). There are
+no battery modes for it. Same switch, and the rules below count. **Not tried on a real Deye.**
+
+- One change writes one register. The logger reads it again just before, and writes its other bits as they are.
+- The register is read again after every write. "Done" means that it shows the new value.
+- The ranges are those of the biggest models. What a smaller one does with too much was not tried.
+- The logger does not check that the slots follow each other in time.
+
 ## When it writes
 1. **Only on change.** Nobody knows whether these registers wear out, so every write counts as wear. At the start, the wanted
    window is compared with the one the inverter holds, and equal means no write.
 2. **An unchanged window is repeated only if the inverter has a passive timeout**, then every half of it.
    With a timeout under about 15 minutes, these repeats alone reach the limits in rule 5. Control then stops, and the inverter
    does what `0x1185` says.
-3. **Only for a recognised Sofar G3 that answers.** A model chosen by hand is not enough. The battery window also needs passive
+3. **Only for a recognised inverter that answers**, and only what is listed for its family. A model chosen by hand is not enough. Everything on this page is for a
+   Sofar G3; other families have [their own settings](#settings-of-other-inverters). The battery window also needs passive
    mode; everything else can be changed from any mode.
 4. **The inverter's mode, its limits and its schedules change only when the owner asks**, once. None is repeated by itself later.
 5. **More than 20 writes in an hour, or 200 in a day, stops control.** So do 3 refusals, or 5 tries without an answer,
    but battery saver first tries another way after refusals. "Start again", or any battery control setting, goes on. **A restart of the
    logger also goes on, and counts from zero.** What the battery saver's loop and the owner's other settings write stops at 10 in an hour and
-   150 in a day, so that charging can always be ended.
+   150 in a day, so that charging can always be ended. Settings of other inverters may use 16, and switching something on or off all 20, so a schedule that is half changed can
+   still be turned off. Turn time of use off first when you change more than that.
 6. Failed writes are tried again after 5 seconds, then twice as long each time.
 7. Nothing is decided from a charge that has not been read since the start.
 8. **One place writes** for the logger. Web, MQTT and console all go through it.

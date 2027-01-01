@@ -54,6 +54,8 @@ constexpr MetricInfo Infos[] = {
 	celsius("battery_temperature", "Battery temperature"),
 	{ "battery_soh", "Battery health", "%", nullptr, "measurement" },
 	{ "battery_cycles", "Battery cycles", nullptr, nullptr, "total_increasing" },
+	current("battery_charge_limit", "Battery charge limit"),
+	current("battery_discharge_limit", "Battery discharge limit"),
 	power("battery2_power", "Battery 2 power"),
 	charge("battery2_soc", "Battery 2 charge"),
 	celsius("inverter_temperature", "Inverter temperature"),

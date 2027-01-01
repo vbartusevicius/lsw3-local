@@ -15,6 +15,7 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `GET /solar/history.json` | the last 24 hours: 288 steps of 5 minutes. After a restart it needs the time before the older ones are back |
 | `GET /solar/details.json?from=N` | everything else, in parts; `next` is the following `from` |
 | `GET /solar/restarts` | why the logger started, the last times, as text: see [below](#why-it-restarted) |
+| `GET /solar/sections.json` | how the inverter is set, as the page shows it; and, while control is on, which of its [own settings](#settings-of-the-inverter) can be changed |
 | `GET /solar/models.json` | supported models, and the chosen one |
 | `POST /solar/model?use=ID` | choose a model, or `auto` |
 | `GET /solar/control.json` | battery control, same content as MQTT |
@@ -102,6 +103,7 @@ a slow connection fewer: live values go first. Each snapshot is one message like
 | `passive_timeout_s`, `timeout_action` | read from the inverter; `standby` or `previous` |
 | `storage_mode`, `storage_request` | the mode now; and `waiting`, `done`, `refused`, `no_answer`, `cancelled` or `too_many_writes`. Schedules also have `not_shown`: taken, but not seen in the registers after 100 s |
 | `export_limit_on`, `export_limit`, `export_request` | the export limit in the inverter, in W, left out while it is not known; and the same words |
+| `setting`, `setting_request` | the [inverter's own setting](#settings-of-the-inverter) changed last, and the same words |
 | `peak_shaving`, `timing`, `time_of_use`, `schedule_request` | what the inverter's modes go by, [as in the commands](#limits-and-schedules), left out while not known; and the same words |
 
 ## Control keys
@@ -120,6 +122,23 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `storage_mode` | `self_use`, `time_of_use`, `timing`, `passive`, `peak_shaving`, `export_first` | writes at once |
 | `export_limit` | 0 to 20000 W in steps of 100. Also turns the limit on | writes at once |
 | `export_limit_on` | `on`, `off`. `on` is refused while the limit is 0 W | writes at once |
+
+### Settings of the inverter
+For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` on do nothing there, and these do nothing on a Sofar. **Not tried on a real inverter.**
+
+| Key | Values | Register |
+|---|---|---|
+| `inverter_mode` | `Export first`, `Zero export to load`, `Zero export to CT` | 142 |
+| `sell_solar` | `Yes`, `No` | 145 |
+| `sell_power` | 0 to 24000 W | 143 |
+| `slots` | time of use: `On`, `Off` | 146, bit 0 |
+| `slots_days` | its weekdays, Monday is 1: `12345` | 146, bits 1 to 7 |
+| `slot1_time` to `slot6_time` | start, in steps of 5 minutes: `05:30` | 148 to 153 |
+| `slot1_power` to `slot6_power` | 0 to 32000 W | 154 to 159 |
+| `slot1_charge` to `slot6_charge` | 0 to 100 % | 166 to 171 |
+| `slot1_source` to `slot6_source` | charges from `Solar`, `Grid`, `Generator` or `Grid, generator` | 172 to 177, bits 0 and 1 |
+| `grid_shaving`, `gen_shaving` | peak shaving from the grid, from the generator: `On`, `Off` | 178, two bits each |
+| `grid_shaving_power`, `gen_shaving_power` | 0 to 16000 W | 191, 190 |
 
 ### Limits and schedules
 One line each, exactly like this. What it means: [Battery control](battery-control.md#limits-and-schedules). All write at once.

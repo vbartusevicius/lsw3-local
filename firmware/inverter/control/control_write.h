@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../types.h"
+#include "../setting.h"
 #include "schedule.h"
 
 namespace inverter {
@@ -14,7 +14,7 @@ enum class StorageMode : uint8_t
 enum class TimeoutAction : uint8_t { Standby = 0, PreviousMode = 1 };
 
 // Something this firmware may write to an inverter. There is no way to make one for any other register, or outside these
-// limits: the constructor is private, and each kind has its own function. All are for Sofar G3.
+// limits: the constructor is private, and each kind has its own function. All are for Sofar G3, except setting().
 class ControlWrite
 {
 public:
@@ -40,8 +40,13 @@ public:
 	static bool timingSlot(uint8_t slot, ControlWrite& write);
 	static bool timeOfUseSlot(uint8_t slot, ControlWrite& write);
 
+	// One of the settings that a profile lists. The monitor takes it only for an inverter with that profile.
+	static bool setting(const Setting& setting, const char* text, uint16_t before, ControlWrite& write);
+
 	ControlWrite() = default;	// empty, and refused everywhere
 
+	// nullptr for the kinds of Sofar G3
+	const Setting* ofSetting() const { return source; }
 	bool isEmpty() const { return !count; }
 	uint16_t start() const { return first; }
 	uint8_t size() const { return count; }
@@ -59,6 +64,7 @@ private:
 	uint16_t first = 0;
 	uint8_t count = 0;
 	bool saves = false;
+	const Setting* source = nullptr;
 	uint16_t values[MaxRegisters] = {};
 };
 

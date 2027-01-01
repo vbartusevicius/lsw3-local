@@ -138,7 +138,7 @@ class ControlDriverTest(unittest.TestCase):
     def build(self, test, *driver):
         self.program = self.folder / "program"
         sources = [*(self.folder / "src" / "driver" / name for name in driver), self.library / "tests" / test,
-                   *(p for folder in (".", "profiles", "definitions", "control", "gateway", "storage") for p in (self.library / folder).glob("*.cpp"))]
+                   *(p for folder in ("", "profiles/*/", "definitions/", "control/", "gateway/", "storage/") for p in self.library.glob(folder + "*.cpp"))]
         subprocess.run([COMPILER, *OPTIONS, "-I", str(self.folder), "-I", str(self.library / "tests"), *map(str, sources), "-o", str(self.program)],
                        check=True)
 

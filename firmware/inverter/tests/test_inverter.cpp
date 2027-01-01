@@ -251,6 +251,195 @@ static void readsDeyePowerBeyond16Bits()
 	CHECK(refusing.has("\"pv_power\":1750,") && refusing.has("\"grid_power\":-700,") && refusing.has("\"load_power\":420,"));
 }
 
+static std::string sections(const Monitor& monitor)
+{
+	char buffer[3072];	// as in the driver
+	Text text(buffer, sizeof(buffer));
+	writeSections(monitor, text);
+	CHECK(text.fits());
+	return buffer;
+}
+
+static void hasAll(const std::string& found, const std::vector<const char*>& parts)
+{
+	for(const char* part : parts)
+		if(found.find(part) == std::string::npos)
+		{
+			failures++;
+			printf("FAIL no %s\n  in %s\n", part, found.c_str());
+		}
+}
+
+static void showsHowADeyeIsSet()
+{
+	SimulatedInverter inverter = deye();
+	inverter.set(111, { 1 });
+	inverter.set(142, { 1, 9000, 0, 1, 1 | 0x1F << 1 });
+	inverter.set(148, { 0, 500, 900, 900, 1730, 2200 });
+	inverter.set(154, { 5000, 12000, 12000, 12000, 8000, 100 });
+	inverter.set(160, { 4900, 4900, 4900, 4900, 4900, 4900 });
+	inverter.set(166, { 80, 20, 30, 30, 25, 40 });
+	inverter.set(172, { 1, 0, 2, 0, 0, 3 });
+	inverter.set(178, { 2 << 2 | 3 << 4 });
+	inverter.set(190, { 3000, 6000 });
+	Bench bench(inverter);
+	bench.run(60000);
+	const std::string found = sections(bench.monitor);
+	hasAll(found, { "{\"drawer\":\"Inverter mode\",\"title\":\"Mode\",\"state\":\"Zero export to load, time of use\",\"rows\":[[\"Mode\",[\"Zero export to load, time of use\",\"inverter_mode\"]]]",
+		"\"title\":\"Time of use\",\"state\":\"On\",\"head\":[[\"Mon Tue Wed Thu Fri\",\"slots_days\"],\"Battery\",\"Power\",\"Charges from\"],"
+		"\"rows\":[[\"Time of use\",[\"On\",\"slots\"],\"\",\"\"],"
+		"[[\"00:00 to 05:00\",\"slot1_time\"],[\"80 %\",\"slot1_charge\"],[\"5000 W\",\"slot1_power\"],[\"Grid\",\"slot1_source\"]],",
+		"[[\"22:00 to 00:00\",\"slot6_time\"],[\"40 %\",\"slot6_charge\"],[\"100 W\",\"slot6_power\"],[\"Grid, generator\",\"slot6_source\"]]]}",
+		"\"title\":\"Peak shaving\",\"state\":\"On\",\"rows\":[[\"From the grid\",[\"On\",\"grid_shaving\"],[\"Up to 6000 W\",\"grid_shaving_power\"]],[\"From the generator\",[\"Off\",\"gen_shaving\"]",
+		"\"drawer\":\"Export limit\",\"title\":\"Selling\",\"state\":\"Up to 9000 W\"" });
+
+	inverter.set(111, { 0 });
+	inverter.set(145, { 0 });
+	bench.run(60000);
+	hasAll(sections(bench.monitor), { "\"49.00 V\"", "\"state\":\"Nothing is sold\"" });
+
+	SimulatedInverter strange = deye();
+	strange.set(146, { 1 });
+	strange.set(148, { 2575 });
+	Bench strangeBench(strange);
+	strangeBench.run(60000);
+	CHECK(sections(strangeBench.monitor).find("Time of use\"") == std::string::npos);
+	CHECK(sections(strangeBench.monitor).find("Peak shaving") == std::string::npos);
+}
+
+static void showsHowASofarIsSet()
+{
+	SimulatedInverter inverter = sofar();
+	inverter.set(0x1023, { 1, 50 });
+	inverter.set(0x1111, { 0, 1, 0x0001, 0x1700, 0, 0, 0, 1000, 0, 1000, 0, 0, 0, 0, 0 });
+	inverter.set(0x1120, { 1, 1, 0x0200, 0x0500, 90, 0, 4000, 0x0A01, 0x021C, 0x7F, 0, 0, 0, 0, 0, 0 });
+	inverter.set(0x1130, { 0, 5000, 0, 3000 });
+	Bench bench(inverter);
+	bench.run(60000);
+	hasAll(sections(bench.monitor), { "\"title\":\"Mode\",\"state\":\"Passive\"", "[\"Rule shown\",\"2 of 8, on\"],[\"Time\",\"02:00 to 05:00\"],[\"Charges up to\",\"90 %\"]",
+		"[\"Days\",\"Every day\"],[\"Dates (month-day)\",\"10-01 to 02-28\"]", "[\"Charge\",\"00:01 to 23:00\",\"1000 W\"],[\"Discharge\",\"Off\",\"\"]",
+		"[\"Most from the grid\",\"5000 W\"],[\"Most to the grid\",\"3000 W\"]", "\"title\":\"Selling\",\"state\":\"5000 W\"" });
+
+	// Rules that nobody filled in
+	SimulatedInverter empty = sofar();
+	empty.zeros(0x1111, 15);
+	empty.zeros(0x1120, 16);
+	empty.zeros(0x1130, 4);
+	Bench emptyBench(empty);
+	emptyBench.run(60000);
+	const std::string found = sections(emptyBench.monitor);
+	for(const char* title : { "Time of use", "Peak shaving", "Selling" })
+		CHECK(found.find(title) == std::string::npos);
+}
+
+// What a new kind of section takes: one function and one line, in the profile of the inverter that has it
+static void anySectionIsWritten()
+{
+	static const Section brake = { "Wind turbine", "Brake", [](const RegisterStore&, SectionWriter& section)
+	{
+		section.open("Released");
+		section.row({ "A \"quoted\" name that is much longer than a cell", "1" });
+	} };
+	static const Section unknown = { "Wind turbine", "Speed", [](const RegisterStore&, SectionWriter&) {} };
+	SizedRegisterStore<1, 1> registers;
+	char buffer[200];
+	Text text(buffer, sizeof(buffer));
+	SectionWriter first(brake, "", true, text), second(unknown, ",", true, text);
+	brake.write(registers, first);
+	unknown.write(registers, second);
+	CHECK(first.close() && !second.close());
+	CHECK(!strcmp(buffer, "{\"drawer\":\"Wind turbine\",\"title\":\"Brake\",\"state\":\"Released\",\"rows\":[[\"A _quoted_ name that is much longer\",\"1\"]]}"));
+}
+
+// What the page and the commands rely on
+static void everySettingIsSound()
+{
+	for(const Profile* profile : allProfiles())
+		for(size_t i = 0; i < profile->settings().size(); i++)
+		{
+			const Setting& setting = profile->settings()[i];
+			CHECK(strlen(setting.key) < 24 && findSetting(profile->settings(), setting.key) == &setting);
+			CHECK(setting.lowest <= setting.highest && setting.shift + setting.bits <= 16 && setting.highest < 1u << setting.bits);
+			CHECK((setting.kind == Setting::Kind::Choice) == (setting.options != nullptr));
+			for(const char* taken : { "control", "battery_mode", "storage_mode", "export_limit", "peak_shaving", "timing", "time_of_use" })
+				CHECK(strncmp(setting.key, taken, strlen(taken)));
+			for(const unsigned value : { unsigned(setting.lowest), unsigned(setting.highest) })
+			{
+				char buffer[64];
+				Text text(buffer, sizeof(buffer));
+				const uint16_t others = static_cast<uint16_t>(0xFFFF & ~(((1u << setting.bits) - 1) << setting.shift));
+				uint16_t after = 0;
+				setting.writeValue(static_cast<uint16_t>(others | value << setting.shift), text);
+				CHECK(text.length() <= Setting::LongestValue && setting.change(buffer, others, after) && after == (others | value << setting.shift));
+			}
+		}
+}
+
+static std::string overview(const Monitor& monitor)
+{
+	char buffer[3072];
+	Text text(buffer, sizeof(buffer));
+	writeOverview(monitor, {}, 0, text);
+	CHECK(text.fits());
+	return buffer;
+}
+
+static void tellsHowADeyeIsDoing()
+{
+	SimulatedInverter inverter = deye();
+	inverter.set(111, { 1 });
+	inverter.set(115, { 15 });
+	inverter.set(142, { 1, 0, 0, 0, 0x00FF });
+	inverter.set(212, { 0, 100, 0, 5210 });
+	inverter.set(224, { 97 });
+	Bench bench(inverter);
+	bench.run(60000);
+	for(const char* part : { "\"faults\":\"none\"", "\"mode\":\"Zero export to load, time of use\"", "\"battery_reserve\":15", "\"battery_soh\":97,",
+		"\"battery_charge_limit\":0,", "\"battery_discharge_limit\":100," })
+		CHECK(bench.has(part));
+	for(const char* part : { "battery_capacity", "backup_minutes", "battery_minutes" })
+		CHECK(!bench.has(part));
+	CHECK(overview(bench.monitor).find("\"faults\"") == std::string::npos);
+
+	// No battery that reports, and one that is managed by its voltage
+	SimulatedInverter plain = deye();
+	plain.set(111, { 0 });
+	plain.set(115, { 15 });
+	Bench plainBench(plain);
+	plainBench.run(60000);
+	for(const char* part : { "battery_reserve", "battery_soh", "battery_charge_limit" })
+		CHECK(!plainBench.has(part));
+	CHECK(plainBench.has("\"mode\":\"Export first\""));
+}
+
+static void namesDeyeFaults()
+{
+	const struct { uint16_t state; std::vector<uint16_t> words; bool fault; const char* faults; } cases[] = {
+		{ 2, { 0, 0x4000, 0, 0, 0, 0 }, false, "W31 Battery lost" },
+		{ 2, { 0, 0, 0x1000, 0, 0, 0 }, false, "none" },
+		{ 3, { 0, 0, 0, 0, 0, 0 }, false, "Alarm without a code" },
+		{ 4, { 4, 0, 0, 0x0080, 4, 0x8000 }, true, "F24 Low solar insulation, F35 No grid, F64 Heatsink too hot, W03 Grid phases in wrong order" },
+		{ 4, { 0, 0, 1, 0, 0, 0 }, true, "F01" },
+	};
+	for(const auto& item : cases)
+	{
+		SimulatedInverter inverter = deye();
+		inverter.set(500, { item.state });
+		inverter.set(553, item.words);
+		Bench bench(inverter);
+		bench.run(60000);
+		const std::string shown = "\"faults\":[\"" + std::string(item.faults) + "\"]";
+		CHECK(bench.has("\"faults\":\"" + std::string(item.faults) + "\"") && bench.monitor.status().fault == item.fault);
+		CHECK((overview(bench.monitor).find(shown) != std::string::npos) == (strcmp(item.faults, "none") != 0));
+	}
+	SimulatedInverter all = deye();
+	all.set(500, { 4 });
+	all.set(553, std::vector<uint16_t>(6, 0xFFFF));
+	Bench bench(all);
+	bench.run(60000);
+	CHECK(strstr(bench.monitor.status().faults, "F01, F02") && strstr(bench.monitor.status().faults, " ..."));
+}
+
 static std::string detail(const Monitor& monitor, const char* name)
 {
 	char buffer[200];
@@ -559,6 +748,7 @@ static void everyFamilyCanBeRead()
 			bench.run(150000);
 			CHECK(bench.monitor.link() == Link::Online);
 			CHECK(entityCount(bench.monitor) <= MaxEntities);
+			sections(bench.monitor);	// fits
 			size_t values = 0;
 			for(size_t m = 0; m < detailMessages(bench.monitor); m++)
 			{
@@ -1177,6 +1367,12 @@ int main()
 	onlyEverReads();
 	detectsDeye();
 	readsDeyePowerBeyond16Bits();
+	tellsHowADeyeIsDoing();
+	namesDeyeFaults();
+	showsHowADeyeIsSet();
+	showsHowASofarIsSet();
+	anySectionIsWritten();
+	everySettingIsSound();
 	readsOurOwnDeyeValues();
 	unknownInverterIsNotGuessed();
 	ambiguousInverterIsNotGuessed();

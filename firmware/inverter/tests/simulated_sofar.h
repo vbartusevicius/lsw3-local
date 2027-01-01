@@ -45,12 +45,15 @@ static bool modeWritesAllowed = false;	// only while the owner asks for another 
 static bool exportWritesAllowed = false;	// or for another export limit
 static bool scheduleWritesAllowed = false;	// or for a schedule or the limits of peak shaving
 
+static bool settingWritesAllowed = false;	// or for a setting of a Deye, one register at a time
+
 class SimulatedInverter : public SerialPort
 {
 public:
 	std::map<int, uint16_t> registers;
 	std::set<int> refusedReads;		// blocks that contain one of these cannot be read
 	bool on = true;
+	bool isDeye = false;			// it takes other writes
 	// How it treats writes
 	bool refuseAll = false;
 	bool refuseWindows = false;		// takes only a fixed power, lowest = highest
@@ -137,7 +140,7 @@ public:
 		RecordedWrite record = { elapsed, static_cast<uint16_t>(start), {}, false };
 		for(size_t i = 0; i < count; i++)
 			record.values.push_back(static_cast<uint16_t>(request[7 + 2 * i] << 8 | request[8 + 2 * i]));
-		const bool known = allowed.count({ start, count }) != 0;
+		const bool known = isDeye ? count == 1 && start >= 60 && start < 500 : allowed.count({ start, count }) != 0;
 		const bool refuse = !known || refuseAll || (refuseWindows && start == 0x1187 && record.lowest() != record.highest());
 		if(!refuse && !(loseRequests && loseRequests--))
 		{
@@ -165,10 +168,16 @@ private:
 			const bool mode = request.size() == 11 && request[2] == 0x11 && request[3] == 0x10 && request[4] == 0 && request[5] == 1;
 			allModeWrites += mode;
 			const bool limit = request.size() == 13 && request[2] == 0x10 && request[3] == 0x23 && request[4] == 0 && request[5] == 2;
-			forbiddenRequests += !(window || (mode && modeWritesAllowed) || (limit && exportWritesAllowed) || (isSchedule(request) && scheduleWritesAllowed));
+			forbiddenRequests += !(window || (mode && modeWritesAllowed) || (limit && exportWritesAllowed) || (isSchedule(request) && scheduleWritesAllowed)
+				|| (isSetting(request) && settingWritesAllowed));
 		}
 		else
 			forbiddenRequests += !(request.size() == 8 && (request[1] == 3 || request[1] == 4));
+	}
+	static bool isSetting(const Bytes& request)
+	{
+		const int start = request[2] << 8 | request[3];
+		return request.size() == 11 && start >= 142 && start <= 191 && request[4] == 0 && request[5] == 1;
 	}
 	static bool isSchedule(const Bytes& request)
 	{

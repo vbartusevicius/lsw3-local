@@ -114,7 +114,18 @@ async function sceneChecks(page, scene) {
   if (scene === 'fresh' || scene === 'first-hour') expect((scene === 'fresh' || shown.times >= 2) && shown.note.includes('min so far'), 'short-chart', shown);
   if (scene === 'fault') expect(shown.banner.includes('ID002'), 'fault', shown.banner);
   if (scene === 'all-sources') for (const part of ['solar>home', 'battery>home', 'grid>home']) expect(shown.ribbons.includes(part), 'all-sources', shown.ribbons);
-  if (scene === 'deye') expect(await page.evaluate(() => ['bat-mode', 'inv-mode', 'logger-ctrl'].every(id => !document.getElementById(id).offsetParent)), 'no-control', 'settings of an inverter that takes none');
+  if (scene === 'deye') {
+    await page.evaluate(() => document.querySelectorAll('details.setting').forEach(e => { e.open = true; }));
+    for (const [check, what] of await page.evaluate(layoutProblems)) fail(check + ', opened', what);
+    const all = await page.evaluate(() => document.getElementById('content').innerText + document.getElementById('b-pill').innerText);
+    for (const part of ['W31 Battery lost', 'Warning', 'No charging allowed', 'Discharge up to 100 A', 'Zero export to load, time of use', '00:00 to 04:00',
+      'From the generator', 'Nothing is sold', 'Wind turbine', 'Released']) expect(all.includes(part), 'deye', part);
+    expect(!all.includes('All good'), 'deye', 'all good in spite of a warning');
+    expect(await page.evaluate(() => !document.getElementById('bat-mode').checkVisibility() && !document.querySelector('.cell-btn')
+      && [...document.querySelectorAll('.setting .allow')].filter(e => e.checkVisibility()).length === 2), 'deye', 'the two drawers with settings offer to turn control on, nothing else');
+  }
+  if (scene === 'control-off') expect((await page.evaluate(() => document.getElementById('inv-mode-sections').textContent)).includes('Most from the grid5000 W'), 'sections', 'not shown while control is off');
+  if (scene === 'control-active-saver') expect(!await page.evaluate(() => document.getElementById('inv-mode-sections').textContent), 'sections', 'shown next to the controls');
   expect(!shown.health || shown.health.shown === shown.health.wanted, 'health-colour', shown.health);
 }
 
@@ -221,6 +232,44 @@ const behaviours = {
     expect(values(posts) === 'control=on', 'sent', values(posts));
     expect(posts.every(p => p.marked), 'header', 'no X-Requested-With');
     expect(await page.locator('#export .export-apply').isVisible(), 'still locked');
+  }],
+
+  'own-settings': ['deye', async (page, posts) => {	// of an inverter that the page knows nothing about
+    const cell = name => page.locator(`[data-setting="${name}"]`), save = page.locator('.ctrl-confirm button.primary');
+    await page.click('#inv-mode summary');
+    await page.click('#inv-mode .allow:visible');
+    expect(!posts.length, 'sent too early', values(posts));
+    await save.click();
+    await cell('slot2_charge').waitFor();
+    expect(values(posts) === 'control=on' && !await page.locator('#bat-mode, #bat-link').evaluateAll(all => all.some(e => e.checkVisibility())), 'on', values(posts));
+    await page.evaluate(() => scrollTo(0, 0));
+    for (const [check, what] of await page.evaluate(layoutProblems)) fail(check + ', changeable', what);
+    await cell('slot2_charge').click();
+    const input = page.locator('.ctrl-confirm input');
+    expect(await input.inputValue() === '20' && !await save.isEnabled(), 'at first');
+    await input.fill('101');
+    expect(!await save.isEnabled() && (await page.textContent('.ctrl-confirm .hint')) === '0 to 100 %', 'range');
+    await input.fill('35');
+    await page.waitForTimeout(6000);
+    expect(await input.inputValue() === '35' && posts.length === 1, 'lost in a poll, or sent too early', values(posts));
+    await page.screenshot({ path: `${out}/own-settings.png`, fullPage: true });
+    await save.click();
+    await page.getByText('35 %').waitFor({ timeout: 15000 });
+    await cell('slots_days').click();
+    await button(page, 'Sa').click();
+    await save.click();
+    await page.getByText('Mon Tue Wed Thu Fri Sat').waitFor({ timeout: 15000 });
+    await cell('slot2_time').click();
+    await page.locator('.ctrl-confirm input').fill('05:30');
+    await save.click();
+    await page.getByText('05:30 to 08:00').waitFor({ timeout: 15000 });
+    await cell('inverter_mode').click();
+    await button(page, 'Cancel').click();
+    await cell('inverter_mode').click();
+    await page.selectOption('.ctrl-confirm select', 'Export first');
+    await save.click();
+    await page.locator('#inv-mode').getByText('Export first, time of use').first().waitFor({ timeout: 15000 });
+    expect(values(posts) === 'control=on slot2_charge=35 slots_days=123456 slot2_time=05:30 inverter_mode=Export first', 'sent', values(posts));
   }],
 
   stop: ['control-limited', async (page, posts) => {	// for all settings, so it is with the logger
