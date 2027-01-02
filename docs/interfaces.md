@@ -160,7 +160,7 @@ For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` to `e
 |---|---|---|
 | `inverter_mode` | `Export first`, `Zero export to load`, `Zero export to CT` | 142 |
 | `sell_solar` | `Yes`, `No` | 145 |
-| `sell_power` | 0 to 24000 W | 143 |
+| `sell_power` | 0 to 65535 W | 143 |
 | `slots` | time of use: `On`, `Off` | 146, bit 0 |
 | `slots_days` | its weekdays in order, at least one, Monday is 1: `12345` | 146, bits 1 to 7 |
 | `slot1_time` to `slot6_time` | start, in steps of 5 minutes: `05:30` | 148 to 153 |

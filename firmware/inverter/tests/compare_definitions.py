@@ -47,7 +47,7 @@ def theirs(name, variant, registers):
     asyncio.run(instance.init(folder, name + ".yaml", {"mod": variant, "mppt": 99, "l": 3, "pack": 99}))
     instance.do_validate = lambda key, value, rule: not (
         (rule.get("min") is not None and value < rule["min"]) or (rule.get("max") is not None and value > rule["max"]))
-    found = {}
+    found, called = {}, collections.Counter(gen.slug(i["name"]) for i in instance._items)
     for item in instance._items:
         if not item.get("rule") or not item.get("registers"):
             continue
@@ -55,6 +55,7 @@ def theirs(name, variant, registers):
         instance.process({k: [v] for k, v in registers.items()})
         state = instance._result.get(item["key"], (None,))[0]
         name = item["name"].strip()
+        name = gen.own_name(item, called)
         found[name] = None if name in found else (item, None if state == "" else state)
     return {k: v for k, v in found.items() if v}
 
@@ -81,7 +82,32 @@ def switch(item, raw):
     return "Off" if (raw >> value["bit"] & 1 if "bit" in value else raw) == value.get(False, value.get("off", 0)) else "On"
 
 
-def same(form, ours, their, item, raw, hour_in_high_byte):
+def joined_otherwise(item, ours, their, registers):
+    """Powers whose sign changed between the reads of their two words: we take the low one, which is 65,536 away."""
+    parts, moved = item.get("sensors") or [{**item, "signed": None}], []
+    for part in parts:
+        words = part.get("registers") or []
+        if "signed" not in part or not gen.are_far(words):
+            continue
+        low, high = (registers.get((3, r), 0) for r in words)
+        value = (high - (high >> 15 << 16)) * 65536 + low
+        if high in (0, 0xFFFF) and abs(value) > 50000:
+            scale = part.get("scale", item.get("scale", 1))
+            away = (-65536 if value > 0 else 65536) * (scale[0] if isinstance(scale, list) else scale)
+            moved.append(-away if part.get("operator") == "subtract" else away)
+    if not moved or UNKNOWN in (ours, their) or their is None:
+        return False
+    if "uint" in item and float(their) == 0:    # theirs was below zero, nobody knows how far
+        return True
+    expected = float(their) + sum(moved)
+    return abs(float(ours) - (max(0, expected) if "uint" in item else expected)) < 1e-6
+
+
+def same(form, ours, their, item, raw, hour_in_high_byte, small_registers):
+    if form == "Number" and small_registers and joined_otherwise(item, ours, their, small_registers):
+        return True
+    if gen.never_zero(item) and raw == 0:
+        return ours == UNKNOWN
     if form == "Ascii":
         their = "".join(c for c in their or "" if " " < c < "\x7f" and c not in '"\\') or None
     if ours == UNKNOWN and any("default" in (item.get(k) or {}) for k in ("range", "validation")):
@@ -137,7 +163,8 @@ def main():
                 item, value = their[name]
                 counts[form] += 1
                 raw = sum(registers.get((common.get_code(item, "read", 3), r), 0) << 16 * i for i, r in enumerate(item["registers"]))
-                if not same(form, ours, value, item, raw, definition["file"] in gen.HOUR_IN_HIGH_BYTE):
+                if not same(form, ours, value, item, raw, definition["file"] in gen.HOUR_IN_HIGH_BYTE,
+                            registers if (definition["file"], definition["variant"]) in gen.SMALL_WITH_FAR_WORDS else None):
                     wrong.append(f"{definition['id']}: {name} [{form}] ours {ours!r}, theirs {value!r}")
     print(dict(counts))
     print("not compared, by definition:", dict(missing))

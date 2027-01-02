@@ -43,11 +43,11 @@ was done, and when, in the [lab log](lab-log.md).
     which OpenBeken does not notice. The logger now restarts once then, on the first start of a version only; after that the power has to be cut. Only tested with a simulated SDK. Worth offering upstream: `HAL_SetupWiFiOpenAccessPoint` should report it.
 11. **`LSW3_32U_5406` and the DB9 plug:** it reads a Deye on one logger. Still open: going back, and whether the bootloader's rescue works through that plug.
 12. **Values of a real Deye three-phase.** Its owner compared one, a SUN-20K-SG05LP3, in [issue 1](https://github.com/vbartusevicius/lsw3-local/issues/1): grid power matches
-    the official meter. Still to compare: solar by day, and the battery once it is on. The values it
-    showed wrongly are fixed after its data, and wait for a look at the real one. Power per phase can be 65,536 W wrong for up to 30 s when it changes
-    sign, as its two words are read apart.
+    the official meter. On 2027-01-02 its owner compared version `2027.01.01.2200` with the display: signs, names and a CT power of 65,000 W
+    were left. Fixed since then, and waiting for a look at the real one: a power whose sign changes between the reads of its two words, and the power factor that is always 0.
+    Open: why the internal CTs have another sign than the display, and why the limits of the battery are 20 A lower than what its BMS allows.
 
-13. **Change a setting of a real Deye.** The owner in issue 1 already sets the most power sold with an ESP32, so that is a good first one.
+13. **Change a setting of a real Deye.** The owner in issue 1 sets the most power sold above the 24,000 W that we took from ha-solarman, so it now takes what the register can hold. Whether the inverter takes that is not known.
     Built from Deye's document and tested with a simulated inverter only. Its owner has to agree to each step: first save what a slot already has plus or minus
     one percent, and compare with the display; then the work mode. Does it take one register at a time, and keep to its own limits above the ranges of small models?
 

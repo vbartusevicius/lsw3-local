@@ -261,7 +261,7 @@ ABOUT = {"inverter_mode": ["Sells what the house does not need. With time of use
 DEYE_SETTINGS = {
     "inverter_mode": ("Work mode", "Zero export to load", WORK_MODES),
     "sell_solar": ("Sells spare solar power", "No", NO_YES),
-    "sell_power": ("Most power sold", "9000", (0, 24000, "W")),
+    "sell_power": ("Most power sold", "9000", (0, 65535, "W")),
     "slots": ("Time of use", "On", OFF_ON),
     "slots_days": ("Days of time of use", "12345", "days"),
     **{f"slot{n + 1}_{key}": value for n in range(6) for key, value in {

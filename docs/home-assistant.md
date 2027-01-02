@@ -268,7 +268,7 @@ For a three-phase 48 V hybrid. They need the same switch, and appear and disappe
 | Entity | Values |
 |---|---|
 | Work mode | `Export first`, `Zero export to load`, `Zero export to CT` |
-| Most power sold | 0 to 24000 W |
+| Most power sold | 0 to 65535 W |
 | Sells spare solar power, Time of use, Peak shaving from the grid / from the generator | on, off |
 | Grid limit, Generator limit (peak shaving) | W |
 | Days of time of use | weekdays, Monday is 1: `12345` |

@@ -1,5 +1,7 @@
 #include "field_value.h"
 
+#include "decode.h"
+
 #include <math.h>
 
 namespace inverter {
@@ -10,6 +12,8 @@ namespace {
 constexpr uint8_t MayBeMissing = 4;
 // The points of a curve, after the field that switches it on
 constexpr uint8_t PartOfPrevious = 8;
+// In TermRule::flags: a power of a small inverter whose two words are read one after the other, see joinPower()
+constexpr uint8_t ReadApart = 8;
 // And above the flags of a TermRule: the solar input whose part this is, or 0
 uint8_t solarInputOf(const Term& term) { return ruleOf(term).flags >> 4; }
 
@@ -74,7 +78,7 @@ bool readTerm(const Field& field, const Term& term, const RegisterStore& registe
 		return true;
 	if(!combine(field, term, registers, raw))
 		return false;
-	value = withSign(raw, term);
+	value = ruleOf(term).flags & ReadApart ? joinPower(static_cast<uint16_t>(raw >> 16), static_cast<uint16_t>(raw)) : withSign(raw, term);
 	if(!within(ruleOf(term).range, value))
 		return false;
 	if(!(ruleOf(term).flags & TermRule::Signed) && ruleOf(term).mask != 0xFFFF)

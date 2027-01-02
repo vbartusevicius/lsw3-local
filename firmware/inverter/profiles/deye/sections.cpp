@@ -38,7 +38,7 @@ constexpr const char* AboutSources[] = { "Use the battery", "Charge from the gri
 constexpr Setting Settings[] = {
 	{ ModeSetting, "Work mode", Setting::Kind::Choice, WorkMode, 0, 16, 0, 2, "", WorkModes, AboutWorkModes },
 	{ "sell_solar", "Sells spare solar power", Setting::Kind::Choice, SellsSolar, 0, 16, 0, 1, "", NoYes },
-	{ "sell_power", "Most power sold", Setting::Kind::Number, MostSold, 0, 16, 0, 24000, "W", nullptr },
+	{ "sell_power", "Most power sold", Setting::Kind::Number, MostSold, 0, 16, 0, 65535, "W", nullptr },
 	{ "slots", "Time of use", Setting::Kind::Choice, TimeOfUse, 0, 1, 0, 1, "", OffOn },
 	{ "slots_days", "Days of time of use", Setting::Kind::Days, TimeOfUse, 1, 7, 1, 0x7F, "", nullptr },
 	SLOT(1), SLOT(2), SLOT(3), SLOT(4), SLOT(5), SLOT(6),

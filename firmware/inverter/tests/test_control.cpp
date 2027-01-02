@@ -2397,9 +2397,10 @@ static void settingsOfADeyeAreChanged()
 	CHECK(change("slot1_source", "Grid, generator") && inverter.registers[172] == 0x0023);
 	CHECK(change("grid_shaving", "On") && inverter.registers[178] == 0xAABA);
 	CHECK(change("slot2_time", "05:30") && inverter.registers[149] == 530);
+	CHECK(change("sell_power", "65535") && inverter.registers[143] == 65535 && change("sell_power", "9000"));	// above what the display offers
 	const size_t before = bench.writes();
 	const struct { const char* key; const char* value; } wrong[] = {
-		{ "inverter_mode", "Passive" }, { "inverter_mode", "" }, { "inverter_mode", "1" }, { "sell_power", "24001" }, { "sell_power", "-1" }, { "sell_power", "65537" },
+		{ "inverter_mode", "Passive" }, { "inverter_mode", "" }, { "inverter_mode", "1" }, { "sell_power", "65536" }, { "sell_power", "-1" }, { "sell_power", "65537" },
 		{ "sell_power", "" }, { "slot1_time", "24:00" }, { "slot1_time", "5:00" }, { "slot1_time", "05:01" }, { "slot1_time", "05:60" }, { "slot1_time", "05:0:" },
 		{ "slots_days", "" }, { "slots_days", "18" }, { "slots_days", "11" }, { "slots_days", "21" }, { "slot1_charge", "101" }, { "slot7_charge", "50" }, { "", "1" },
 	};

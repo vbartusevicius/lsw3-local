@@ -9,6 +9,9 @@ using Decoder = bool (*)(const RegisterStore& registers, Register source, int32_
 
 bool unsigned16(const RegisterStore& registers, Register source, int32_t& value);
 bool signed16(const RegisterStore& registers, Register source, int32_t& value);
+// A power whose two words are read one after the other. If its sign changed in between, they do not belong together and are
+// 65,536 off: then the low word is the whole number.
+int32_t joinPower(uint16_t high, uint16_t low);
 bool unsigned32HighFirst(const RegisterStore& registers, Register source, int32_t& value);
 bool unsigned32LowFirst(const RegisterStore& registers, Register source, int32_t& value);
 

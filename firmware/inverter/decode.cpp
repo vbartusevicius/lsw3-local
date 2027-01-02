@@ -31,6 +31,15 @@ bool unsigned16(const RegisterStore& registers, Register source, int32_t& value)
 	return true;
 }
 
+int32_t joinPower(uint16_t high, uint16_t low)
+{
+	// shortcut: a real power between this and 65,536 would be taken for a wrong one. Raise it for an inverter that gets there
+	constexpr int32_t Most = 50000;
+	const int32_t value = static_cast<int32_t>(static_cast<uint32_t>(high) << 16 | low);
+	const bool isSignOnly = high == 0 || high == 0xFFFF;
+	return isSignOnly && (value > Most || value < -Most) ? static_cast<int16_t>(low) : value;
+}
+
 bool signed16(const RegisterStore& registers, Register source, int32_t& value)
 {
 	uint16_t raw;

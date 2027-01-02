@@ -5,7 +5,7 @@
 
 Every item with registers becomes a read-only value, including the ones Home Assistant would let you change.
 """
-import json, re, subprocess, sys
+import collections, json, re, subprocess, sys
 from pathlib import Path
 
 import yaml
@@ -18,7 +18,10 @@ MERGED = {"sofar_g3hyd": "sofar_g3"}
 # ha-solarman reads these as hour * 100 + minute. A real inverter had 0x1700 for 23:00.
 HOUR_IN_HIGH_BYTE = {"sofar_g3hyd"}
 FORMATS = {5: "Ascii", 6: "HexList", 7: "Version", 8: "DateTime", 9: "Time", 10: "RawList"}
-SIGNED, MAGNITUDE, BIT = 1, 2, 4
+SIGNED, MAGNITUDE, BIT, READ_APART = 1, 2, 4, 8
+# File and variant of inverters whose powers stay below 50 kW, but have their high words far from the low ones. In a larger one, a
+# real power would look like two words that do not belong together.
+SMALL_WITH_FAR_WORDS = {("deye_p3", 0)}
 INPUT_SHIFT = 4  # above those: the solar input that a part of a sum belongs to
 NEVER_NEGATIVE, INVERTED, MAY_BE_MISSING, PART_OF_PREVIOUS = 1, 2, 4, 8
 NO_BIT = 0xFFFF
@@ -45,6 +48,19 @@ def with_words(item):
     if "bit" in value:
         on, off, mask = 1 << value["bit"], 0, {"mask": 1 << value["bit"]}
     return {**item, **mask, "lookup": [{"key": off, "value": "Off"}, {"key": on, "value": "On"}]}
+
+
+def are_far(words):
+    return len(words) == 2 and abs(words[1] - words[0]) != 1
+
+
+def never_zero(item):
+    return item.get("class") == "power_factor" and item.get("rule") == 1
+
+
+def own_name(item, called):
+    """A setting that is called like a measured value, such as the limit "PV Power", goes by its other name."""
+    return item["alt"] if item.get("platform") == "number" and item.get("alt") and called[slug(item["name"])] > 1 else item["name"]
 
 
 def slug(name):
@@ -145,11 +161,17 @@ class Generator:
         low, high = at(rule.get("min"), variant), at(rule.get("max"), variant)
         return self.limits.add((None if low is None else float(low), None if high is None else float(high)))
 
+    @staticmethod
+    def validation(item):
+        """An inverter that does not measure its power factor says 0."""
+        rule = item.get("validation") or {}
+        return {**rule, "min": 0.001} if never_zero(item) and not rule.get("min") else rule
+
     def field(self, item, default, code, digits, variant):
         rule = item["rule"]
         terms = [t + (0, 0) for t in self.build_terms(item, variant, rule in (2, 4))]
         terms[0] = terms[0][:-2] + (self.limit(None if item.get("sensors") else item.get("range"), variant),
-                                    self.limit(item.get("validation"), variant))
+                                    self.limit(self.validation(item), variant))
         form, choices = FORMATS.get(rule, "Number"), (0, 0, False)
         if item.get("lookup") and rule in (1, 3):
             choices = self.build_choices(item)
@@ -194,7 +216,9 @@ class Generator:
         count = max([len(l) for l in lists], default=1)
         fields, names, needed = [], set(), [set() for _ in range(count)]
         added = [set() for _ in range(count)]
+        called = collections.Counter(slug(i["name"]) for i, _ in items)
         for n, (item, source) in enumerate(items):
+            item = {**item, "name": own_name(item, called)}
             field = self.describe(name, item, source, count, needed if n < theirs else added)
             if not field:
                 continue
@@ -239,13 +263,19 @@ class Generator:
             except ValueError as reason:
                 self.skipped.append(f"{name}: {item['name']} ({reason})")
                 return None
-            terms.append(built.pop("terms"))
+            terms.append([self.mark_far_words(t, name, variant) for t in built.pop("terms")])
             field = field or built
             if built != field:
                 self.skipped.append(f"{name}: {item['name']} (variants differ in more than registers and scale)")
                 return None
             needed[variant] |= {(code, r) for r in registers}
         return field and {**field, "terms": terms}
+
+    def mark_far_words(self, term, name, variant):
+        first, count, operation, scale, flags, *rest = term
+        words = self.registers.rows[first:first + count]
+        far = (name, variant) in SMALL_WITH_FAR_WORDS and are_far(words) and flags & SIGNED
+        return (first, count, operation, scale, flags | (READ_APART if far else 0), *rest)
 
     @staticmethod
     def kind(f):

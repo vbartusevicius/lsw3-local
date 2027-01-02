@@ -79,7 +79,8 @@ you see the progress in %. If it stands still for up to 3 minutes, the program i
 | `http://LOGGER/inverter_all` | everything else the inverter tells, and the list of supported models |
 | `http://LOGGER/inverter` | the common values as JSON; more for programs in [Interfaces](interfaces.md) |
 
-- Battery power is positive while charging. Grid power is positive while **exporting**.
+- Battery power is positive while charging. Grid power is positive while **exporting**. That is the same for every inverter; the details keep the inverter's own signs, and a Deye
+  counts both the other way round.
 - The inverter is recognised about 20 seconds after start, or up to 2 minutes if it uses an unusual serial speed: the logger tries six by itself.
   If it is not, choose the model on `/inverter_all`, or on the overview
   page under **Logger**, **Inverter model**, **Change**. The choice is kept after a restart, also when nothing answers. **Recognise it automatically** goes back.

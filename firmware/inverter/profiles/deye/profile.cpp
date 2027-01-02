@@ -110,21 +110,20 @@ bool withNext(const RegisterStore& registers, Register source, int32_t& value)
 }
 
 // Protocol 1.04 added the high words of the powers, far from the low ones. Before that, the low word is the whole number.
-template <uint16_t High>
-bool power32(const RegisterStore& registers, Register source, int32_t& value)
+bool powerWithHigh(const RegisterStore& registers, Register source, uint16_t highAddress, int32_t& value)
 {
 	constexpr uint16_t FirstWithHighWords = 0x0104;
-	// shortcut: 48 V inverters stay far below this, raise it for a family that does not
-	constexpr int32_t MostWatts = 50000;
 	uint16_t protocol, high, low;
-	if(!registers.get(holding(Protocol), protocol) || protocol < FirstWithHighWords || !registers.get(holding(High), high))
+	if(!registers.get(holding(Protocol), protocol) || protocol < FirstWithHighWords || !registers.get(holding(highAddress), high))
 		return signed16(registers, source, value);
 	if(!registers.get(source, low))
 		return false;
-	value = static_cast<int32_t>(static_cast<uint32_t>(high) << 16 | low);
-	// The words are read one after the other. If the sign changed in between, they do not belong together and are 65,536 off.
-	return (value >= -MostWatts && value <= MostWatts) || signed16(registers, source, value);
+	value = joinPower(high, low);
+	return true;
 }
+
+template <uint16_t High>
+bool power32(const RegisterStore& registers, Register source, int32_t& value) { return powerWithHigh(registers, source, High, value); }
 
 // Deye counts discharging and importing as positive, so those get a negative factor
 constexpr Sensor Sensors[] = {

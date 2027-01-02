@@ -195,7 +195,7 @@ const behaviours = {
     let asked = 0;
     page.on('request', r => { asked += r.url().endsWith('/solar.json'); });
     await page.waitForTimeout(7000);
-    expect(asked >= 2 && asked <= 4 && posts.length === 1, 'follows it', asked);
+    expect(asked >= 5 && asked <= 7 && posts.length === 1, 'follows it', asked);
   }],
 
   network: ['day', async (page, posts) => {	// what other apps may do

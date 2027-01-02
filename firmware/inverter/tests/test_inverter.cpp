@@ -243,6 +243,8 @@ static void readsDeyePowerBeyond16Bits()
 	Bench oldBench(old);
 	oldBench.run(60000);
 	CHECK(oldBench.has("\"grid_power\":700,"));
+	CHECK(joinPower(0, 50000) == 50000 && joinPower(0, 50001) == 50001 - 65536 && joinPower(0xFFFF, 15536) == -50000 && joinPower(0xFFFF, 15535) == 15535);
+	CHECK(joinPower(1, 4464) == 70000 && joinPower(0xFFFE, 61072) == -70000);
 
 	SimulatedInverter refuses = deye();
 	refuses.set(653, { 420 });
@@ -482,6 +484,11 @@ static void readsOurOwnDeyeValues()
 	inverter.set(589, { 64 });
 	inverter.set(593, { 5310, 250, static_cast<uint16_t>(-1300 & 0xFFFF), 1180 });
 	inverter.set(710, { static_cast<uint16_t>(-12 & 0xFFFF) });
+	// The sign of CT 2 changed between the reads of its two words, and the power factor is not measured
+	inverter.set(605, { static_cast<uint16_t>(-536 & 0xFFFF) });
+	inverter.set(701, { 0 });
+	inverter.set(621, { 0 });
+	inverter.set(340, { 20000 });
 	Bench bench(inverter);
 	bench.run(200000);
 	const struct { const char* name; const char* value; } expected[] = {
@@ -490,6 +497,7 @@ static void readsOurOwnDeyeValues()
 		{ "Overvoltage Trip 1", "253" }, { "Total Grid-side Energy", "6553.7" }, { "Battery Input 2 SOC", "64" },
 		{ "Battery Input 2 Voltage", "53.1" }, { "Battery Input 2 Current", "2.5" }, { "Battery Input 2 Power", "-1300" },
 		{ "Battery Input 2 Temperature", "18" }, { "Grid L1 Reactive Power", "-120" },
+		{ "Internal CT2 Power", "-536" }, { "Grid Power Factor", "unknown" }, { "Max Solar Power", "20000" }, { "PV Power", "1750" },
 	};
 	for(const auto& value : expected)
 	{
@@ -535,6 +543,14 @@ static void readsOurOwnDeyeValues()
 			printf("%s is %s\n", value.name, found.c_str());
 		CHECK(found == value.value);
 	}
+	// A large one really has such a power, so nothing is corrected
+	SimulatedInverter large = deye();
+	large.set(0, { 0x0600 });
+	large.set(605, { 60000 });
+	large.set(701, { 0 });
+	Bench eighty(large);
+	eighty.run(200000);
+	CHECK(eighty.has("\"profile\":\"deye-3p-hv\"") && detail(eighty.monitor, "Internal CT2 Power") == "60000");
 	SimulatedInverter single = deye();
 	Bench one(single);
 	one.run(200000);

@@ -76,7 +76,7 @@ Rules that keep it that way:
 - **Common values** (44 for Sofar G3): the same names, units and signs for every inverter that has them, checked every 5 to
   30 seconds. Today these are **Sofar G3 and the Deye three-phase 48 V hybrid**; all others have details only.
 - **Details**: everything else in the inverter's table, including its settings. Names and signs follow
-  ha-solarman. In Home Assistant they are marked "diagnostic".
+  ha-solarman. A power whose two words are read one after the other is put right when its sign changed in between. In Home Assistant they are marked "diagnostic".
 
 Details of a second battery or an extra solar input appear once they show anything other than zero. The points of a grid curve or of the
 wind table are settings, not measurements: they appear only while that function is on (`part_of_previous` in `tools/own_definitions/`).

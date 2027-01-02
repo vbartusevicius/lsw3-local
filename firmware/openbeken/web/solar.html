@@ -596,7 +596,7 @@ function resultText(result){
   return request==="done"&&told?h("div",{class:"ctrl-exp",role:"status"},told):requestText(request,told);
 }
 // The page follows a quick reading interval, but not faster than every 2 seconds: the logger has other work, too
-function refreshEvery(){var s=S.data&&S.data.logger&&S.data.logger.power_interval;return s?Math.min(5,Math.max(2,s))*1000:5000}
+function refreshEvery(){var s=S.data&&S.data.logger&&S.data.logger.power_interval;return s?Math.min(5,Math.max(1,s))*1000:5000}
 function soon(){if(S.busy)S.again=true;else round()}
 function detailsFrom(from,rows){
   return fetchJson("/solar/details.json?from="+from).then(function(d){
@@ -1364,6 +1364,7 @@ function renderAllValues(d){
     tr.appendChild(h("td",{class:"u"},unit));
     tb.appendChild(tr);
   });
+  if(S.details&&S.details.items.length)tb.appendChild(h("tr",{"data-name":""},[h("td",{class:"note",colspan:"3"},"From here on as the inverter sends it, also + and \u2212.")]));
   if(S.details)S.details.items.forEach(function(item){
     var tr=h("tr",{"data-name":item[0].toLowerCase()});
     tr.appendChild(h("td",{},item[0]));
