@@ -292,3 +292,5 @@
 - **Installed `2027.01.02.1624` on the opened logger**, over the web from `1524`, on the real inverter: the minified page and the smaller library. Inverter back 17 s after the start, settings
   the same. After 6 minutes: no restart, 419 answers and 7 failures, all 7 in the first 17 s, 105460 bytes of memory free, nothing written. The page was opened in a browser there, without an error. The fixes for a Deye in
   this version are only tested in simulation. Not tried: a reading interval of 1 s with the page that now follows it.
+- **Installed `2027.01.02.1749` on the opened logger**, over the web from `1624`, on the real inverter. Inverter back 19 s after the start, settings the same. After 6 minutes: no restart, 398 answers and
+  7 failures, all 7 in the first 19 s, 105460 bytes of memory free, nothing written. The model list has 35 entries instead of 40. Not tried: the reset with the button.
