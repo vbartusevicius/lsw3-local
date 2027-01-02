@@ -26,7 +26,8 @@ public:
 
 	// What the logger writes by itself has a limit. What the owner asks for has none: how much wear it is worth is theirs to decide.
 	// The same order again counts as the logger's: an automation may repeat it without end.
-	enum class Cause : uint8_t { Owner, Logger };
+	// Ending a top-up counts, but must not wait: until then the battery is charged from the grid.
+	enum class Cause : uint8_t { Owner, Logger, Ending };
 
 	// Where the orders come from that are given next. Only for the record
 	void setOrigin(Origin by) { ordering = by; }

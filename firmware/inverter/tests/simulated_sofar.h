@@ -5,6 +5,7 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <map>
@@ -57,11 +58,13 @@ public:
 	bool isDeye = false;			// it takes other writes
 	// How it treats writes
 	bool refuseAll = false;
-	std::map<int, uint16_t> most;	// it takes more for a register, but keeps this
+	std::map<int, uint16_t> most, least;	// it takes more or less for a register, but keeps this
 	int refuseNext = 0;				// so many
+	std::set<int> refusedWrites;	// always, by their first register
 	uint8_t refusal = 2;			// the exception it gives
 	bool refuseWindows = false;		// takes only a fixed power, lowest = highest
 	int loseReplies = 0, loseRequests = 0, answerLate = 0;
+	int wrongReads = 0;				// of more than two registers: all 0
 	Millis lateness = 0;
 	Millis mirrorDelay = 0;			// until the registers show what was written
 	uint16_t saveResult = 0;		// what it says after a rule: 0 = saved
@@ -126,9 +129,20 @@ public:
 		if(!on || openBaud != 115200)
 			return;
 		if(request[1] != 0x10)
-			line.push_back({ elapsed, answerRead(request) });
+		{
+			Bytes reply = answerRead(request);
+			if(request[5] > 2 && wrongReads && wrongReads--)
+				reply = withZeros(reply);
+			line.push_back({ elapsed, reply });
+		}
 		else
 			takeWrite(request);
+	}
+	static Bytes withZeros(const Bytes& reply)
+	{
+		Bytes wrong(reply.size() - 2);
+		std::copy_n(reply.begin(), 3, wrong.begin());
+		return withCrc(wrong);
 	}
 	// The answer to a write, which is empty when none is sent
 	Bytes answerWrite(const Bytes& request)
@@ -145,7 +159,7 @@ public:
 		for(size_t i = 0; i < count; i++)
 			record.values.push_back(static_cast<uint16_t>(request[7 + 2 * i] << 8 | request[8 + 2 * i]));
 		const bool known = inventedWrites.count({ start, count }) ? true : isDeye ? count == 1 && start >= 60 && start < 500 : allowed.count({ start, count }) != 0;
-		const bool refuse = !known || refuseAll || (refuseNext && refuseNext--) || (refuseWindows && start == 0x1187 && record.lowest() != record.highest());
+		const bool refuse = !known || refuseAll || refusedWrites.count(start) || (refuseNext && refuseNext--) || (refuseWindows && start == 0x1187 && record.lowest() != record.highest());
 		if(!refuse && !(loseRequests && loseRequests--))
 		{
 			record.carriedOut = true;
@@ -218,9 +232,10 @@ private:
 		if(record.start != 0x1187)
 		{
 			set(record.start, record.values);
-			for(const auto& limit : most)
-				if(registers[limit.first] > limit.second)
-					registers[limit.first] = limit.second;
+			if(most.count(record.start) && registers[record.start] > most[record.start])
+				registers[record.start] = most[record.start];
+			if(least.count(record.start) && registers[record.start] < least[record.start])
+				registers[record.start] = least[record.start];
 			return;
 		}
 		lowest = record.lowest();

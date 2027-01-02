@@ -467,7 +467,7 @@ static void savedBeforeChanged()
 	run(60);
 	fileSystemFails = false;
 	CHECK(command("battery_mode battery_saver"));
-	for(int second = 0; second < 120; second++)
+	for(int second = 0; second < 180; second++)
 	{
 		run(1);
 		CHECK(simulated.writes.empty() || files["/before.cfg"].find(" 3 0 20 1500 ") != std::string::npos);

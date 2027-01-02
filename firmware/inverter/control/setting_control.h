@@ -19,6 +19,8 @@ public:
 
 	ChangeResult result() const { return last; }
 	bool isIdle() const { return phase == Phase::Idle; }
+	// The inverter itself said that it took the last one. Otherwise only the registers tell
+	bool isConfirmed() const { return wasConfirmed; }
 
 	// Every register is read again within 30 seconds, and forgotten after three lost answers. What is still known after
 	// this time was therefore read after the write.
@@ -83,6 +85,7 @@ private:
 	Origin orderedFrom = Origin::Logger;
 	bool repeated = false;	// the same order as the last one: something may send it all the time
 	bool retried = false;
+	bool wasConfirmed = false;
 	uint8_t refusals = 0;
 	bool unsure = false;	// a write had no answer, and the registers may be older than it
 	bool wasOffline = false;

@@ -62,6 +62,8 @@ const char* describe(ControlReport::Reason reason)
 			return "The settings from before battery saver are damaged, or of another inverter or version. Set them by hand, then send forget_before yes";
 		case ControlReport::Reason::NotStored: return "The logger has to store the inverter's settings first";
 		case ControlReport::Reason::StillChanged: return "What battery saver changed stays. To get your settings back, turn control on with the mode monitor";
+		case ControlReport::Reason::ChangedMeanwhile:
+			return "Some settings were changed while the logger did not control the inverter. Keep those and bring back only the rest (forget_before yes), or bring back all from before battery saver (mode monitor)?";
 	}
 	return "";
 }

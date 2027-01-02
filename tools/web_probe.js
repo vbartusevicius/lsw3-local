@@ -369,6 +369,24 @@ const behaviours = {
     expect(values(posts) === 'control=on slot2_time=05:30 slot2_charge=35 slot6_source=Grid slot6_charge=50 slot6_power=1000 slots_days=123456 gen_shaving=On inverter_mode=Export first', 'sent', values(posts));
   }],
 
+  'saver-asks': ['deye-saver-changed', async (page, posts) => {	// what to do with settings that were changed while the logger did not look
+    await openAll(page);
+    expect((await page.textContent('#ctrl-top')).includes('Some settings were changed'), 'question');
+    expect(!(await button(page, 'Start again').count()), 'start again');
+    await page.evaluate(() => scrollTo(0, 0));
+    for (const [check, what] of await page.evaluate(layoutProblems)) fail(check, what);
+    await page.screenshot({ path: `${out}/saver-asks.png`, fullPage: true });
+    await button(page, 'Keep the changed ones').click();
+    await page.locator('#fact-strategy').getByText('Keeping the charge').waitFor({ timeout: 15000 });
+    expect(values(posts) === 'forget_before=yes', 'keep', values(posts));
+  }],
+  'saver-brings-back': ['deye-saver-changed', async (page, posts) => {
+    await openAll(page);
+    await button(page, 'Bring back all').click();
+    await page.locator('#ctrl-top').getByText('Watching only').waitFor({ timeout: 15000 });
+    expect(values(posts) === 'battery_mode=monitor', 'sent', values(posts));
+  }],
+
   'saver-without-window': ['deye-saver', async (page, posts) => {	// battery modes and fields as the profile offers them, and its own settings next to them
     const shown = selector => page.locator(selector).evaluateAll(all => all.filter(e => e.checkVisibility()).map(e => e.textContent));
     await openAll(page);

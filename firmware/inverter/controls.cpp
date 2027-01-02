@@ -42,7 +42,7 @@ bool Controls::execute(const char* key, const char* value, Origin by)
 	const bool isRepeated = settings == before && report().condition != ControlReport::Condition::Stopped;
 	battery.apply(settings);
 	if(!isRepeated)
-		states.ordered();
+		states.ordered(!strcmp(key, "battery_mode") && settings.mode == BatteryMode::Monitor);
 	if(!settings.enabled)
 	{
 		sofar.cancel();

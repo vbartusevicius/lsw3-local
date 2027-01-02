@@ -23,7 +23,7 @@ bool WriteTurn::submit(Writer who, const ControlWrite& order, Cause cause, Origi
 		return false;
 	waiting = true;
 	all.count(now);
-	if(cause == Cause::Logger)
+	if(cause != Cause::Owner)
 		own.count(now);
 	return true;
 }

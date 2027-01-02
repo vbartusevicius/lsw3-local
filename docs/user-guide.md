@@ -218,3 +218,6 @@ The battery's own section names the mode that decides over it, and leads to that
 | Changes by this logger, under Logger | orders sent since the logger started. Yours have no limit, but each wears the inverter's memory (EEPROM) a little. What the logger sends by itself stops at 20 in an hour, or 200 in a day |
 
 When the battery saver is set to top up, a bracket above the battery bar shows the two levels.
+
+**Battery saver on an inverter other than a Sofar** is being prepared; no inverter offers it yet. It will change the inverter's own settings, which stay if the logger breaks:
+[write them down before you turn it on](battery-control.md#battery-saver-without-a-window).

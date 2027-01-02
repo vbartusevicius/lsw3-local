@@ -120,7 +120,7 @@ a slow connection fewer: live values go first. Each snapshot is one message like
 | `storage_modes` | the modes of a Sofar G3 itself that `storage_mode` can be set to. Left out for others |
 | `reading_interval` | seconds between two readings of power |
 | `condition`, `text` | `off`, `monitoring`, `waiting`, `not_supported`, `not_recognised`, `not_passive`, `active`, `bringing_back` or `stopped`; and the same in words |
-| `reason` | why it stopped: `refused`, `no_answer`, `too_many_writes`. Without a window also `setting_refused`, `setting_not_seen`, `cannot_bring_back`, `limits_do_not_fit`, `record_unusable`, why it waits: `not_stored`, `too_many_writes`, and `still_changed` while control is off |
+| `reason` | why it stopped: `refused`, `no_answer`, `too_many_writes`. Without a window also `setting_refused`, `setting_not_seen`, `cannot_bring_back`, `limits_do_not_fit`, `record_unusable`, `changed_meanwhile`, why it waits: `not_stored`, `too_many_writes`, and `still_changed` while control is off |
 | `strategy` | battery saver only: `window`, `loop` or `topup`; without a window `hold` or `topup` |
 | `taken_over` | `true` when another program changed the battery, so the logger only watches. Left out otherwise |
 | `lowest`, `highest` | the battery window in W |
@@ -149,7 +149,7 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `export_limit` | 0 to 20000 W in steps of 100. Also turns the limit on | writes at once |
 | `export_limit_on` | `on`, `off`. `on` is refused while the limit is 0 W | writes at once |
 | `reading_interval` | 1, 2, 5 or 10 seconds, for every inverter. The [same setting](user-guide.md#reading-interval) as on the page; nothing is written to the inverter | 5 |
-| `forget_before` | `yes` gives up a record of [battery saver without a window](battery-control.md#battery-saver-without-a-window) that cannot be used. Refused while it can be | |
+| `forget_before` | `yes` gives up a record of [battery saver without a window](battery-control.md#battery-saver-without-a-window) that cannot be used, or, when the reason is `changed_meanwhile`, keeps what was changed and brings back the rest. Refused otherwise | |
 
 ### Settings of the inverter
 For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` to `export_limit_on` do nothing there, and the `condition` of battery control stays `not_supported`, and these do nothing on a Sofar. **Not tried on a real inverter.**

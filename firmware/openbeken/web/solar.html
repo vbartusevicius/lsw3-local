@@ -1732,7 +1732,7 @@ function renderOwnModes(c,asked,draft){
 }
 function renderBatteryMode(c,asked,draft){
   var on=c.enabled,limits=windowText(c),locked=lockedKey(c,asked);
-  redraw("ctrl-top",[on,c.condition,c.taken_over,c.text,limits,asked==="passive",locked],function(){return on?controlTop(c,asked):readOnly("bat-mode",c)});
+  redraw("ctrl-top",[on,c.condition,c.reason,c.taken_over,c.text,limits,asked==="passive",locked],function(){return on?controlTop(c,asked):readOnly("bat-mode",c)});
   if(on){
     redraw("ctrl-facts",[c.strategy,c.passive_timeout_s,c.timeout_action],function(){return controlFacts(c)});
     redraw("ctrl-modes",c.modes,function(){return controlModes(c)});
@@ -1785,7 +1785,9 @@ function controlTop(c,asked){
   return[h("div",{class:"ctrl-row"},[
       h("div",{class:"ctrl-status"+(warn?" warn":"")},[icon(warn?"warn":cond==="active"?"check":"dot",16),h("span",{},controlText(c))]),
       cond==="not_passive"&&S.ownModes?button("Switch to passive mode",function(){ask("passive","bat-mode")}):null,
-      cond==="stopped"?button("Start again",function(){S.controlFrom="bat-mode";ctrlSend([["battery_mode",S.control.mode]])}):null]),
+      c.reason==="changed_meanwhile"?button("Keep the changed ones",function(){S.controlFrom="bat-mode";ctrlSend([["forget_before","yes"]])}):null,
+      c.reason==="changed_meanwhile"?button("Bring back all",function(){S.controlFrom="bat-mode";ctrlSend([["battery_mode","monitor"]])})
+        :cond==="stopped"?button("Start again",function(){S.controlFrom="bat-mode";ctrlSend([["battery_mode",S.control.mode]])}):null]),
     asked==="passive"&&cond==="not_passive"?confirmBox("Switch the inverter to passive mode so the logger can control the battery.","Switch to passive",[["storage_mode","passive"]]):null];
 }
 // How the inverter is kept to it: who follows the sun, how long an order lasts, and what that costs in writes

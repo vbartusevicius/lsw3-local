@@ -24,7 +24,7 @@ struct ControlReport
 	{
 		None, Refused, NoAnswer, TooManyWrites,
 		// Of the inverters with BatteryStates
-		SettingRefused, SettingNotSeen, CannotBringBack, LimitsDoNotFit, RecordUnusable, NotStored, StillChanged,
+		SettingRefused, SettingNotSeen, CannotBringBack, LimitsDoNotFit, RecordUnusable, NotStored, StillChanged, ChangedMeanwhile,
 	};
 
 	Condition condition;

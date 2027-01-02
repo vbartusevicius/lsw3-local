@@ -122,6 +122,7 @@ class ReserveStates final : public BatteryStates
 public:
 	constexpr ReserveStates() {}
 	Span<const char* const> keys() const override { return Keys; }
+	size_t sources() const override { return 1; }
 	int32_t value(State state, size_t index, int32_t, const SaverLimits& limits) const override
 	{
 		const bool isToppingUp = state == State::TopUp;
@@ -179,5 +180,120 @@ constexpr Sensor ReserveBrand::Sensors[];
 constexpr const char* ReserveBrand::OffOn[];
 constexpr Setting ReserveBrand::Settings[];
 constexpr ReserveStates ReserveBrand::States;
+
+// Another one, with as much to change as a schedule of six slots needs: how far each charges, and whether from the grid. All in one read
+class SlotStates final : public BatteryStates
+{
+public:
+	constexpr SlotStates() {}
+	Span<const char* const> keys() const override { return Keys; }
+	size_t sources() const override { return 6; }
+	int32_t value(State state, size_t index, int32_t, const SaverLimits& limits) const override
+	{
+		const bool isToppingUp = state == State::TopUp;
+		return index < sources() ? isToppingUp : isToppingUp ? limits.target : 100;
+	}
+
+private:
+	static constexpr const char* Keys[] = { "grid1", "grid2", "grid3", "grid4", "grid5", "grid6", "charge1", "charge2", "charge3", "charge4", "charge5", "charge6" };
+};
+
+class SlotBrand final : public Profile
+{
+public:
+	const char* id() const override { return "slots"; }
+	const char* name() const override { return "Slots 5000"; }
+	Span<RegisterRange> fingerprint() const override { return Fingerprint; }
+	bool recognise(const RegisterStore& registers, Identity& identity) const override
+	{
+		uint16_t mark;
+		strcpy(identity.serial, "SLOTS1");
+		return registers.get(holding(Mark), mark) && mark == 0xACE1;
+	}
+	Span<Block> blocks() const override { return Blocks; }
+	Span<Sensor> sensors() const override { return Sensors; }
+	void readStatus(const RegisterStore&, Status& status) const override { status.state = "Running"; }
+	Span<Setting> settings() const override { return Settings; }
+	const BatteryStates* batteryStates() const override { return &States; }
+
+	static constexpr uint16_t Mark = 0x4000, Charge = 0x4001, Levels = 0x4010, Sources = 0x4016, Slots = 6;
+
+private:
+	static constexpr Setting level(const char* key, uint16_t slot) { return { key, key, Setting::Kind::Number, static_cast<uint16_t>(Levels + slot), 0, 16, 0, 100, "%", nullptr }; }
+	static constexpr Setting source(const char* key, uint16_t slot) { return { key, key, Setting::Kind::Choice, static_cast<uint16_t>(Sources + slot), 0, 1, 0, 1, "", OffOn }; }
+	static constexpr RegisterRange Fingerprint[] = { { FunctionCode::ReadHolding, Mark, 1 } };
+	static constexpr Block Blocks[] = {
+		{ { FunctionCode::ReadHolding, Charge, 1 }, Period::Fast, 0 },
+		{ { FunctionCode::ReadHolding, Levels, 2 * Slots }, Period::Slow, 0 },
+	};
+	static constexpr Sensor Sensors[] = { { Metric::BatteryCharge, holding(Charge), unsigned16, 1, 0 } };
+	static constexpr const char* OffOn[] = { "Off", "On" };
+	static const Setting Settings[2 * Slots];
+	static constexpr SlotStates States{};
+};
+
+constexpr const char* SlotStates::Keys[];
+constexpr uint16_t SlotBrand::Mark, SlotBrand::Charge, SlotBrand::Levels, SlotBrand::Sources, SlotBrand::Slots;
+constexpr RegisterRange SlotBrand::Fingerprint[];
+constexpr Block SlotBrand::Blocks[];
+constexpr Sensor SlotBrand::Sensors[];
+constexpr const char* SlotBrand::OffOn[];
+const Setting SlotBrand::Settings[] = {
+	source("grid1", 0), source("grid2", 1), source("grid3", 2), source("grid4", 3), source("grid5", 4), source("grid6", 5),
+	level("charge1", 0), level("charge2", 1), level("charge3", 2), level("charge4", 3), level("charge5", 4), level("charge6", 5),
+};
+constexpr SlotStates SlotBrand::States;
+
+// And one with as many settings as a record takes, which can be long numbers
+class WideStates final : public BatteryStates
+{
+public:
+	constexpr WideStates() {}
+	Span<const char* const> keys() const override { return Keys; }
+	size_t sources() const override { return 1; }
+	int32_t value(State, size_t index, int32_t, const SaverLimits&) const override { return index ? 100 : 0; }
+
+	static constexpr const char* Keys[] = { "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "w14", "w15" };
+};
+
+class WideBrand final : public Profile
+{
+public:
+	const char* id() const override { return "wide"; }
+	const char* name() const override { return "Wide 5000"; }
+	Span<RegisterRange> fingerprint() const override { return Fingerprint; }
+	bool recognise(const RegisterStore& registers, Identity& identity) const override
+	{
+		uint16_t mark;
+		strcpy(identity.serial, "WIDE1");
+		return registers.get(holding(Mark), mark) && mark == 0xACE1;
+	}
+	Span<Block> blocks() const override { return Blocks; }
+	Span<Sensor> sensors() const override { return Sensors; }
+	void readStatus(const RegisterStore&, Status& status) const override { status.state = "Running"; }
+	Span<Setting> settings() const override { return Settings; }
+	const BatteryStates* batteryStates() const override { return &States; }
+
+	static constexpr uint16_t Mark = 0x4000, Charge = 0x4001, First = 0x4010;
+
+private:
+	static constexpr Setting watts(uint16_t i) { return { WideStates::Keys[i], WideStates::Keys[i], Setting::Kind::Number, static_cast<uint16_t>(First + i), 0, 16, 0, 60000, "W", nullptr }; }
+	static constexpr RegisterRange Fingerprint[] = { { FunctionCode::ReadHolding, Mark, 1 } };
+	static constexpr Block Blocks[] = {
+		{ { FunctionCode::ReadHolding, Charge, 1 }, Period::Fast, 0 },
+		{ { FunctionCode::ReadHolding, First, BatteryStates::Most }, Period::Slow, 0 },
+	};
+	static constexpr Sensor Sensors[] = { { Metric::BatteryCharge, holding(Charge), unsigned16, 1, 0 } };
+	static const Setting Settings[BatteryStates::Most];
+	static constexpr WideStates States{};
+};
+
+constexpr const char* WideStates::Keys[];
+constexpr uint16_t WideBrand::Mark, WideBrand::Charge, WideBrand::First;
+constexpr RegisterRange WideBrand::Fingerprint[];
+constexpr Block WideBrand::Blocks[];
+constexpr Sensor WideBrand::Sensors[];
+const Setting WideBrand::Settings[] = { watts(0), watts(1), watts(2), watts(3), watts(4), watts(5), watts(6), watts(7), watts(8), watts(9), watts(10), watts(11), watts(12), watts(13), watts(14), watts(15) };
+constexpr WideStates WideBrand::States;
 
 }

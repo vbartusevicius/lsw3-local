@@ -77,12 +77,13 @@ bool SettingControl::request(const ControlWrite& order, WriteTurn::Cause cause, 
 		same = same && (i >= order.kept() || now[i] == order.value(i));
 		before[i] = now[i];
 	}
+	wasConfirmed = false;
 	if(same)
 	{
 		last = ChangeResult::Done;
 		return true;
 	}
-	repeated = order == wanted;
+	repeated = order == wanted && us != WriteTurn::Writer::Saver;	// which limits itself, and must be able to end what it began
 	wantedBy = cause;
 	orderedFrom = by;
 	wanted = order;
@@ -141,6 +142,8 @@ void SettingControl::queued(Millis now)
 {
 	if(!isAllowed())
 		finish(ChangeResult::Cancelled);
+	else if(us == WriteTurn::Writer::Saver && wantedBy == WriteTurn::Cause::Logger && !turn.budget().allowsAnother())	// or it would hold up what must not wait
+		finish(ChangeResult::Cancelled);
 	else if(repeated && !turn.budget().leavesRoom())	// the rest is for the battery, so that charging can always be ended
 		finish(retried ? ChangeResult::NoAnswer : ChangeResult::Cancelled);
 	else if(turn.submit(us, wanted, repeated ? WriteTurn::Cause::Logger : wantedBy, orderedFrom, now))
@@ -156,7 +159,8 @@ void SettingControl::sent(Millis now)
 		turn.giveBack(us);
 	since.start(now);
 	wasOffline = false;
-	if(result == WriteState::Confirmed)
+	wasConfirmed = result == WriteState::Confirmed;
+	if(wasConfirmed)
 	{
 		if(!hasToShow())
 			last = ChangeResult::Done;
@@ -234,7 +238,7 @@ bool InverterSettingControl::change(const char* key, const char* value, const in
 	strcpy(nextValue, value);
 	next = setting;
 	nextCause = cause;
-	nextOrigin = cause == WriteTurn::Cause::Logger ? Origin::Logger : origin();
+	nextOrigin = cause == WriteTurn::Cause::Owner ? origin() : Origin::Logger;
 	isConditional = expected;
 	expectedValue = expected ? *expected : 0;
 	latestKey = setting->key;

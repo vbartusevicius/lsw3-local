@@ -31,9 +31,9 @@ SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "control-off", "control-active-saver", "control-charge",
           "control-not-passive", "control-stopped", "control-refuse",
           "control-topup", "control-loop", "control-limited", "control-other-mode",
-          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources", "deye", "deye-saver"]
+          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources", "deye", "deye-saver", "deye-saver-changed"]
 # The second has battery saver without a window, as no real profile has it yet
-DEYES = ("deye", "deye-saver")
+DEYES = ("deye", "deye-saver", "deye-saver-changed")
 BATTERY_MODES = ("monitor", "auto", "battery_saver", "charge", "standby")
 
 STATE = {"scene": "day", "start": time.time(), "chosen": None, "access": "read", "pace": 5, "taken_over": False}
@@ -69,10 +69,13 @@ CONTROL_DEFAULTS = {
 }
 
 # What a scene changes: "state" are the settings, the rest goes into the answer
+TEXT_ASKS = ("Some settings were changed while the logger did not control the inverter."
+             " Keep those and bring back only the rest (forget_before yes), or bring back all from before battery saver (mode monitor)?")
 TEXT_OFF = "Off. A battery window written before stays in force"
 TEXT_MONITORING = "Monitoring only. Nothing is written. A battery window written before stays in force"
 SAVER = {"enabled": True, "mode": "battery_saver"}
 CONTROL_SCENES = {
+    "deye-saver-changed": {"state": SAVER},
     "control-off": {"state": {"enabled": False}},
     "control-active-saver": {"state": SAVER, "condition": "active", "text": "Active",
                              "strategy": "window", "lowest": 0, "highest": 20000, "writes": 1},
@@ -158,7 +161,7 @@ def open_scene(scene):
     MESSAGES.update(state="off", notable=[], reads=[])
     for kind, lines in CONTROL_SCENES.get(scene, {}).get("rules", {}).items():
         HIDDEN_RULES.update({(kind, line[0]): line for line in lines})
-    CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0)
+    CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0, asks=scene == "deye-saver-changed")
     CONTROL_STATE.update(CONTROL_SCENES.get(scene, {}).get("state", {}))
 
 
@@ -180,7 +183,11 @@ def apply_control_command(key, value):
     elif key == "battery_mode":
         if value not in offered(scene)["modes"]:
             return False
-        changed["mode"] = value
+        changed.update(mode=value, asks=changed["asks"] and value != "monitor")
+    elif key == "forget_before":
+        if value != "yes" or not changed["asks"]:
+            return False
+        changed["asks"] = False
     elif key == "storage_mode":
         if value not in INVERTER_MODES or (value == "peak_shaving" and inverter_state(scene)["peak_shaving"] == "0 0"):
             return False
@@ -338,7 +345,7 @@ def sections_json(scene):
 
 def offered(scene):
     """What the inverter's profile offers (addOffered() in control_commands.cpp)."""
-    if scene == "deye-saver":
+    if scene != "deye" and scene in DEYES:
         return {"modes": ["monitor", "battery_saver"], "fields": ["charge_floor", "charge_target", "top_up_power"]}
     return {"modes": list(BATTERY_MODES), "fields": [key for key in CONTROL_DEFAULTS if key not in ("enabled", "mode")], "storage_modes": list(INVERTER_MODES)}
 
@@ -358,6 +365,8 @@ def control_json(scene):
         setting = {"setting": DEYE_STATE["setting"], "setting_request": told(request)} if request else {}
         if scene == "deye":
             return {**out, "condition": "not_supported", "text": "This inverter cannot be controlled", "writes_hour": 0, "writes": 0, **setting}
+        if state["enabled"] and state["asks"]:
+            return {**out, **offered(scene), "condition": "stopped", "reason": "changed_meanwhile", "text": TEXT_ASKS, "writes_hour": 0, "writes": 0}
         saves = state["enabled"] and state["mode"] == "battery_saver"
         return {**out, **offered(scene), "condition": "active" if saves else "monitoring" if state["enabled"] else "off",
                 "text": "Active" if saves else TEXT_MONITORING if state["enabled"] else TEXT_OFF, **({"strategy": "hold"} if saves else {}),

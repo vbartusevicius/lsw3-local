@@ -84,6 +84,8 @@ public:
 		char buffer[LongestLine] = {};
 		Text line(buffer, sizeof(buffer));
 		controls.states.writeKept(line);
+		if(!line.fits())	// cut off, it would be damaged after a restart
+			return controls.states.setStored(false);
 		file.everySecond(buffer);
 		controls.states.setStored(file.holds(buffer));
 	}

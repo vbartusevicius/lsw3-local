@@ -74,6 +74,7 @@ const char* reasonName(ControlReport::Reason reason)
 		case ControlReport::Reason::RecordUnusable: return "record_unusable";
 		case ControlReport::Reason::NotStored: return "not_stored";
 		case ControlReport::Reason::StillChanged: return "still_changed";
+		case ControlReport::Reason::ChangedMeanwhile: return "changed_meanwhile";
 	}
 	return nullptr;
 }
