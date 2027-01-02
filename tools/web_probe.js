@@ -176,7 +176,7 @@ const behaviours = {
 
   model: ['day', async (page, posts) => {
     await page.click('#logger-sec > summary');
-    for (const id of ['deye-hybrid', 'auto']) {
+    for (const id of ['deye-1p-hybrid', 'auto']) {
       await page.click('#model-change-btn');
       await page.selectOption('#model-select', id);
       await page.click('#model-use-btn');

@@ -28,7 +28,7 @@ public:
 		detectable = count;
 		for(const Definition& definition : allDefinitions())
 		{
-			if(listedCount == MaxListed || findProfile(all(), definition.id))
+			if(listedCount == MaxListed || findProfile(all(), definition.id))	// a better profile has this table
 				continue;
 			listed[listedCount].use(definition);
 			add(listed[listedCount++]);
@@ -73,6 +73,10 @@ const Profile* findProfile(ProfileList profiles, const char* id)
 {
 	for(const Profile* profile : profiles)
 		if(!strcmp(profile->id(), id))
+			return profile;
+	// Once the bare table could be chosen, too, and its name may still be stored
+	for(const Profile* profile : profiles)
+		if(!strcmp(profile->definition()->id, id))
 			return profile;
 	return nullptr;
 }

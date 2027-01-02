@@ -138,7 +138,7 @@ static void onlyOwnPagesChoose()
 	CHECK(!form("nonsense", { Host, Ours }) && answer.find("Unknown inverter") != std::string::npos && !script("nonsense", { Host, Header, Ours }));
 	CHECK(!command("inverterProfile", "nonsense") && !command("inverterProfile", ""));
 	CHECK(!strcmp(choice(), "auto"));
-	CHECK(form("deye-hybrid", { Host, Ours }) && !strcmp(choice(), "deye-hybrid"));
+	CHECK(form("deye-hybrid", { Host, Ours }) && !strcmp(choice(), "deye-1p-hybrid"));	// the name of its table, as older versions had it
 	CHECK(script("deye-micro", { Host, Header, Ours }) && !strcmp(choice(), "deye-micro"));
 	CHECK(command("inverterProfile", "sofar-g3") && !strcmp(choice(), "sofar-g3"));
 	run(60);

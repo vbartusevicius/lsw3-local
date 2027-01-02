@@ -739,6 +739,12 @@ static void storedModelIsStrict()
 		}
 	CHECK(isRefused(line + line) && isRefused(std::string(5000, '1')) && isRefused("sofar-g3") && isRefused("1 sofar-g3\n"));
 	CHECK(!parseChoice(line.c_str(), ProfileList(), choice) && !choice);	// a model this firmware does not know
+	// Once the table of an inverter could be chosen by its own name
+	char buffer[LongestLine];
+	Text old(buffer, sizeof(buffer));
+	old.add("1 deye-p3");
+	endLine(old, buffer);
+	CHECK(parseChoice(buffer, allProfiles(), choice) && !strcmp(choice->id(), "deye-3p-lv"));
 }
 
 static void waitsForTheWindow()

@@ -402,21 +402,23 @@ def control_json(scene):
     return out
 
 
-# Real model list from firmware/inverter/definitions/definitions.cpp
+# As /solar/models.json of a logger
 MODELS = [
+    ["sofar-g3", "Sofar G3 / HYD", True],
+    ["sofar-hyd-es", "Sofar HYD-ES (untested)", True],
+    ["deye-string", "Deye string inverter (untested)", True],
+    ["deye-1p-hybrid", "Deye single-phase hybrid (untested)", True],
+    ["deye-micro", "Deye microinverter (untested)", True],
+    ["deye-3p-lv", "Deye three-phase hybrid, 48 V battery", True],
+    ["deye-3p-hv", "Deye three-phase hybrid, high-voltage battery (untested)", True],
     ["afore-2mppt", "afore 2mppt", False],
     ["afore-bntxxxktl-2mppt", "afore BNTxxxKTL-2mppt", False],
     ["afore-hybrid", "afore hybrid", False],
     ["anenji-hybrid", "ANENJI Hybrid", False],
     ["astro-energy-micro", "Astro-Energy TM-L series", False],
     ["chint-cps-scetl", "CHINT CPS-SCETL", False],
-    ["deye-hybrid", "Deye SG0*LP1, variant 1", False],
     ["deye-hybrid-v2", "Deye SG0*LP1, variant 2", False],
-    ["deye-micro", "Deye Microinverter", False],
-    ["deye-p3", "Deye SG0*LP3", False],
-    ["deye-p3-v2", "Deye SG0*HP3", False],
     ["deye-p3-v3", "Deye SG0*HP3", False],
-    ["deye-string", "Deye G0*", False],
     ["hinen-hybrid", "Hinen H5000", False],
     ["invt-xd-tl", "invt xd-tl", False],
     ["kstar-hybrid", "KSTAR Hybrid Inverter", False],
@@ -426,9 +428,7 @@ MODELS = [
     ["pylontech-force-v2", "Pylontech Force H2", False],
     ["pylontech-force-v3", "Pylontech Force H3", False],
     ["renon-ifl", "renon ifl", False],
-    ["sofar-g3hyd", "Sofar G3", True],
     ["sofar-hybrid", "sofar hybrid, variant 1", False],
-    ["sofar-hybrid-v2", "sofar hybrid, variant 2", False],
     ["sofar-string", "sofar string", False],
     ["solarman-dtsd422-d3", "solarman dtsd422-d3", False],
     ["solis-1p-5g", "solis 1p-5g", False],
@@ -891,7 +891,7 @@ def models_json(scene):
         # Find the model name for the chosen id
         name = next((m[1] for m in MODELS if m[0] == chosen), "Unknown")
         return {"current": chosen, "chosen": chosen, "items": MODELS}
-    return {"current": "sofar-g3hyd", "chosen": None, "items": MODELS}
+    return {"current": "sofar-g3", "chosen": None, "items": MODELS}
 
 
 # --- The recorded messages (firmware/inverter/storage/message_text.h) ---

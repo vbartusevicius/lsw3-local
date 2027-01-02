@@ -822,7 +822,13 @@ static void discovery()
 
 static void profilesAreConsistent()
 {
-	CHECK(detectableProfiles().size() == 7 && allProfiles().size() > 35);
+	CHECK(detectableProfiles().size() == 7 && allProfiles().size() > 30);
+	for(const Profile* profile : allProfiles())
+		for(const Profile* other : allProfiles())
+			CHECK(profile == other || profile->definition() != other->definition());	// no inverter is listed twice
+	for(const auto& old : std::vector<std::pair<const char*, const char*>>{ { "sofar-g3hyd", "sofar-g3" }, { "sofar-hybrid-v2", "sofar-hyd-es" },
+		{ "deye-hybrid", "deye-1p-hybrid" }, { "deye-p3", "deye-3p-lv" }, { "deye-p3-v2", "deye-3p-hv" }, { "sofar-hybrid", "sofar-hybrid" } })
+		CHECK(!strcmp(findProfile(allProfiles(), old.first)->id(), old.second));
 	for(const Profile* profile : allProfiles())
 	{
 		CHECK(findProfile(allProfiles(), profile->id()) == profile);
