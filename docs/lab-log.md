@@ -276,3 +276,10 @@
   warning in its log per value and message while an inverter is silent, and names that were cut to the same text. Commands from Home Assistant were not tried there.
 - **Installed `2027.01.01.2141` on the opened logger**, over the web from `2056`, on the real inverter. Inverter back 20 s after the start, values as before. After 5 minutes: no restart, 372 answers and
   7 failures, all 7 in the first 20 s, 105441 bytes of memory free, battery saver on, nothing written. Not looked at: what Home Assistant at home made of it.
+
+## 2027-01-02
+- **Installed `2027.01.02.0957` on the opened logger**, over the web from `2027.01.01.2141`, on the real inverter. Inverter back 22 s after the start, chart and settings as before, battery
+  saver on. After 7 minutes: no restart, 529 answers and 7 failures, all 7 in the first 32 s, nothing written.
+- **The message recorder on the real inverter**, for 6.5 minutes: 949 messages, half of them reads of another program. Answers took 25 to 75 ms. It needed 3.7 KB of memory (100847 bytes free instead
+  of 104607), which came back after Stop. The whole log was read in 2 s, without a failed read of the inverter. At this rate the reads go back a little over an hour,
+  because the other program reads as much as the logger. Not tried: a write, a refusal, a restart while it records, a full log, the buttons of the page on this logger.

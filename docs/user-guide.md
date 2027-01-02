@@ -122,7 +122,7 @@ For finding out why a setting is refused or a value is missing. On the page unde
 
 - **Record** writes down every question to the inverter and its answer: when, who asked, which register, and the raw bytes. It sends nothing itself.
 - It goes on after a restart, until you press **Stop**. The log stays until you press **Delete log**, or record again.
-- Writes, refusals and missing answers are kept for about 30 days, the many normal reads for about 2 hours. Inverters with more values fill it sooner.
+- Writes, refusals and missing answers are kept for about 30 days, the many normal reads for about 2 hours. Inverters with more values, and other apps that read through the logger, fill it sooner.
 - The page shows the last 50, the newest first. **Only writes and problems** hides the normal reads. Long answers are shortened there.
 - **Download log** saves everything as a table (CSV). Commas separate the columns: if Excel puts all in one column, open it with **Data**, **From Text/CSV**.
 - **Before you share the file:** it contains the inverter's serial number and the addresses of other apps in your network. That is up to you.
