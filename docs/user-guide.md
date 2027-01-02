@@ -18,7 +18,8 @@
 | 5 seconds | the logger restarts, always |
 | 10 seconds or more | **the settings are reset**, and the logger restarts with its own setup Wi-Fi. All three lights come on just before |
 
-- The reset clears Wi-Fi, MQTT, the web password, the chosen inverter, battery control and what other apps may do. The history stays.
+- The reset clears Wi-Fi, MQTT, the web password, the chosen inverter, battery control and what other apps may do, and stops a recording of messages. The history stays, and so do the
+  inverter's settings from before [battery saver](#experimental), so that they can still be brought back.
 - **The inverter keeps its last battery limits and its export limit.** Undo them first if you no longer want them.
 - The reset is in versions after `2026.12.29.0820`, and was **not yet tried on a logger**. The two restarts were.
 
@@ -129,7 +130,7 @@ For finding out why a setting is refused or a value is missing. On the page unde
 - **Before you share the file:** it contains the inverter's serial number and the addresses of other apps in your network. That is up to you.
 - "web-page" is somebody on the logger's page. Home Assistant is "mqtt", or an address if it reads over Modbus.
 
-**Not tried on a real inverter yet.**
+Tried on a real Sofar for 6 minutes, with reads only. Not seen there yet: a write, a refusal, a restart while it records, and a full log.
 
 ## Other websites are kept out
 Any website you visit could otherwise send commands to a device in your home. The logger answers a browser only when the

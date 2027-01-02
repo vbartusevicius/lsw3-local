@@ -108,14 +108,15 @@ static void LedThread(void* unused)
 	}
 }
 
-// Everything the owner set goes, also the web password, battery control and what other programs may do. The recorded history stays.
+// Everything the owner set goes, also the web password, battery control and what other programs may do. The recorded history stays,
+// and so does what the owner had in the inverter before battery saver: without it, that could not be brought back.
 static void ResetSettings(void)
 {
 	init_lfs(0);	// not done yet in safe mode
 	if(lfs_present())
 	{
 		// Nobody may change the inverter after this without being allowed again: the password is gone, too
-		static const char* const files[] = { "/battery.cfg", "/inverter.cfg", "/network.cfg", "/reading.cfg" };
+		static const char* const files[] = { "/battery.cfg", "/inverter.cfg", "/messages.cfg", "/network.cfg", "/reading.cfg" };
 		bool failed = false;
 		for(size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
 		{
