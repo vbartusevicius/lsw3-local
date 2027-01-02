@@ -10,6 +10,7 @@
 #include "simulated_sofar.h"
 #include "invented_brand.h"
 
+#include <memory>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1270,9 +1271,10 @@ static void everythingHasText()
 {
 	for(int i = 0; i <= static_cast<int>(Condition::Stopped); i++)
 		CHECK(strlen(describe(static_cast<Condition>(i))) > 5);
-	for(int i = 1; i <= static_cast<int>(Reason::TooManyWrites); i++)
+	for(int i = 1; i <= static_cast<int>(Reason::StillChanged); i++)
 		CHECK(strlen(describe(static_cast<Reason>(i))) > 5);
 	CHECK(!strcmp(strategyName(SaverStrategy::None), "none") && !strcmp(strategyName(SaverStrategy::TopUp), "topup"));
+	CHECK(!strcmp(strategyName(SaverStrategy::Hold), "hold"));
 	CHECK(!strcmp(strategyName(SaverStrategy::Window), "window") && !strcmp(strategyName(SaverStrategy::Loop), "loop"));
 }
 
@@ -2529,8 +2531,437 @@ static void aNewBrandIsOnlyAProfile()
 	inventedWrites.clear();
 }
 
+// An inverter with a reserve instead of a window, as its owner has set it: 20 %, not from the grid, 1500 W
+struct ReserveBench
+{
+	using Brand = ReserveBrand;
+	using Values = std::vector<uint16_t>;
+
+	ReserveBench()
+	{
+		inventedWrites = { { Brand::Flags, 1 }, { Brand::Reserve, 1 }, { Brand::Power, 1 } };
+		inverter.set(Brand::Mark, { 0xACE1, 80 });
+		set(Owners);
+		start();
+	}
+	~ReserveBench() { inventedWrites.clear(); }
+
+	// As the driver does it after the power was gone
+	void start(const ControlSettings& settings = ControlSettings())
+	{
+		static const ReserveBrand brand;
+		static const Profile* const brands[] = { &brand };
+		const Millis now = bench ? bench->now : 0;
+		bench.reset(new Bench(inverter, now, brands));
+		CHECK(bench->all.states.readKept(file.c_str()));
+		bench->control.apply(settings);
+		run(2 * Minute);
+	}
+	void run(Millis time)
+	{
+		for(Millis passed = 0; passed < time; passed += Second)
+		{
+			bench->run(Second);
+			const std::string now = line();
+			if(hasFile)
+				file = now;
+			bench->all.states.setStored(now == file);
+		}
+	}
+	std::string line() const
+	{
+		char buffer[LongestLine];
+		Text text(buffer, sizeof(buffer));
+		bench->all.states.writeKept(text);
+		CHECK(text.fits());
+		return buffer;
+	}
+	void set(const Values& values)
+	{
+		inverter.set(Brand::Flags, { values[0] });
+		inverter.set(Brand::Reserve, { values[1] });
+		inverter.set(Brand::Power, { values[2] });
+	}
+	bool order(const char* key, const char* value) { return bench->all.execute(key, value); }
+	void save()
+	{
+		CHECK(order("control", "on") && order("battery_mode", "battery_saver"));
+		run(2 * Minute);
+	}
+	Values present() { return { inverter.registers[Brand::Flags], inverter.registers[Brand::Reserve], inverter.registers[Brand::Power] }; }
+	size_t writes() const { return inverter.writes.size(); }
+	ControlReport report() const { return bench->all.report(); }
+	bool is(Condition condition, SaverStrategy strategy = SaverStrategy::None) const { return report().condition == condition && report().strategy == strategy; }
+
+	const Values Owners = { 0xF0F0, 20, 1500 }, Hold = { 0xF0F0, 100, 2000 }, TopUp = { 0xF0F4, 85, 2000 };	// the other bits of the first are not ours
+	SimulatedInverter inverter;
+	std::string file;
+	bool hasFile = true;
+	std::unique_ptr<Bench> bench;
+};
+
+static void statesHoldAndTopUp()
+{
+	ReserveBench b;
+	b.run(10 * Minute);
+	CHECK(b.writes() == 0 && b.is(Condition::Off));
+	b.save();
+	CHECK(b.present() == b.Hold && b.writes() == 2 && b.is(Condition::Active, SaverStrategy::Hold));
+	b.run(Hour);
+	CHECK(b.writes() == 2);
+	b.inverter.set(ReserveBrand::Charge, { 60 });
+	b.run(2 * Minute);
+	CHECK(b.present() == b.TopUp && b.writes() == 4 && b.is(Condition::Active, SaverStrategy::TopUp));
+	b.inverter.set(ReserveBrand::Charge, { 84 });
+	b.run(2 * Minute);
+	CHECK(b.writes() == 4);
+	b.inverter.set(ReserveBrand::Charge, { 85 });
+	b.run(2 * Minute);
+	CHECK(b.present() == b.Hold && b.writes() == 6);
+	CHECK(b.order("top_up_power", "3000"));
+	b.run(2 * Minute);
+	CHECK(b.present() == (ReserveBench::Values{ 0xF0F0, 100, 3000 }) && b.writes() == 7 && b.is(Condition::Active, SaverStrategy::Hold));
+	CHECK(b.order("battery_mode", "monitor"));
+	b.run(3 * Second);
+	CHECK(b.is(Condition::BringingBack));
+	b.run(2 * Minute);
+	CHECK(b.present() == b.Owners && b.writes() == 9 && b.is(Condition::Monitoring) && b.file.empty());
+	b.run(Hour);
+	CHECK(b.writes() == 9);
+}
+
+static void nothingBeforeItIsStored()
+{
+	ReserveBench b;
+	b.hasFile = false;
+	b.save();
+	CHECK(b.writes() == 0 && b.report().reason == Reason::NotStored);
+	b.hasFile = true;
+	b.run(Minute);
+	CHECK(b.present() == b.Hold);
+
+	ReserveBench odd;	// a reserve the logger could not write again
+	odd.inverter.set(ReserveBrand::Reserve, { 5 });
+	odd.save();
+	CHECK(odd.writes() == 0 && odd.is(Condition::Stopped) && odd.report().reason == Reason::CannotBringBack && odd.file.empty());
+}
+
+static void ownersChangesStay()
+{
+	ReserveBench b;
+	b.save();
+	b.inverter.set(ReserveBrand::Reserve, { 45 });	// on the inverter's own display
+	b.run(3 * Minute);
+	CHECK(b.present() == (ReserveBench::Values{ 0xF0F0, 45, 1500 }) && b.report().takenOver && b.is(Condition::Monitoring));
+	const size_t before = b.writes();
+	b.run(Hour);
+	CHECK(b.writes() == before);
+	// The saver again: what they set meanwhile is what comes back
+	b.save();
+	CHECK(b.present() == b.Hold);
+	CHECK(b.order("battery_mode", "monitor"));
+	b.run(2 * Minute);
+	CHECK(b.present() == (ReserveBench::Values{ 0xF0F0, 45, 1500 }));
+
+	// Changed a moment before the saver is turned off, and not read yet
+	b.save();
+	b.inverter.set(ReserveBrand::Reserve, { 46 });
+	CHECK(b.order("battery_mode", "monitor"));
+	b.run(2 * Minute);
+	CHECK(b.present() == (ReserveBench::Values{ 0xF0F0, 46, 1500 }));
+
+	// On the page
+	b.save();
+	CHECK(b.order("reserve", "47"));
+	b.run(3 * Minute);
+	CHECK(b.present() == (ReserveBench::Values{ 0xF0F0, 47, 1500 }) && b.report().takenOver);
+}
+
+static void statesOverARestart()
+{
+	ReserveBench b;
+	b.save();
+	const ControlSettings saving = b.bench->control.settings();
+	const size_t before = b.writes();
+	b.start(saving);
+	b.run(Minute);
+	CHECK(b.writes() == before && b.is(Condition::Active, SaverStrategy::Hold));
+	CHECK(b.order("battery_mode", "monitor"));
+	b.run(2 * Minute);
+	CHECK(b.present() == b.Owners);
+
+	// The power goes at any second, and comes back with the saver or without it
+	for(Millis moment = Second; moment < 20 * Second; moment += Second)
+	{
+		ReserveBench cut;
+		CHECK(cut.order("control", "on") && cut.order("battery_mode", "battery_saver"));
+		cut.run(moment);
+		cut.start(saving);
+		CHECK(cut.present() == cut.Hold);
+		CHECK(cut.order("battery_mode", "monitor"));
+		cut.run(moment);
+		cut.start(settingsFor(BatteryMode::Monitor));
+		CHECK(cut.present() == cut.Owners && cut.file.empty());
+	}
+}
+
+static void statesWhileControlIsOff()
+{
+	ReserveBench b;
+	b.save();
+	const size_t before = b.writes();
+	CHECK(b.order("control", "off") && b.order("battery_mode", "monitor") && b.order("top_up_power", "2500"));
+	b.run(Hour);
+	CHECK(b.writes() == before && b.present() == b.Hold && b.is(Condition::Off) && b.report().reason == Reason::StillChanged);
+	CHECK(b.order("control", "on"));
+	b.run(2 * Minute);
+	CHECK(b.present() == b.Owners && b.report().reason == Reason::None);
+}
+
+static void statesWithTrouble()
+{
+	ReserveBench refusing;
+	refusing.inverter.refuseAll = true;
+	refusing.save();
+	CHECK(refusing.is(Condition::Stopped) && refusing.report().reason == Reason::SettingRefused && refusing.writes() == 1);
+	CHECK(refusing.order("battery_mode", "battery_saver"));	// starts again
+	refusing.inverter.refuseAll = false;
+	refusing.run(2 * Minute);
+	CHECK(refusing.present() == refusing.Hold);
+
+	ReserveBench silent;	// carried out, but the answers are lost
+	silent.inverter.loseReplies = 2;
+	silent.save();
+	silent.run(10 * Minute);
+	CHECK(silent.present() == silent.Hold && silent.is(Condition::Active, SaverStrategy::Hold));
+
+	ReserveBench unknown;
+	unknown.inverter.refusedReads.insert(ReserveBrand::Charge);
+	unknown.start();	// the charge was never read
+	unknown.save();
+	CHECK(unknown.writes() == 0 && unknown.is(Condition::WaitingForInverter));
+
+	ReserveBench nervous;	// a charge that jumps
+	nervous.save();
+	for(int i = 0; i < 50; i++)
+	{
+		nervous.inverter.set(ReserveBrand::Charge, { static_cast<uint16_t>(i % 2 ? 90 : 50) });
+		nervous.run(Minute);
+	}
+	CHECK(nervous.writes() <= WriteBudget::MostPerHour && nervous.report().reason != Reason::SettingNotSeen);
+	nervous.inverter.set(ReserveBrand::Charge, { 90 });
+	nervous.run(Hour);
+	CHECK(nervous.present() == nervous.Hold);
+	CHECK(nervous.order("battery_mode", "monitor"));
+	nervous.run(2 * Minute);
+	CHECK(nervous.present() == nervous.Owners);
+
+	ReserveBench gone;
+	gone.save();
+	gone.inverter.on = false;
+	gone.run(10 * Minute);
+	gone.inverter.on = true;
+	const size_t before = gone.writes();
+	gone.run(5 * Minute);
+	CHECK(gone.writes() == before && gone.is(Condition::Active, SaverStrategy::Hold));
+}
+
+static void statesOfferOnlyTheSaver()
+{
+	ReserveBench b;
+	CHECK(b.order("control", "on"));
+	CHECK(!b.order("battery_mode", "auto") && !b.order("battery_mode", "charge") && !b.order("battery_mode", "standby"));
+	CHECK(announcedBy(*b.bench) == (std::set<std::string>{ "grid_charge", "reserve", "grid_charge_power", "setting_request", "reading_interval", "battery_mode", "control",
+		"strategy", "charge_floor", "charge_target", "top_up_power" }));
+	char buffer[2048];
+	Text text(buffer, sizeof(buffer));
+	writeControlDiscovery(b.bench->monitor, 4, { "dev1", "Solar", "base", "1", "http://192.168.1.2" }, text);
+	CHECK(strstr(buffer, "\"ops\":[\"monitor\",\"battery_saver\"]"));
+	// The keys must be settings, and each value one that can be written
+	const Profile& profile = *b.bench->monitor.profile();
+	for(size_t i = 0; i < profile.batteryStates()->keys().size(); i++)
+		CHECK(findSetting(profile.settings(), profile.batteryStates()->keys()[i]));
+}
+
+// What it was told is not what it shows. It still was this logger.
+static void limitedValuesAreBroughtBack()
+{
+	for(const bool again : { false, true })
+	{
+		ReserveBench b;
+		b.inverter.most[ReserveBrand::Power] = 1800;
+		b.save();
+		b.run(10 * Minute);
+		CHECK(b.present() == b.Owners && b.is(Condition::Stopped) && b.report().reason == Reason::SettingNotSeen && b.file.empty());
+		if(again)
+			CHECK(b.order("battery_mode", "battery_saver"));
+		b.run(10 * Minute);
+		CHECK(b.order("battery_mode", "monitor"));
+		b.run(2 * Minute);
+		CHECK(b.present() == b.Owners && b.is(Condition::Monitoring));
+	}
+	ReserveBench tooMuch;	// the setting goes up to 8000 W
+	CHECK(tooMuch.order("top_up_power", "10000"));
+	tooMuch.save();
+	CHECK(tooMuch.writes() == 0 && tooMuch.is(Condition::Stopped) && tooMuch.report().reason == Reason::LimitsDoNotFit);
+	CHECK(tooMuch.order("top_up_power", "3000"));
+	tooMuch.run(2 * Minute);
+	CHECK(tooMuch.is(Condition::Active, SaverStrategy::Hold));
+	CHECK(tooMuch.order("top_up_power", "10000"));
+	tooMuch.run(3 * Minute);
+	CHECK(tooMuch.present() == tooMuch.Owners && tooMuch.is(Condition::Stopped));
+}
+
+// Changed on the display at any moment around a change of the state, or while the rest is brought back
+static void displayIsNotOverwritten()
+{
+	int overwritten = 0;
+	for(Millis moment = 0; moment < 40 * Second; moment += Second)
+	{
+		ReserveBench b;
+		b.save();
+		b.run(moment);
+		b.inverter.set(ReserveBrand::Reserve, { 45 });
+		b.inverter.set(ReserveBrand::Charge, { 60 });
+		b.run(5 * Minute);
+		CHECK(b.present() == (ReserveBench::Values{ 0xF0F0, 45, 1500 }) && b.report().takenOver);
+
+		ReserveBench two;
+		two.save();
+		two.run(moment);
+		two.inverter.set(ReserveBrand::Power, { 777 });
+		two.run(4 * Second);
+		two.inverter.set(ReserveBrand::Reserve, { 46 });
+		two.run(5 * Minute);
+		CHECK(two.present()[2] == 777);
+		overwritten += two.present()[1] != 46;
+	}
+	CHECK(overwritten <= 2);	// between the last look and the write there is about a second, which Modbus cannot close
+}
+
+// Ordered on the page at any moment while the saver changes the same settings
+static void ownersOrderIsNeverUndone()
+{
+	for(Millis moment = 0; moment < 12 * Second; moment += 250)
+	{
+		ReserveBench b;
+		b.save();
+		b.inverter.set(ReserveBrand::Charge, { 60 });
+		b.bench->run(moment);
+		if(!b.order("reserve", "47"))	// its value was just being read
+			continue;
+		b.run(5 * Minute);
+		CHECK(b.present()[1] == 47 && b.present()[2] == 1500 && b.report().takenOver);
+	}
+}
+
+static void lostLinkDuringAChange()
+{
+	for(Millis moment = 0; moment < 12 * Second; moment += Second)
+	{
+		ReserveBench b;
+		b.save();
+		CHECK(b.order("battery_mode", "monitor"));
+		b.run(moment);
+		b.inverter.on = false;
+		b.run(3 * Minute);
+		b.inverter.on = true;
+		b.run(10 * Minute);
+		CHECK(b.present() == b.Owners && b.is(Condition::Monitoring));
+	}
+}
+
+// Of another inverter of the same kind, or from a version with another meaning
+static void foreignRecordsAreKept()
+{
+	ReserveBench b;
+	b.save();
+	const std::string record = b.file;
+	const ControlSettings saving = b.bench->control.settings();
+	b.inverter.set(ReserveBrand::Mark, { 0xACE2 });
+	for(const BatteryMode mode : { BatteryMode::BatterySaver, BatteryMode::Monitor })
+	{
+		ControlSettings settings = saving;
+		settings.mode = mode;
+		const size_t before = b.writes();
+		b.start(settings);
+		CHECK(b.writes() == before && b.file == record && b.report().reason == Reason::RecordUnusable);
+		CHECK(b.order("battery_mode", "battery_saver"));
+		b.run(2 * Minute);
+		CHECK(b.writes() == before && b.file == record && b.is(Condition::Stopped));
+	}
+	b.inverter.set(ReserveBrand::Mark, { 0xACE1 });	// the first one is back
+	b.start(saving);
+	CHECK(!b.order("forget_before", "yes") && b.order("battery_mode", "monitor"));
+	b.run(2 * Minute);
+	CHECK(b.present() == b.Owners);
+
+	ReserveBench given;
+	given.save();
+	given.inverter.set(ReserveBrand::Mark, { 0xACE2 });
+	given.start(settingsFor(BatteryMode::Monitor));
+	given.set({ 0, 30, 400 });
+	CHECK(!given.order("forget_before", "no") && given.order("forget_before", "yes"));
+	given.run(Minute);
+	CHECK(given.file.empty() && given.report().reason == Reason::None);
+	given.save();
+	CHECK(given.order("battery_mode", "monitor"));
+	given.run(2 * Minute);
+	CHECK(given.present() == (ReserveBench::Values{ 0, 30, 400 }));
+}
+
+// The power goes while the limits are changed, at any second
+static void limitsOverARestart()
+{
+	for(Millis moment = Second; moment < 20 * Second; moment += Second)
+	{
+		ReserveBench b;
+		b.save();
+		CHECK(b.order("top_up_power", "2500"));
+		b.run(moment);
+		const bool isSaved = moment % (2 * Second) == 0;	// the limits are in a file of their own, which comes later
+		ControlSettings settings = b.bench->control.settings();
+		settings.topUpPower = isSaved ? 2500 : 2000;
+		b.start(settings);
+		CHECK(b.order("battery_mode", "monitor"));
+		b.run(2 * Minute);
+		CHECK(b.present() == b.Owners && b.file.empty());
+	}
+}
+
+static void keptLinesAreStrict()
+{
+	ReserveBench b;
+	b.save();
+	const std::string good = b.file;
+	StateSaver& states = b.bench->all.states;
+	CHECK(states.readKept(good.c_str()) && b.line() == good && good.length() < LongestLine);
+	for(size_t i = 0; i < good.length(); i++)
+	{
+		std::string bad = good;
+		bad[i] = bad[i] == '1' ? '2' : '1';
+		CHECK(!states.readKept(bad.c_str()) && states.isDamaged() && b.line().empty());
+		CHECK(!states.readKept(good.substr(0, i).c_str()) || i == 0);
+	}
+	CHECK(states.readKept("") && !states.isDamaged() && b.line().empty());
+}
+
 int main()
 {
+	statesHoldAndTopUp();
+	nothingBeforeItIsStored();
+	ownersChangesStay();
+	statesOverARestart();
+	statesWhileControlIsOff();
+	statesWithTrouble();
+	statesOfferOnlyTheSaver();
+	limitedValuesAreBroughtBack();
+	displayIsNotOverwritten();
+	ownersOrderIsNeverUndone();
+	lostLinkDuringAChange();
+	foreignRecordsAreKept();
+	limitsOverARestart();
+	keptLinesAreStrict();
 	aNewBrandIsOnlyAProfile();
 	settingsOfADeyeAreChanged();
 	framesAreExact();

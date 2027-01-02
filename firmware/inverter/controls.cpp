@@ -16,9 +16,16 @@ const SettingControl* Controls::of(const char* key) const { return settingOf(key
 bool Controls::execute(const char* key, const char* value)
 {
 	if(settingOf(key))
-		return setting.change(key, value);
+	{
+		if(!setting.change(key, value))
+			return false;
+		states.cancel();	// the owner's is the later order
+		return true;
+	}
 	if(sofar.of(key))
 		return sofar.execute(key, value);
+	if(!strcmp(key, "forget_before"))
+		return !strcmp(value, "yes") && states.forget();
 	if(!strcmp(key, ReadingIntervalKey))
 	{
 		ReadingPace pace;
@@ -27,14 +34,19 @@ bool Controls::execute(const char* key, const char* value)
 		monitor.setPace(pace);	// drv_inverter.cpp stores it
 		return true;
 	}
-	ControlSettings settings = battery.settings();
-	if(!applyCommand(key, value, settings))
+	const ControlSettings before = battery.settings();
+	ControlSettings settings = before;
+	if(!applyCommand(key, value, settings) || (monitor.profile() && settings.mode != before.mode && !offersMode(*monitor.profile(), settings.mode)))
 		return false;
+	const bool isRepeated = settings == before && report().condition != ControlReport::Condition::Stopped;
 	battery.apply(settings);
+	if(!isRepeated)
+		states.ordered();
 	if(!settings.enabled)
 	{
 		sofar.cancel();
 		setting.cancel();
+		states.cancel();
 	}
 	return true;
 }
@@ -46,11 +58,19 @@ void Controls::tick(Millis now)
 	sofar.tick(now);
 	setting.tick(now);
 	battery.tick(now);
+	states.tick(now, !setting.isIdle());
+}
+
+ControlReport Controls::report() const
+{
+	ControlReport report = battery.report();
+	states.amend(report);
+	return report;
 }
 
 void Controls::writeReport(Text& out) const
 {
-	writeBatteryControl(battery, monitor, out);
+	writeBatteryControl(battery.settings(), report(), monitor, out);
 	sofar.writeReport(out);
 	if(monitor.writeRefusal())
 		out.addFormat(",\"refusal\":%u", static_cast<unsigned>(monitor.writeRefusal()));

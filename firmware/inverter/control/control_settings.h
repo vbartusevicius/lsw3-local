@@ -21,6 +21,16 @@ struct BatteryWindow
 	bool operator!=(const BatteryWindow& other) const { return !(*this == other); }
 };
 
+// Between which charge levels battery saver tops up, and how
+struct SaverLimits
+{
+	uint8_t floor;		// %
+	uint8_t target;		// %
+	int32_t topUpPower;	// W
+
+	bool operator==(const SaverLimits& other) const { return floor == other.floor && target == other.target && topUpPower == other.topUpPower; }
+};
+
 // What the owner wants. Nothing is written with the defaults.
 struct ControlSettings
 {
@@ -40,6 +50,7 @@ struct ControlSettings
 
 	bool isValid() const;
 	bool writes() const { return enabled && mode != BatteryMode::Monitor; }
+	SaverLimits saverLimits() const { return { chargeFloor, chargeTarget, topUpPower }; }
 	bool operator==(const ControlSettings& other) const;
 };
 

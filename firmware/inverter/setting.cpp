@@ -27,11 +27,11 @@ bool Setting::load(const RegisterStore& store, uint32_t& content) const
 	return true;
 }
 
-int32_t Setting::valueIn(uint32_t content) const
+int32_t Setting::value(uint32_t content) const
 {
-	const uint32_t value = content >> shift & mask();
-	const bool isNegative = lowest < 0 && value >> (bits - 1);
-	return static_cast<int32_t>(isNegative ? value | ~mask() : value);
+	const uint32_t raw = content >> shift & mask();
+	const bool isNegative = lowest < 0 && raw >> (bits - 1);
+	return static_cast<int32_t>(isNegative ? raw | ~mask() : raw);
 }
 
 bool Setting::parse(const char* text, int32_t& value) const
@@ -73,9 +73,8 @@ bool Setting::change(const char* text, uint32_t before, uint32_t& after) const
 	return true;
 }
 
-void Setting::writeValue(uint32_t content, Text& out) const
+void Setting::writeNumber(int32_t value, Text& out) const
 {
-	const int32_t value = valueIn(content);
 	switch(kind)
 	{
 		case Kind::Choice:

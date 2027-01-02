@@ -10,6 +10,7 @@
 namespace inverter {
 
 class BatteryPort;
+class BatteryStates;
 class ControlWrite;
 struct ControlEntity;
 
@@ -85,6 +86,8 @@ public:
 	virtual Span<Setting> settings() const { return {}; }
 	// For battery control. nullptr where the battery cannot be told a window
 	virtual const BatteryPort* battery() const { return nullptr; }
+	// For battery saver on inverters that cannot: it changes some of settings() instead. nullptr where nobody knows which
+	virtual const BatteryStates* batteryStates() const { return nullptr; }
 	// Whether the write class of this family makes writes like this one. Those of settings() do not come here.
 	virtual bool takes(const ControlWrite&) const { return false; }
 	// What Home Assistant gets beside the settings and battery control

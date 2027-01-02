@@ -30,4 +30,32 @@ private:
 	uint8_t failures = 0;
 };
 
+// The same for a line that must not get lost. OpenBeken removes a file before it writes it again, so there are two copies, written one after
+// the other and read back: a power cut or a failure leaves one of them.
+class SafeFile
+{
+public:
+	SafeFile(const char* first, const char* second) : names{ first, second } {}
+
+	// Gives `take` the newest copy, and the other one if that is not taken. False when there is a line, but none was taken.
+	bool load(bool (*take)(const char* line));
+	// Call once a second with the present line, which can be empty. Stores it at once when it is another one
+	void everySecond(const char* line);
+	// In both copies
+	bool holds(const char* line) const { return isKnown && !strcmp(line, saved); }
+
+private:
+	static constexpr inverter::Millis Pause = 10000;
+	static constexpr uint8_t MostFailures = 3;
+
+	static bool store(const char* name, const char* text);
+
+	const char* names[2];
+	char saved[inverter::LongestLine] = {};
+	char tried[inverter::LongestLine] = {};
+	bool isKnown = false;	// both copies are `saved`
+	inverter::Stopwatch failed;
+	uint8_t failures = 0;
+};
+
 #endif

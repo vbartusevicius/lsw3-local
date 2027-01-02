@@ -67,6 +67,31 @@ private:
 	bool storedOn = false;
 };
 
+// What the owner had before battery saver changed it, on inverters without a window. It has to be there before the first change.
+class KeptFile
+{
+public:
+	void load()
+	{
+		if(!file.load([](const char* line) { return controls.states.readKept(line); }))
+			ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: the settings from before battery saver are damaged");
+	}
+
+	void everySecond()
+	{
+		if(controls.states.isDamaged())	// perhaps somebody can still read it
+			return;
+		char buffer[LongestLine] = {};
+		Text line(buffer, sizeof(buffer));
+		controls.states.writeKept(line);
+		file.everySecond(buffer);
+		controls.states.setStored(file.holds(buffer));
+	}
+
+private:
+	SafeFile file{"/before.cfg", "/before2.cfg"};
+};
+
 int receiveCommand(obk_mqtt_request_t* request);
 bool execute(const char* key, const char* value);
 constexpr int LongestValue = 64;
@@ -386,6 +411,7 @@ private:
 };
 
 SettingsFile file;
+KeptFile keptFile;
 CommandTopic commandTopic;
 WaitingCommands waiting;
 ControlMessages messages;
@@ -465,8 +491,9 @@ void InverterControl_Init(void)
 		return;
 	loaded = true;
 	controls.battery.apply(file.load());
+	keptFile.load();
 	//cmddetail:{"name":"inverterControl","args":"[key] [value]",
-	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on, peak_shaving, timing, timing_slot, time_of_use, time_of_use_slot, reading_interval (1, 2, 5, 10), and those of the inverter in /solar/sections.json. Off until turned on.",
+	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on, peak_shaving, timing, timing_slot, time_of_use, time_of_use_slot, reading_interval (1, 2, 5, 10), forget_before (yes), and those of the inverter in /solar/sections.json. Off until turned on.",
 	//cmddetail:"fn":"controlCommand","file":"driver/drv_inverter_control.cpp","requires":"",
 	//cmddetail:"examples":"inverterControl battery_mode standby"}
 	CMD_RegisterCommand("inverterControl", controlCommand, NULL);
@@ -478,6 +505,7 @@ void InverterControl_OnEverySecond(void)
 	waiting.everySecond();
 	commandTopic.everySecond(battery.settings().enabled);
 	file.everySecond(battery.settings());
+	keptFile.everySecond();
 }
 
 #endif

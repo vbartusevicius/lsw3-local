@@ -38,6 +38,8 @@ const char* describe(ControlReport::Condition condition)
 			return "The inverter is not in passive mode, so nothing is written";
 		case ControlReport::Condition::Active:
 			return "Active";
+		case ControlReport::Condition::BringingBack:
+			return "The inverter gets back the settings from before battery saver";
 		case ControlReport::Condition::Stopped:
 			return "Stopped. The last battery window stays in force";
 	}
@@ -52,6 +54,14 @@ const char* describe(ControlReport::Reason reason)
 		case ControlReport::Reason::Refused: return "The inverter refused the battery window three times";
 		case ControlReport::Reason::NoAnswer: return "The inverter did not confirm the battery window after five tries";
 		case ControlReport::Reason::TooManyWrites: return "Too many writes, which could wear out the inverter's memory";
+		case ControlReport::Reason::SettingRefused: return "The inverter refused one of the settings that battery saver changes";
+		case ControlReport::Reason::SettingNotSeen: return "The inverter does not show a setting that battery saver changed";
+		case ControlReport::Reason::CannotBringBack: return "One of the inverter's settings could not be brought back later, so battery saver does not start";
+		case ControlReport::Reason::LimitsDoNotFit: return "The inverter does not take the top-up power or the charge levels that are set here";
+		case ControlReport::Reason::RecordUnusable:
+			return "The settings from before battery saver are damaged, or of another inverter or version. Set them by hand, then send forget_before yes";
+		case ControlReport::Reason::NotStored: return "The logger has to store the inverter's settings first";
+		case ControlReport::Reason::StillChanged: return "What battery saver changed stays. To get your settings back, turn control on with the mode monitor";
 	}
 	return "";
 }
@@ -99,8 +109,12 @@ void BatteryControl::noticeOthers()
 	seenTakeovers = monitor.takeovers();
 	overwritten = true;
 	hasConfirmed = false;
-	if(!wanted.writes())
-		return;
+	if(wanted.writes())
+		yield();
+}
+
+void BatteryControl::yield()
+{
 	ControlSettings watching = wanted;
 	watching.mode = BatteryMode::Monitor;
 	change(watching);

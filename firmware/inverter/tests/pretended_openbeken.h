@@ -38,6 +38,9 @@ static int subscriptions = 0;
 static mqtt_callback_fn subscriber = nullptr;
 static bool fileSystem = false, fileSystemFails = false;
 static std::map<std::string, std::string> files;
+struct PowerCut {};
+static int cutAfter = -1;			// so many steps of writing files, -1 = never
+static bool closingFails = false;	// which OpenBeken does not tell
 static int fileWrites = 0, otaProgress = -1;
 static bool locked = false;
 static std::map<std::string, commandHandler_t> commands;
@@ -99,10 +102,18 @@ byte* LFS_ReadFile(const char* name)
 }
 int LFS_WriteFile(const char* name, const byte* data, int length, bool)
 {
+	const auto step = [] { if(!cutAfter--) throw PowerCut(); };
 	fileWrites++;
+	fileSystem = true;
+	step();
+	files.erase(name);	// the real one does that first
+	step();
 	if(fileSystemFails)
 		return 1;
-	fileSystem = true;
+	files[name] = "";
+	step();
+	if(closingFails)
+		return length;
 	files[name] = std::string(reinterpret_cast<const char*>(data), static_cast<size_t>(length));
 	return length;
 }

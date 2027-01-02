@@ -99,9 +99,9 @@ a slow connection fewer: live values go first. Each snapshot is one message like
 |---|---|
 | `enabled`, `mode` and the six numbers | the settings |
 | `reading_interval` | seconds between two readings of power |
-| `condition`, `text` | `off`, `monitoring`, `waiting`, `not_supported`, `not_recognised`, `not_passive`, `active` or `stopped`; and the same in words |
-| `reason` | why it stopped: `refused`, `no_answer`, `too_many_writes` |
-| `strategy` | battery saver only: `window`, `loop` or `topup` |
+| `condition`, `text` | `off`, `monitoring`, `waiting`, `not_supported`, `not_recognised`, `not_passive`, `active`, `bringing_back` or `stopped`; and the same in words |
+| `reason` | why it stopped: `refused`, `no_answer`, `too_many_writes`. Without a window also `setting_refused`, `setting_not_seen`, `cannot_bring_back`, `limits_do_not_fit`, `record_unusable`, why it waits: `not_stored`, `too_many_writes`, and `still_changed` while control is off |
+| `strategy` | battery saver only: `window`, `loop` or `topup`; without a window `hold` or `topup` |
 | `taken_over` | `true` when another program changed the battery, so the logger only watches. Left out otherwise |
 | `lowest`, `highest` | the battery window in W |
 | `writes_hour`, `writes` | writes in the last hour, and since start |
@@ -118,7 +118,7 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | Key | Values | Default |
 |---|---|---|
 | `control` | `on`, `off`. Under `inverter/set/` only `off` works | `off` |
-| `battery_mode` | `monitor`, `auto`, `battery_saver`, `charge`, `standby` | `monitor` |
+| `battery_mode` | `monitor`, `auto`, `battery_saver`, `charge`, `standby`. Without a window only the first and `battery_saver` | `monitor` |
 | `charge_power` | -20000 to 20000 W, negative discharges | 0 |
 | `auto_limit` | 100 to 20000 W | 16384 |
 | `saver_max_power` | `top_up_power` to 20000 W: lower the top-up power first | 20000 |
@@ -129,6 +129,7 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `export_limit` | 0 to 20000 W in steps of 100. Also turns the limit on | writes at once |
 | `export_limit_on` | `on`, `off`. `on` is refused while the limit is 0 W | writes at once |
 | `reading_interval` | 1, 2, 5 or 10 seconds, for every inverter. The [same setting](user-guide.md#reading-interval) as on the page; nothing is written to the inverter | 5 |
+| `forget_before` | `yes` gives up a record of [battery saver without a window](battery-control.md#battery-saver-without-a-window) that cannot be used. Refused while it can be | |
 
 ### Settings of the inverter
 For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` to `export_limit_on` do nothing there, and the `condition` of battery control stays `not_supported`, and these do nothing on a Sofar. **Not tried on a real inverter.**
@@ -205,5 +206,5 @@ Ports **502** and **8899**, read only unless the owner allows more, **without a 
 ## Files on the logger
 The history is not a file: it is on the second flash chip, see [Architecture](architecture.md#storage).
 
-`/inverter.cfg` keeps the chosen model, `/reading.cfg` the reading interval, `/battery.cfg` the control settings, `/network.cfg` what other programs may do, `/restarts.txt` why it
+`/inverter.cfg` keeps the chosen model, `/reading.cfg` the reading interval, `/battery.cfg` the control settings, `/before.cfg` and `/before2.cfg` what the owner had before [battery saver](battery-control.md#battery-saver-without-a-window) changed it, `/network.cfg` what other programs may do, `/restarts.txt` why it
 restarted. A damaged file counts as "automatic", "off" and "read only".

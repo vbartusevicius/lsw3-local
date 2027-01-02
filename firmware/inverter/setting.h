@@ -50,12 +50,13 @@ struct Setting
 	// The content with the new value, and with its other bits as they were. False for anything that is not exactly right.
 	bool change(const char* text, uint32_t before, uint32_t& after) const;
 	// The value as change() takes it. Nothing for what is no time, no day or none of the options.
-	void writeValue(uint32_t content, Text& out) const;
+	void writeValue(uint32_t content, Text& out) const { writeNumber(value(content), out); }
+	void writeNumber(int32_t value, Text& out) const;
+	int32_t value(uint32_t content) const;
 
 private:
 	unsigned shiftOf(size_t index) const { return layout != Layout::OneRegister && (layout == Layout::HighFirst) == (index == 0) ? 16 : 0; }
 	uint32_t mask() const { return UINT32_MAX >> (32 - bits); }
-	int32_t valueIn(uint32_t content) const;
 	bool parse(const char* text, int32_t& value) const;
 };
 

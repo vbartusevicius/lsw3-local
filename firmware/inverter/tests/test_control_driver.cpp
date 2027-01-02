@@ -2,8 +2,10 @@
 // what it subscribes to, publishes, stores and answers. Exit code 0 means every check passed.
 #include "pretended_openbeken.h"
 #include "simulated_sofar.h"
+#include "invented_brand.h"
 #include "src/driver/drv_inverter.h"
 #include "src/driver/drv_inverter_control.h"
+#include "src/driver/drv_inverter_file.h"
 #include "src/driver/drv_inverter_net.h"
 #include "src/driver/drv_inverter_storage.h"
 #include "src/driver/drv_inverter_web.h"
@@ -13,7 +15,15 @@
 static InverterLink link = INVERTER_LINK_ONLINE;
 
 static SimulatedInverter simulated = sofar();
-static Monitor monitor(simulated, detectableProfiles());
+// All that the firmware knows, and one whose battery cannot be told a window
+static ProfileList profilesAndReserve()
+{
+	static const ReserveBrand reserve;
+	static std::vector<const Profile*> all(detectableProfiles().begin(), detectableProfiles().end());
+	all.push_back(&reserve);
+	return { all.data(), all.size() };
+}
+static Monitor monitor(simulated, profilesAndReserve());
 static History history;
 
 Monitor& Inverter_Monitor() { return monitor; }
@@ -385,6 +395,90 @@ static void settingsOfADeye()
 	settingWritesAllowed = false;
 }
 
+static std::string loadedLine;
+static bool takeGood(const char* line)
+{
+	loadedLine = line;
+	return !line[0] || loadedLine.back() == '\n';
+}
+
+// A line, or none, is never lost: whenever the power goes, the next start finds the one before or the new one
+static void safeFileSurvives()
+{
+	const auto restarted = [] { loadedLine = "?"; return SafeFile("/a", "/b"); };
+	const std::vector<std::string> lines = { "", "one\n", "two\n" };
+	for(const std::string& before : lines)
+		for(const std::string& after : lines)
+			for(int steps = 0; steps < 8; steps++)
+			{
+				files.erase("/a");
+				files.erase("/b");
+				SafeFile file("/a", "/b");
+				CHECK(file.load(takeGood) && file.holds("") && !file.holds("one\n"));
+				file.everySecond(before.c_str());
+				CHECK(file.holds(before.c_str()));
+				cutAfter = steps;
+				try { file.everySecond(after.c_str()); }
+				catch(const PowerCut&) {}
+				cutAfter = -1;
+				SafeFile next = restarted();
+				CHECK(next.load(takeGood));
+				const std::string found = loadedLine == "?" ? "" : loadedLine;
+				CHECK(found == before || found == after);
+				next.everySecond(found.c_str());	// both copies again
+				CHECK(next.holds(found.c_str()));
+				files.erase("/a");
+				SafeFile last = restarted();
+				CHECK(last.load(takeGood) && (loadedLine == "?" ? "" : loadedLine) == found);
+			}
+	SafeFile file("/a", "/b");
+	closingFails = true;
+	CHECK(file.load(takeGood));
+	file.everySecond("three\n");
+	CHECK(!file.holds("three\n"));
+	closingFails = false;
+	g_timeMs += 10000;
+	file.everySecond("three\n");
+	CHECK(file.holds("three\n") && files["/a"] == "three\n" && files["/b"] == "three\n");
+	files["/a"] = files["/b"] = "damaged";
+	SafeFile damaged = restarted();
+	CHECK(!damaged.load(takeGood) && !damaged.holds(""));
+	files["/a"] = files["/b"] = std::string(1000, 'x') + "\n";
+	CHECK(!restarted().load(takeGood));
+}
+
+// What the owner had is in the file before the first change, and the file is empty once it is back
+static void savedBeforeChanged()
+{
+	using Brand = ReserveBrand;
+	inventedWrites = { { Brand::Flags, 1 }, { Brand::Reserve, 1 }, { Brand::Power, 1 } };
+	simulated = SimulatedInverter();
+	simulated.set(Brand::Mark, { 0xACE1, 80 });
+	simulated.set(Brand::Flags, { 0 });
+	simulated.set(Brand::Reserve, { 20 });
+	simulated.set(Brand::Power, { 1500 });
+	run(300);
+	CHECK(monitor.isRecognised() && !strcmp(monitor.profile()->id(), "reserve"));
+	fileSystemFails = true;
+	CHECK(command("battery_mode battery_saver") && command("control on"));
+	run(120);
+	CHECK(simulated.writes.empty() && stateHas("\"reason\":\"not_stored\""));
+	CHECK(command("battery_mode monitor"));
+	run(60);
+	fileSystemFails = false;
+	CHECK(command("battery_mode battery_saver"));
+	for(int second = 0; second < 120; second++)
+	{
+		run(1);
+		CHECK(simulated.writes.empty() || files["/before.cfg"].find(" 3 0 20 1500 ") != std::string::npos);
+	}
+	CHECK(simulated.registers[Brand::Reserve] == 100 && stateHas("\"strategy\":\"hold\"") && stateHas("\"condition\":\"active\""));
+	CHECK(command("battery_mode monitor"));
+	run(120);
+	CHECK(simulated.registers[Brand::Reserve] == 20 && simulated.registers[Brand::Power] == 1500 && files["/before.cfg"] == "0\n" && files["/before2.cfg"] == "0\n");
+	inventedWrites.clear();
+}
+
 int main(int count, char** arguments)
 {
 	monitor.start(0);
@@ -416,8 +510,10 @@ int main(int count, char** arguments)
 	schedulesByCommand();
 	turnedOff();
 	settingsOfADeye();
-	CHECK(forbiddenRequests == 0);
 	printf("FILE %s", files["/battery.cfg"].c_str());
+	savedBeforeChanged();
+	safeFileSurvives();
+	CHECK(forbiddenRequests == 0);
 	printf(failures ? "%d checks FAILED\n" : "all checks passed\n", failures);
 	return failures != 0;
 }

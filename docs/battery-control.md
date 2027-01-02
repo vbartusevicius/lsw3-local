@@ -34,6 +34,22 @@ passive timeout is 0.
 - `loop` ignores changes under 100 W, except to start and stop.
 - After 10 minutes at 0 W, `loop` no longer repeats it.
 
+### Battery saver without a window
+**Built and simulated only. No inverter uses it yet.** Some inverters cannot be told a window of power. For those, battery saver would change some of their own settings:
+
+| Strategy | When | What it does |
+|---|---|---|
+| `hold` | normally | the inverter charges from the sun and does not discharge while the grid is there |
+| `topup` | charge is at or below the floor | the inverter charges from the grid, up to the target |
+
+- **It writes only when that changes**, one setting after the other, with the limits below. `monitor` and `battery_saver` are the only modes.
+- **What you had is stored first**, in two copies, and comes back when the mode goes to `monitor`, also after a power cut. Nothing is changed while it cannot be stored.
+- **If the inverter refuses or adjusts a value**, or does not take the limits, everything is brought back and battery saver stops.
+- **A record that is damaged, or of another inverter or version, is never used and never overwritten.** Set the settings by hand, then send [`forget_before yes`](interfaces.md#control-keys).
+- **What you change meanwhile stays**, on the inverter or anywhere else. Battery saver then stops, the mode goes to `monitor`, and only the rest is brought back. A change on the
+  inverter's display in the same second in which the logger writes that setting can be lost.
+- **Turning control off writes nothing**, as always, so the inverter stays as it is. Turn control on with the mode `monitor` to get your settings back.
+
 ## The inverter's own mode
 `passive` lets the logger control the battery. In every other mode the inverter follows its own rules, and battery control
 waits.

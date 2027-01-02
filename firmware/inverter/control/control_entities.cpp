@@ -17,6 +17,8 @@ constexpr size_t BatteryCount = sizeof(BatteryEntities) / sizeof(BatteryEntities
 constexpr ControlEntity ReadingEntity = { "select", ReadingIntervalKey, "Reading interval in seconds", ReadingIntervalKey, nullptr, ",\"ops\":[\"1\",\"2\",\"5\",\"10\"]" };
 constexpr ControlEntity ResultEntity = { "sensor", "setting_request", "Last setting change", "setting_request", nullptr };
 
+bool hasBatteryControl(const Profile& profile) { return profile.battery() || profile.batteryStates(); }
+
 bool isSwitch(const Setting& setting) { return setting.kind == Setting::Kind::Choice && setting.highest == setting.lowest + 1; }
 
 const char* componentOf(const Setting& setting)
@@ -50,17 +52,17 @@ ControlEntity entityOf(const Profile& profile, size_t index)
 	index -= profile.settings().size();
 	if(profile.settings().size() && !index--)
 		return ResultEntity;
-	if(profile.battery())
+	if(hasBatteryControl(profile))
 	{
 		if(index < BatteryCount)
 			return BatteryEntities[index];
 		index -= BatteryCount;
-		if(index < numberSettings().size())
+		if(index < numberSettings(profile).size())
 		{
-			const NumberSetting& number = numberSettings()[index];
+			const NumberSetting& number = numberSettings(profile)[index];
 			return { "number", number.key, number.name, number.key, nullptr };
 		}
-		index -= numberSettings().size();
+		index -= numberSettings(profile).size();
 	}
 	return index < profile.controlEntities().size() ? profile.controlEntities()[index] : ReadingEntity;
 }
@@ -72,6 +74,16 @@ void addOptions(size_t count, const Name& name, Text& out)
 	for(size_t i = 0; i < count; i++)
 		out.addFormat("%s\"%s\"", i ? "," : "", name(i));
 	out.add("]");
+}
+
+void addModes(const Profile& profile, Text& out)
+{
+	BatteryMode offered[static_cast<size_t>(BatteryMode::Standby) + 1];
+	size_t count = 0;
+	for(size_t i = 0; i <= static_cast<size_t>(BatteryMode::Standby); i++)
+		if(offersMode(profile, static_cast<BatteryMode>(i)))
+			offered[count++] = static_cast<BatteryMode>(i);
+	addOptions(count, [&offered](size_t i) { return modeName(offered[i]); }, out);
 }
 
 void addRange(const Setting& setting, Text& out)
@@ -98,7 +110,7 @@ void addRange(const Setting& setting, Text& out)
 size_t controlEntityCount(const Profile& profile)
 {
 	const size_t settings = profile.settings().size();
-	return (settings ? settings + 1 : 0) + (profile.battery() ? BatteryCount + numberSettings().size() : 0) + profile.controlEntities().size() + 1;
+	return (settings ? settings + 1 : 0) + (hasBatteryControl(profile) ? BatteryCount + numberSettings(profile).size() : 0) + profile.controlEntities().size() + 1;
 }
 
 bool hasRules(const Profile& profile)
@@ -138,7 +150,7 @@ void writeControlDiscovery(const Monitor& monitor, size_t index, const Device& d
 	if(!isSensor)
 		out.addFormat(",\"cmd_t\":\"~/inverter/set/%s\"", entity.key);
 	if(!strcmp(entity.key, "battery_mode"))
-		addOptions(static_cast<size_t>(BatteryMode::Standby) + 1, [](size_t i) { return modeName(static_cast<BatteryMode>(i)); }, out);
+		addModes(profile, out);
 	if(setting)
 		addRange(*setting, out);
 	if(number)

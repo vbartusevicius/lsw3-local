@@ -17,9 +17,15 @@ struct ControlReport
 		NotRecognised,		// the owner chose the model, but the inverter does not look like it
 		NotPassive,
 		Active,
+		BringingBack,		// battery saver was turned off, and the inverter gets its settings back
 		Stopped,			// needs the owner, see `reason`
 	};
-	enum class Reason : uint8_t { None, Refused, NoAnswer, TooManyWrites };
+	enum class Reason : uint8_t
+	{
+		None, Refused, NoAnswer, TooManyWrites,
+		// Of the inverters with BatteryStates
+		SettingRefused, SettingNotSeen, CannotBringBack, LimitsDoNotFit, RecordUnusable, NotStored, StillChanged,
+	};
 
 	Condition condition;
 	Reason reason;
@@ -51,6 +57,9 @@ public:
 	// Call about once a second, from the thread that runs the monitor or while it cannot run
 	void tick(Millis now);
 	ControlReport report() const;
+	// Somebody else gave a later order: only watches until the owner chooses again
+	void yield();
+	BatterySample sample() const;
 	// For the other things that may be written
 	WriteTurn& writeTurn() { return turn; }
 
@@ -73,7 +82,6 @@ private:
 	void writeIfNeeded(const BatteryWindow& target, Millis now);
 	bool isPending() const { return turn.isOf(WriteTurn::Writer::Battery); }
 	Millis renewal() const;
-	BatterySample sample() const;
 
 	Monitor& monitor;
 	WriteTurn turn;	// ours exactly while a write of ours is not finished

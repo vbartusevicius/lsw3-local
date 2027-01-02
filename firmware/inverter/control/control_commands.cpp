@@ -23,6 +23,8 @@ const NumberSetting Numbers[] = {
 
 #undef NUMBER_SETTING
 
+constexpr size_t OnlyOfWindows = 3;	// so many come first
+
 constexpr int StorageVersion = 1;
 
 bool applyNumber(const char* key, const char* value, ControlSettings& settings)
@@ -51,6 +53,7 @@ const char* conditionName(ControlReport::Condition condition)
 		case ControlReport::Condition::NotRecognised: return "not_recognised";
 		case ControlReport::Condition::NotPassive: return "not_passive";
 		case ControlReport::Condition::Active: return "active";
+		case ControlReport::Condition::BringingBack: return "bringing_back";
 		case ControlReport::Condition::Stopped: return "stopped";
 	}
 	return "off";
@@ -64,6 +67,13 @@ const char* reasonName(ControlReport::Reason reason)
 		case ControlReport::Reason::Refused: return "refused";
 		case ControlReport::Reason::NoAnswer: return "no_answer";
 		case ControlReport::Reason::TooManyWrites: return "too_many_writes";
+		case ControlReport::Reason::SettingRefused: return "setting_refused";
+		case ControlReport::Reason::SettingNotSeen: return "setting_not_seen";
+		case ControlReport::Reason::CannotBringBack: return "cannot_bring_back";
+		case ControlReport::Reason::LimitsDoNotFit: return "limits_do_not_fit";
+		case ControlReport::Reason::RecordUnusable: return "record_unusable";
+		case ControlReport::Reason::NotStored: return "not_stored";
+		case ControlReport::Reason::StillChanged: return "still_changed";
 	}
 	return nullptr;
 }
@@ -82,6 +92,17 @@ const char* nextWord(const char* text, char* word, size_t capacity)
 }
 
 Span<NumberSetting> numberSettings() { return Numbers; }
+
+Span<NumberSetting> numberSettings(const Profile& profile)
+{
+	const Span<NumberSetting> all = Numbers;
+	return profile.battery() || !profile.batteryStates() ? all : Span<NumberSetting>(all.begin() + OnlyOfWindows, all.size() - OnlyOfWindows);
+}
+
+bool offersMode(const Profile& profile, BatteryMode mode)
+{
+	return profile.battery() || !profile.batteryStates() || mode == BatteryMode::Monitor || mode == BatteryMode::BatterySaver;
+}
 
 bool applyCommand(const char* key, const char* value, ControlSettings& settings)
 {
@@ -145,10 +166,8 @@ bool parseSettings(const char* text, ControlSettings& settings)
 	return true;
 }
 
-void writeBatteryControl(const BatteryControl& battery, const Monitor& monitor, Text& out)
+void writeBatteryControl(const ControlSettings& settings, const ControlReport& report, const Monitor& monitor, Text& out)
 {
-	const ControlSettings& settings = battery.settings();
-	const ControlReport report = battery.report();
 	const auto addName = [&out](const char* key, const char* value)
 	{
 		if(value)

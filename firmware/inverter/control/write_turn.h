@@ -9,7 +9,7 @@ namespace inverter {
 class WriteTurn
 {
 public:
-	enum class Writer : uint8_t { Nobody, Battery, StorageMode, ExportLimit, Schedule, Setting };
+	enum class Writer : uint8_t { Nobody, Battery, StorageMode, ExportLimit, Schedule, Setting, Saver };
 
 	explicit WriteTurn(Monitor& monitor) : monitor(monitor) {}
 

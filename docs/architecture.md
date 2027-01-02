@@ -43,6 +43,7 @@ small library of its own, and one inverter family is one class in it.
 | `Controls` | everything that can be changed, by the names that commands have; the one place that lists a family whose control needs a state, such as `SofarG3Control` |
 | `BatteryPort` | how one family is told the battery power to stay within. A profile that has one gets battery control |
 | `BatteryControl` | the battery modes; `BatterySaver` finds the window for one of them, `WritePolicy` decides when a write is really needed |
+| `BatteryStates`, `StateSaver` | for inverters without such a window: a profile says which of its settings mean Hold and Top up, and the saver sets them and brings back what the owner had. Only an invented brand in the tests has this yet |
 | `InverterSettingControl` | changes a `Setting` of a profile, once, when the owner asks |
 | `StorageModeControl`, `ExportLimitControl`, `ScheduleControl` | the same for what a Sofar G3 keeps in several registers; in its folder, with `schedule`: what is valid, and as text |
 | `WriteTurn` | one writer at a time, and a limit of 20 an hour and 200 a day for what the logger writes by itself |
@@ -198,6 +199,8 @@ all this with real browsers.
 3. To give it common values, add blocks and sensors, as in `profiles/deye/profile.cpp`.
 4. If the logger may tell its battery a window, give the profile a `BatteryPort` in `battery()`, accept its write in `takes`, and say in `steersBattery` which registers decide over the battery. Without that, the
    logger does not notice when another program takes over.
+   If it cannot, but some of its settings have the same effect, give the profile `BatteryStates` in `batteryStates()`: the keys, up to 12, and their values for Hold and Top up. Read the rules in
+   `control/battery_states.h` first: the battery must still supply the home in an outage, and topping up must end by itself.
 5. Add a simulated inverter to `firmware/inverter/tests/test_inverter.cpp`.
 6. Say "untested" in its name until someone has seen it work with a real inverter.
 
@@ -207,7 +210,7 @@ Nothing outside the profile changes: the page draws what it gets, in a drawer of
 - **A section**: a function that reads the registers and writes rows, and a line in the profile's `Section` table. See `profiles/deye/sections.cpp`. It
   opens nothing while the registers are unknown. A row that starts with a `DaySlot` is a part of the day: the page draws those as a bar over 24 hours.
 - **A setting**: a line in the profile's `Setting` table, and `.with("its_key")` on the cell that shows it. The page, the commands, the limits and reading back
-  come with it, and so does the control in Home Assistant. Only with a source for the register and its range. The profile must read that register, or the setting never appears. At most 61 in one profile, or 52 with a `BatteryPort`. The key `inverter_mode` belongs to the line that shows the mode.
+  come with it, and so does the control in Home Assistant. Only with a source for the register and its range. The profile must read that register, or the setting never appears. At most 61 in one profile, 52 with a `BatteryPort`, or 55 with `BatteryStates`. The key `inverter_mode` belongs to the line that shows the mode.
   With `about`, one explanation per option, a choice says what each does; the mode then becomes cards.
   A number below zero needs only a lowest value below zero. One over two registers names their order, `HighFirst` or `LowFirst`.
   `tests/invented_brand.h` has all of these, and its test shows that a profile is enough.

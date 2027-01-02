@@ -9,6 +9,7 @@ const char* strategyName(SaverStrategy strategy)
 		case SaverStrategy::None: break;
 		case SaverStrategy::Window: return "window";
 		case SaverStrategy::Loop: return "loop";
+		case SaverStrategy::Hold: return "hold";
 		case SaverStrategy::TopUp: return "topup";
 	}
 	return "none";

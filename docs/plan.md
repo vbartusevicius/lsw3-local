@@ -67,8 +67,8 @@ was done, and when, in the [lab log](lab-log.md).
    does Wi-Fi keep up?
 
 ## Battery saver for any inverter
-Today it needs an inverter whose battery can be told a window of power, as a Sofar G3 can. For others the decisions would be shared, and a profile would only say how its inverter does
-three things:
+Today it needs an inverter whose battery can be told a window of power, as a Sofar G3 can. For others the decisions are shared, and a profile only says how its inverter does
+three things. [How it works](battery-control.md#battery-saver-without-a-window). Built and simulated; no profile of a real inverter has it yet.
 
 | State | The inverter is told | When |
 |---|---|---|
@@ -79,14 +79,12 @@ three things:
 - **The inverter does the quick part.** The logger writes only when the state changes, with the limits it has now, and does not steer power all the time.
 - **Hold must still let the battery supply the home in an outage.** Otherwise it defeats its purpose.
 - **Top up must end by itself** if the logger dies: the inverter needs a target of its own.
-- "Normal" has to bring back what the owner had before. Where is that kept over a restart, and what if the owner changes it meanwhile?
 
 Steps, each one usable alone:
-1. The page: it shows a Sofar's modes, and the button for its passive mode, to every family with battery control. They must come from the profile, too.
-2. The three states as an interface of the profile. Sofar keeps its window and its loop. An invented inverter in the tests gets the saver from its profile alone.
-3. Deye. **Guess:** raise the charge of its time of use slots to hold, and let a slot charge from the grid to top up. Setting the discharge current to 0 may also
+1. The page: it shows a Sofar's modes, and the button for its passive mode, to every family with battery control. They must come from the profile, too, and so must the fields: without a window only battery saver, floor, target and power.
+2. Deye. **Guess:** raise the charge of its time of use slots to hold, and let a slot charge from the grid to top up. Setting the discharge current to 0 may also
    block the battery in an outage. First ask its owner, and read the document: does the charge of a slot count without the grid?
-4. Until owners of that family have reported that it works, the page shows it under **Experimental**, closed and off. An owner can turn it on after reading:
+3. Until owners of that family have reported that it works, the page shows it under **Experimental**, closed and off. An owner can turn it on after reading:
    - **what it does:** the three states in plain words, and which settings of the inverter it changes, with their present values
    - **the risks:** nobody has tried it on this family; the battery may not supply the home in an outage, or may charge from the grid at a high price; if the logger dies,
      the last state stays; every change wears the inverter's memory a little. And how to get back: turn it off, and which settings to look at on the inverter's display
@@ -120,7 +118,7 @@ sell power" is a limit in W, and nothing in it counts kWh. The logger would coun
 | Deye | keep the present values; then lowest charge in the time of use slots, sell power, work mode that sells first | the kept values back | **guess**: the registers are known, what they do together was not tried |
 | Sofar | passive mode with a window that discharges | the window or mode from before | **guess**: the window limits the battery, not the sale, so the home's use comes off. It ends by itself only with a passive timeout |
 
-Like "Normal" above, it must bring back what was there before, also after a power cut in the middle. Solve that once for both.
+It must bring back what was there before, also after a power cut in the middle. `StateSaver` does that for the other states.
 
 Questions for the owner who asked:
 1. Does "20 kWh" mean what the meter exports, or what leaves the battery?

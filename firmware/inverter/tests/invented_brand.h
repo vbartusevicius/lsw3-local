@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../control/battery_port.h"
+#include "../control/battery_states.h"
 #include "../control/control_write.h"
 #include "../profile.h"
 
@@ -114,5 +115,69 @@ constexpr Setting InventedBrand::Settings[];
 constexpr Section InventedBrand::Sections[];
 constexpr InventedBattery InventedBrand::Battery;
 constexpr uint16_t InventedWrite::Steered, InventedWrite::Lowest;
+
+// Another one, whose battery cannot be told a window: it keeps a reserve, and charges up to it from the grid when that is allowed
+class ReserveStates final : public BatteryStates
+{
+public:
+	constexpr ReserveStates() {}
+	Span<const char* const> keys() const override { return Keys; }
+	int32_t value(State state, size_t index, int32_t, const SaverLimits& limits) const override
+	{
+		const bool isToppingUp = state == State::TopUp;
+		return index == 0 ? isToppingUp : index == 1 ? (isToppingUp ? limits.target : 100) : limits.topUpPower;
+	}
+
+private:
+	static constexpr const char* Keys[] = { "grid_charge", "reserve", "grid_charge_power" };
+};
+
+class ReserveBrand final : public Profile
+{
+public:
+	const char* id() const override { return "reserve"; }
+	const char* name() const override { return "Reserve 5000"; }
+	Span<RegisterRange> fingerprint() const override { return Fingerprint; }
+	bool recognise(const RegisterStore& registers, Identity& identity) const override
+	{
+		uint16_t mark;
+		const bool found = registers.get(holding(Mark), mark) && mark >> 4 == 0xACE;	// its last digit is the serial number
+		snprintf(identity.serial, sizeof(identity.serial), "RES%u", found ? mark & 15u : 0u);
+		return found;
+	}
+	Span<Block> blocks() const override { return Blocks; }
+	Span<Sensor> sensors() const override { return Sensors; }
+	void readStatus(const RegisterStore&, Status& status) const override { status.state = "Running"; }
+	Span<Setting> settings() const override { return Settings; }
+	const BatteryStates* batteryStates() const override { return &States; }
+
+	static constexpr uint16_t Mark = 0x4000, Charge = 0x4001, Flags = 0x4010, Reserve = 0x4100, Power = 0x4200;	// far apart, so each is read alone
+
+private:
+	static constexpr RegisterRange Fingerprint[] = { { FunctionCode::ReadHolding, Mark, 1 } };
+	static constexpr Block Blocks[] = {
+		{ { FunctionCode::ReadHolding, Charge, 1 }, Period::Fast, 0 },
+		{ { FunctionCode::ReadHolding, Flags, 1 }, Period::Slow, 0 },
+		{ { FunctionCode::ReadHolding, Reserve, 1 }, Period::Slow, 0 },
+		{ { FunctionCode::ReadHolding, Power, 1 }, Period::Slow, 0 },
+	};
+	static constexpr Sensor Sensors[] = { { Metric::BatteryCharge, holding(Charge), unsigned16, 1, 0 } };
+	static constexpr const char* OffOn[] = { "Off", "On" };
+	static constexpr Setting Settings[] = {
+		{ "grid_charge", "Charge from the grid", Setting::Kind::Choice, Flags, 2, 1, 0, 1, "", OffOn },
+		{ "reserve", "Reserve", Setting::Kind::Number, Reserve, 0, 16, 10, 100, "%", nullptr },
+		{ "grid_charge_power", "Power from the grid", Setting::Kind::Number, Power, 0, 16, 0, 8000, "W", nullptr },
+	};
+	static constexpr ReserveStates States{};
+};
+
+constexpr const char* ReserveStates::Keys[];
+constexpr uint16_t ReserveBrand::Mark, ReserveBrand::Charge, ReserveBrand::Flags, ReserveBrand::Reserve, ReserveBrand::Power;
+constexpr RegisterRange ReserveBrand::Fingerprint[];
+constexpr Block ReserveBrand::Blocks[];
+constexpr Sensor ReserveBrand::Sensors[];
+constexpr const char* ReserveBrand::OffOn[];
+constexpr Setting ReserveBrand::Settings[];
+constexpr ReserveStates ReserveBrand::States;
 
 }

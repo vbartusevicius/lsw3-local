@@ -57,6 +57,7 @@ public:
 	bool isDeye = false;			// it takes other writes
 	// How it treats writes
 	bool refuseAll = false;
+	std::map<int, uint16_t> most;	// it takes more for a register, but keeps this
 	int refuseNext = 0;				// so many
 	uint8_t refusal = 2;			// the exception it gives
 	bool refuseWindows = false;		// takes only a fixed power, lowest = highest
@@ -217,6 +218,9 @@ private:
 		if(record.start != 0x1187)
 		{
 			set(record.start, record.values);
+			for(const auto& limit : most)
+				if(registers[limit.first] > limit.second)
+					registers[limit.first] = limit.second;
 			return;
 		}
 		lowest = record.lowest();

@@ -34,7 +34,7 @@ protected:
 
 	// False when it is not possible now: control is off, no inverter that takes it, the present setting is not known, or a
 	// change is under way. True without a write when the inverter has it already.
-	bool request(const ControlWrite& order);
+	bool request(const ControlWrite& order, WriteTurn::Cause cause = WriteTurn::Cause::Owner);
 	// The registers that `like` would write, as they are
 	bool current(const ControlWrite& like, uint16_t (&values)[ControlWrite::MaxRegisters]) const;
 	// The same, but what was just confirmed goes before registers that were not read since
@@ -58,7 +58,7 @@ private:
 
 	bool isAllowed() const;
 	// Done only once the registers show it
-	bool hasToShow() const { return us == WriteTurn::Writer::Schedule || us == WriteTurn::Writer::Setting; }
+	bool hasToShow() const { return us == WriteTurn::Writer::Schedule || us == WriteTurn::Writer::Setting || us == WriteTurn::Writer::Saver; }
 	bool isOvertaken() const;	// another program wrote there after the order
 	bool isThere() const;		// what is wanted
 	bool isUnchanged() const;	// what was there before
@@ -77,6 +77,7 @@ private:
 	ControlWrite wanted;
 	uint16_t before[ControlWrite::MaxRegisters] = {};
 	ChangeResult last = ChangeResult::None;
+	WriteTurn::Cause wantedBy = WriteTurn::Cause::Owner;
 	bool repeated = false;	// the same order as the last one: something may send it all the time
 	bool retried = false;
 	uint8_t refusals = 0;
@@ -90,10 +91,12 @@ private:
 class InverterSettingControl : public SettingControl
 {
 public:
-	InverterSettingControl(BatteryControl& battery, Monitor& monitor) : SettingControl(battery, monitor, WriteTurn::Writer::Setting) {}
+	InverterSettingControl(BatteryControl& battery, Monitor& monitor, WriteTurn::Writer who = WriteTurn::Writer::Setting) : SettingControl(battery, monitor, who) {}
 
 	// False for anything that the profile does not list or that is out of range, and while an earlier change is under way
-	bool change(const char* key, const char* value);
+	bool change(const char* key, const char* value) { return change(key, value, nullptr, WriteTurn::Cause::Owner); }
+	// Cancelled when the inverter turns out to have something else than `expected`
+	bool change(const char* key, const char* value, const int32_t* expected, WriteTurn::Cause cause);
 	void cancel();
 	void tick(Millis now);
 	bool isIdle() const { return !next && SettingControl::isIdle(); }
@@ -108,6 +111,9 @@ private:
 	const char* latestKey = nullptr;
 	// Waits for a fresh look at the register: it may have been changed on the inverter since, and its other bits are written back
 	const Setting* next = nullptr;
+	bool isConditional = false;
+	int32_t expectedValue = 0;
+	WriteTurn::Cause nextCause = WriteTurn::Cause::Owner;
 	char nextValue[Setting::LongestValue + 1] = {};
 	Stopwatch asked;
 };

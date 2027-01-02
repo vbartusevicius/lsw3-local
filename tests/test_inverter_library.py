@@ -365,8 +365,8 @@ class InverterLibraryTest(unittest.TestCase):
                    LIBRARY / "tests" / "test_control.cpp"]
         out = self.run_program(sources, "-std=gnu++14", *STRICT, env={"SHOW_JSON": "1"})
         documents = [json.loads(line[5:]) for line in out.splitlines() if line.startswith("JSON ")]
-        of_a_sofar, of_a_deye, of_the_invented = 17, 34, 12
-        self.assertEqual(sum("cmd_t" in d for d in documents), of_a_sofar + of_a_deye + of_the_invented)
+        of_a_sofar, of_a_deye, of_the_invented, of_the_one_with_states = 17, 34, 12, 8
+        self.assertEqual(sum("cmd_t" in d for d in documents), of_a_sofar + of_a_deye + of_the_invented + of_the_one_with_states)
 
     def test_guests(self):
         sources = [*LIBRARY.glob("*.cpp"), *LIBRARY.glob("profiles/*/*.cpp"), *LIBRARY.glob("definitions/*.cpp"), *LIBRARY.glob("control/*.cpp"),

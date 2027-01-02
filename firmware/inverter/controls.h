@@ -2,6 +2,7 @@
 
 #include "control/battery_control.h"
 #include "control/setting_control.h"
+#include "control/state_saver.h"
 #include "profiles/sofar_g3/control.h"
 
 namespace inverter {
@@ -13,7 +14,7 @@ constexpr size_t LongestRules = 1024;	// as writeRules() writes them
 class Controls
 {
 public:
-	explicit Controls(Monitor& monitor) : battery(monitor), setting(battery, monitor), sofar(battery, monitor), monitor(monitor) {}
+	explicit Controls(Monitor& monitor) : battery(monitor), setting(battery, monitor), states(battery, monitor), sofar(battery, monitor), monitor(monitor) {}
 
 	// False when it was refused, or there is no such key
 	bool execute(const char* key, const char* value);
@@ -24,12 +25,15 @@ public:
 	// Call about once a second, from the thread that runs the monitor or while it cannot run
 	void tick(Millis now);
 
+	// How battery control is going, whichever way this inverter has
+	ControlReport report() const;
 	// Everything about control as one JSON object. Unknown members are left out.
 	void writeReport(Text& out) const;
 	void writeRules(Text& out) const { inverter::writeRules(sofar.schedule, out); }
 
 	BatteryControl battery;
 	InverterSettingControl setting;
+	StateSaver states;
 	SofarG3Control sofar;
 
 private:

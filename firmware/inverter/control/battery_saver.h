@@ -20,6 +20,7 @@ enum class SaverStrategy : uint8_t
 	None,
 	Window,	// 0 to the maximum: the inverter itself follows the sun, and nothing more has to be written
 	Loop,	// for inverters that do not respect that window: a fixed power, adjusted from the measured grid power
+	Hold,	// for inverters without a window: they are set to charge from the sun and not to discharge
 	TopUp,	// charge fell to the floor: charging, also from the grid, up to the target
 };
 const char* strategyName(SaverStrategy strategy);
