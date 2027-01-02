@@ -144,7 +144,7 @@ ModbusClient::Frame ModbusClient::findAnswer(const uint8_t*& data, size_t& lengt
 void ModbusClient::keep(const uint8_t* pdu)
 {
 	memcpy(answerPdu, pdu, expected.length);
-	for(size_t i = 0; i < RegisterRange::MaxCount && 2 * i + 4 <= expected.length; i++)
+	for(size_t i = 0; i < RegisterRange::OwnMaxCount && 2 * i + 4 <= expected.length; i++)
 		registers[i] = static_cast<uint16_t>(pdu[2 + 2 * i] << 8 | pdu[3 + 2 * i]);
 }
 

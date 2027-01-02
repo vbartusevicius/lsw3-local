@@ -15,10 +15,14 @@ struct TextEntity
 	const char* (*read)(const Status& status);	// nullptr or empty while unknown
 };
 
-const TextEntity TextEntities[] = {
-	{ "state", "State", [](const Status& status) { return status.state; } },
-	{ "mode", "Storage mode", [](const Status& status) { return status.mode; } },
-	{ "faults", "Faults", [](const Status& status) -> const char* { return status.faults; } },
+const char* stateOf(const Status& status) { return status.state; }
+const char* modeOf(const Status& status) { return status.mode; }
+const char* faultsOf(const Status& status) { return status.faults; }
+
+constexpr TextEntity TextEntities[] = {
+	{ "state", "State", stateOf },
+	{ "mode", "Storage mode", modeOf },
+	{ "faults", "Faults", faultsOf },
 };
 constexpr size_t MaxDetailText = 128;
 

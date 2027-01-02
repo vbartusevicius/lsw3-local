@@ -26,9 +26,12 @@ struct Register
 
 struct RegisterRange
 {
-	FunctionCode function;
-	uint16_t start;
-	uint8_t count;
+	FunctionCode function = {};
+	uint8_t count = 0;		// before `start`, or each of the many would need two bytes more
+	uint16_t start = 0;
+
+	constexpr RegisterRange() = default;
+	constexpr RegisterRange(FunctionCode function, uint16_t start, uint8_t count) : function(function), count(count), start(start) {}
 
 	// The wire can carry up to 125 registers in one Modbus frame; guests (ha-solarman, pymodbus) may ask for that many.
 	static constexpr uint8_t MaxCount = 125;

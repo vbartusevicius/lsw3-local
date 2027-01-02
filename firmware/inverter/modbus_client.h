@@ -36,7 +36,7 @@ public:
 	// True once the request is finished
 	bool finished(Millis now, Outcome& outcome);
 	void cancel() { waiting = false; }
-	// Of an answered read of registers
+	// Of an answered read of registers, as many as we ask for ourselves
 	const uint16_t* values() const { return registers; }
 	// Of any answered request: the function and what follows it
 	const uint8_t* answer() const { return answerPdu; }
@@ -65,7 +65,7 @@ private:
 	Millis quietSince = 0;
 	bool waiting = false;
 	uint8_t refusalCode = 0;
-	uint16_t registers[RegisterRange::MaxCount] = {};
+	uint16_t registers[RegisterRange::OwnMaxCount] = {};
 	uint8_t answerPdu[LongestPdu] = {};
 };
 

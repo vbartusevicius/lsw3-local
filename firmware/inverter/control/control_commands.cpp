@@ -11,20 +11,20 @@ namespace {
 
 constexpr int32_t Most = ControlSettings::MostWatts;
 
-#define NUMBER_SETTING(member, type) \
-	[](const ControlSettings& settings) -> int32_t { return settings.member; }, \
-	[](ControlSettings& settings, int32_t value) { settings.member = static_cast<type>(value); }
+// Not lambdas: in C++14 those would put the table into the small fixed memory
+template <typename T, T ControlSettings::*Member>
+int32_t numberOf(const ControlSettings& settings) { return settings.*Member; }
+template <typename T, T ControlSettings::*Member>
+void setNumber(ControlSettings& settings, int32_t value) { settings.*Member = static_cast<T>(value); }
 
-const NumberSetting Numbers[] = {
-	{ "charge_power", "Charge power", "W", -Most, Most, 100, NUMBER_SETTING(chargePower, int32_t) },
-	{ "auto_limit", "Automatic limit", "W", ControlSettings::LeastAutoLimit, Most, 100, NUMBER_SETTING(autoLimit, int32_t) },
-	{ "saver_max_power", "Battery saver maximum", "W", 0, Most, 100, NUMBER_SETTING(saverMaxPower, int32_t) },
-	{ "charge_floor", "Top up from", "%", 0, ControlSettings::HighestFloor, 1, NUMBER_SETTING(chargeFloor, uint8_t) },
-	{ "charge_target", "Top up to", "%", ControlSettings::LeastTopUp, 100, 1, NUMBER_SETTING(chargeTarget, uint8_t) },
-	{ "top_up_power", "Top-up power", "W", 0, Most, 100, NUMBER_SETTING(topUpPower, int32_t) },
+constexpr NumberSetting Numbers[] = {
+	{ "charge_power", "Charge power", "W", -Most, Most, 100, numberOf<int32_t, &ControlSettings::chargePower>, setNumber<int32_t, &ControlSettings::chargePower> },
+	{ "auto_limit", "Automatic limit", "W", ControlSettings::LeastAutoLimit, Most, 100, numberOf<int32_t, &ControlSettings::autoLimit>, setNumber<int32_t, &ControlSettings::autoLimit> },
+	{ "saver_max_power", "Battery saver maximum", "W", 0, Most, 100, numberOf<int32_t, &ControlSettings::saverMaxPower>, setNumber<int32_t, &ControlSettings::saverMaxPower> },
+	{ "charge_floor", "Top up from", "%", 0, ControlSettings::HighestFloor, 1, numberOf<uint8_t, &ControlSettings::chargeFloor>, setNumber<uint8_t, &ControlSettings::chargeFloor> },
+	{ "charge_target", "Top up to", "%", ControlSettings::LeastTopUp, 100, 1, numberOf<uint8_t, &ControlSettings::chargeTarget>, setNumber<uint8_t, &ControlSettings::chargeTarget> },
+	{ "top_up_power", "Top-up power", "W", 0, Most, 100, numberOf<int32_t, &ControlSettings::topUpPower>, setNumber<int32_t, &ControlSettings::topUpPower> },
 };
-
-#undef NUMBER_SETTING
 
 constexpr size_t OnlyOfWindows = 3;	// so many come first, and the power from the grid is the last
 
