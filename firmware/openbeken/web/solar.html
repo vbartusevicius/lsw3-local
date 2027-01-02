@@ -681,7 +681,7 @@ function render(){
 
   // Settings of the inverter: visible only when the profile can be controlled
   var cond=S.control&&S.control.condition;
-  var ctrlVisible=!!cond&&cond!=="not_supported"&&cond!=="not_recognised"&&!silent&&!unknown;
+  var ctrlVisible=!!cond&&!!S.control.modes&&cond!=="not_supported"&&cond!=="not_recognised"&&!silent&&!unknown;
   S.controlVisible=ctrlVisible;
   // Modes of the inverter itself that the logger can choose, with an export limit next to them. Others have them among their settings.
   S.ownModes=ctrlVisible&&!!S.control.storage_modes;

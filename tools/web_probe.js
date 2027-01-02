@@ -393,6 +393,20 @@ const behaviours = {
     expect((await page.textContent('#logger-ctrl .ctrl-confirm')).includes('choose \u201cWatch only\u201d first'), 'turning off does not say how to end it');
   }],
 
+  'inverter-lost-between': ['control-active-saver', async page => {	// after /solar.json, so the report knows no profile and lists nothing
+    let lost = 0;
+    await page.route('**/solar/control.json*', async route => {
+      const answer = await route.fetch(), report = await answer.json();
+      lost++;
+      for (const key of ['modes', 'fields', 'storage_modes']) delete report[key];
+      await route.fulfill({ json: { ...report, condition: 'waiting', text: 'Waiting for the inverter' } });
+    });
+    await page.waitForFunction(() => window.S.control && !window.S.control.modes, null, { timeout: 60000 });
+    await page.unroute('**/solar/control.json*');
+    await page.waitForFunction(() => window.S.control.modes, null, { timeout: 60000 }).catch(() => fail('stuck', `no new report after ${lost} without the lists`));
+    expect(await page.locator('#bat-mode').isVisible() && await page.locator('#ctrl-modes button').count() === 5, 'battery mode is not back');
+  }],
+
   stop: ['control-limited', async (page, posts) => {	// for all settings, so it is with the logger
     await page.click('#logger-ctrl .switch');
     await page.waitForTimeout(300);
