@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "registers.h"
 
 #include "../../text.h"
 
@@ -12,13 +13,9 @@ constexpr uint16_t FaultRegisters = 12;
 constexpr uint16_t SerialNumber = 0x0445;
 constexpr uint16_t BatteryVoltage = 0x0604;
 constexpr uint16_t Battery2Voltage = 0x060B;
-constexpr uint16_t StorageMode = 0x1110;
 constexpr uint16_t BatteryAmpereHours = 0x066B;		// what the battery reports; newer inverter software only
 constexpr uint16_t BatteryProtocol = 0x1046;
 constexpr uint16_t DepthOfDischarge = 0x104D, BackupDepthOfDischarge = 0x104E;
-constexpr uint16_t PassiveTimeout = 0x1184;	// and what follows it; for control/battery_control.cpp
-constexpr uint16_t ExportLimit = 0x1023;	// on or off, and 100 W; for control/setting_control.cpp
-constexpr uint16_t TimingRule = 0x1111, TimeOfUseRule = 0x1120, PeakShaving = 0x1130;	// for control/setting_control.cpp, too
 constexpr uint16_t SofarBts = 11;	// raises its voltage to about 400 V, but counts ampere hours at 51.2 V
 constexpr double SofarBtsVolts = 51.2;
 constexpr uint16_t MostAmpereHours = 10000;
@@ -48,16 +45,16 @@ constexpr Block Blocks[] = {
 	{ { FunctionCode::ReadHolding, BatteryVoltage, 14 }, Period::Fast, 0 },
 	{ { FunctionCode::ReadHolding, State, 40 }, Period::Slow, 23 },
 	{ { FunctionCode::ReadHolding, 0x0684, 24 }, Period::Slow, 0 },
-	{ { FunctionCode::ReadHolding, StorageMode, 1 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, StorageModeRegister, 1 }, Period::Slow, 0 },
 	{ { FunctionCode::ReadHolding, BatteryAmpereHours, 1 }, Period::Slow, 0 },
 	{ { FunctionCode::ReadHolding, BatteryProtocol, 1 }, Period::Slow, 0 },
 	{ { FunctionCode::ReadHolding, DepthOfDischarge, 2 }, Period::Slow, 0 },
-	{ { FunctionCode::ReadHolding, PassiveTimeout, 2 }, Period::Slow, 0 },
-	{ { FunctionCode::ReadHolding, ExportLimit, 2 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, PassiveTimeoutRegister, 2 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, ExportLimitRegister, 2 }, Period::Slow, 0 },
 	// Each in one read: the last register tells how saving the others went
-	{ { FunctionCode::ReadHolding, TimingRule, 15 }, Period::Slow, 0 },
-	{ { FunctionCode::ReadHolding, TimeOfUseRule, 16 }, Period::Slow, 0 },
-	{ { FunctionCode::ReadHolding, PeakShaving, 4 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, TimingRegister, 15 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, TimeOfUseRegister, 16 }, Period::Slow, 0 },
+	{ { FunctionCode::ReadHolding, PeakShavingRegister, 4 }, Period::Slow, 0 },
 };
 
 // A model without this battery answers with zeros. Those are not measurements.
@@ -162,10 +159,10 @@ const char* SofarG3::registerName(uint16_t start, uint16_t count) const
 {
 	struct Name { uint16_t start, count; const char* text; };
 	static const Name names[] = {
-		{ StorageMode, 1, "Inverter mode" }, { ExportLimit, 2, "Export limit" }, { PeakShaving, 4, "Peak shaving limits" },
-		{ TimingRule, 1, "Timing: rule shown" }, { TimingRule, 15, "Timing rule" },
-		{ TimeOfUseRule, 1, "Time of use: rule shown" }, { TimeOfUseRule, 16, "Time of use rule" },
-		{ PassiveTimeout, 2, "Passive timeout" }, { 0x1187, 6, "Battery window" },
+		{ StorageModeRegister, 1, "Inverter mode" }, { ExportLimitRegister, 2, "Export limit" }, { PeakShavingRegister, 4, "Peak shaving limits" },
+		{ TimingRegister, 1, "Timing: rule shown" }, { TimingRegister, 15, "Timing rule" },
+		{ TimeOfUseRegister, 1, "Time of use: rule shown" }, { TimeOfUseRegister, 16, "Time of use rule" },
+		{ PassiveTimeoutRegister, 2, "Passive timeout" }, { PassiveWindowRegister, PassiveWindowRegisters, "Battery window" },
 	};
 	for(const Name& name : names)
 		if(name.start == start && name.count == count)
@@ -192,7 +189,7 @@ void SofarG3::readStatus(const RegisterStore& registers, Status& status) const
 		readFaults(registers, status);
 		status.fault = status.fault || value == RecoverableFault || value == PermanentFault;
 	}
-	if(registers.get(holding(StorageMode), value))
+	if(registers.get(holding(StorageModeRegister), value))
 		status.mode = value < ModeCount ? Modes[value] : "Unknown";
 }
 
@@ -211,9 +208,9 @@ uint16_t ratedCycles(const RegisterStore& registers, uint16_t protocol, uint16_t
 // 0x104F has a capacity too, but it is a setting that few owners fill in
 bool SofarG3::steersBattery(uint16_t start, uint16_t count) const
 {
-	constexpr uint16_t StorageMode = 0x1110, PassiveFirst = 0x1187, PassiveLast = 0x118C;
 	const uint32_t end = static_cast<uint32_t>(start) + count;
-	return (start <= StorageMode && StorageMode < end) || (start <= PassiveLast && PassiveFirst < end);
+	return (start <= StorageModeRegister && StorageModeRegister < end)
+		|| (start < PassiveWindowRegister + PassiveWindowRegisters && PassiveWindowRegister < end);
 }
 
 bool SofarG3::readBattery(const RegisterStore& registers, BatteryFacts& battery) const

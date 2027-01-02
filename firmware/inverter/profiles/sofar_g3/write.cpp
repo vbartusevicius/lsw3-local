@@ -1,18 +1,11 @@
 #include "write.h"
 
 #include "profile.h"
+#include "registers.h"
 
 namespace inverter {
 
 namespace {
-
-constexpr uint16_t PassiveWindowRegister = 0x1187;	// wanted grid power, lowest and highest battery power, 32 bits each
-constexpr uint16_t StorageModeRegister = 0x1110;
-constexpr uint16_t PassiveTimeoutRegister = 0x1184;
-constexpr uint16_t ExportLimitRegister = 0x1023;
-constexpr uint16_t PeakShavingRegister = 0x1130;	// most bought, most sold, 32 bits each
-constexpr uint16_t TimingRegister = 0x1111;			// up to 0x111F
-constexpr uint16_t TimeOfUseRegister = 0x1120;		// up to 0x112F
 
 bool isWithin(int32_t value, int32_t low, int32_t high) { return value >= low && value <= high; }
 uint16_t pack(uint8_t high, uint8_t low) { return static_cast<uint16_t>(high << 8 | low); }

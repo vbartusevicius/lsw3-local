@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "registers.h"
 #include "write.h"
 
 #include "../../control/battery_port.h"
@@ -6,8 +7,6 @@
 namespace inverter {
 
 namespace {
-
-constexpr uint16_t StorageModeRegister = 0x1110, PassiveTimeoutRegister = 0x1184;
 
 static_assert(ControlSettings::MostWatts <= SofarG3Write::MostWatts, "every window of battery control can be ordered");
 

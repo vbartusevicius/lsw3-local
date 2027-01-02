@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "registers.h"
 
 #include "schedule.h"
 
@@ -6,8 +7,7 @@ namespace inverter {
 
 namespace {
 
-constexpr uint16_t ExportLimit = 0x1023, ExportLimitStep = 100;
-constexpr uint16_t Timing = 0x1111, TimeOfUse = 0x1120, Shaving = 0x1130;
+constexpr uint16_t ExportLimitStep = 100;
 
 // False while unknown, and for a rule that nobody filled in
 template <typename Rule>
@@ -26,7 +26,7 @@ Cell watts(int32_t value) { return Cell::format("%ld W", static_cast<long>(value
 void timeOfUse(const RegisterStore& registers, SectionWriter& section)
 {
 	TimeOfUseRule rule;
-	if(!read(registers, TimeOfUse, rule))
+	if(!read(registers, TimeOfUseRegister, rule))
 		return;
 	section.open(onOrOff(rule.on));
 	section.row({ "Rule shown", Cell::format("%u of %u, %s", rule.slot + 1u, static_cast<unsigned>(TimeOfUseRule::Slots), rule.on ? "on" : "off") });
@@ -40,7 +40,7 @@ void timeOfUse(const RegisterStore& registers, SectionWriter& section)
 void timing(const RegisterStore& registers, SectionWriter& section)
 {
 	TimingRule rule;
-	if(!read(registers, Timing, rule))
+	if(!read(registers, TimingRegister, rule))
 		return;
 	section.open(onOrOff(rule.charge.on || rule.discharge.on));
 	section.head({ Cell::format("Rule %u of %u", rule.slot + 1u, static_cast<unsigned>(TimingRule::Slots)), "Time", "Power" });
@@ -58,7 +58,7 @@ void timing(const RegisterStore& registers, SectionWriter& section)
 void peakShaving(const RegisterStore& registers, SectionWriter& section)
 {
 	PeakShaving limits;
-	if(!read(registers, Shaving, limits))
+	if(!read(registers, PeakShavingRegister, limits))
 		return;
 	section.open("Set");
 	section.row({ "Most from the grid", watts(limits.buy) });
@@ -68,7 +68,7 @@ void peakShaving(const RegisterStore& registers, SectionWriter& section)
 void exportLimit(const RegisterStore& registers, SectionWriter& section)
 {
 	uint16_t on, steps;
-	if(!registers.get(holding(ExportLimit), on) || !registers.get(holding(ExportLimit + 1), steps) || on > 1)
+	if(!registers.get(holding(ExportLimitRegister), on) || !registers.get(holding(ExportLimitRegister + 1), steps) || on > 1)
 		return;
 	const Cell limit = on ? watts(static_cast<int32_t>(steps) * ExportLimitStep) : Cell("No limit");
 	section.open(limit);

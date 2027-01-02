@@ -1,13 +1,12 @@
 #include "control.h"
 #include "profile.h"
+#include "registers.h"
 
 #include <string.h>
 
 namespace inverter {
 
 namespace {
-
-constexpr uint16_t StorageModeRegister = 0x1110, PassiveTimeoutRegister = 0x1184, TimeoutActionRegister = 0x1185;
 
 const StorageModeName StorageModes[] = {
 	{ StorageMode::SelfUse, "self_use" }, { StorageMode::TimeOfUse, "time_of_use" }, { StorageMode::Timing, "timing" },
