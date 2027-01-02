@@ -286,3 +286,6 @@
 - **Installed `2027.01.02.1043` on the opened logger**, over the web from `0957`, on the real inverter. Inverter back 18 s after the start, settings and chart as before, battery saver on. After
   6 minutes: no restart, 428 answers and 7 failures, 104897 bytes of memory free, nothing written. The page shows all modes and fields of a Sofar, now from its profile. The
   owner tried the scrolling message list there: it works.
+- **Installed `2027.01.02.1524` on the opened logger**, over the web from `1043`, on the real inverter. Inverter back 22 s after the start, settings as before, battery saver on. After
+  5 minutes: no restart, 386 answers and 7 failures, all 7 in the first 22 s, 104932 bytes of memory free, nothing written. A Sofar has no Experimental section, so battery saver without a window is
+  still only tried in simulation.
