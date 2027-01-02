@@ -39,11 +39,12 @@ small library of its own, and one inverter family is one class in it.
 | `snapshot` | all known registers of one moment, packed |
 | `FlashChip` | the interface the board or a test fills in |
 | `publish`, `web` | JSON for MQTT, Home Assistant and the web page |
-| `ControlWrite` | the few things that may be written, and nothing else |
+| `ControlWrite` | the few things that may be written, and nothing else: a `Setting`, or what the write class of a family makes, such as `SofarG3Write` |
+| `Controls` | everything that can be changed, by the names that commands have; the one place that lists a family whose control needs a state, such as `SofarG3Control` |
+| `BatteryPort` | how one family is told the battery power to stay within. A profile that has one gets battery control |
 | `BatteryControl` | the battery modes; `BatterySaver` finds the window for one of them, `WritePolicy` decides when a write is really needed |
-| `schedule` | limits and rules of the inverter's own modes: what is valid, and as text |
-| `StorageModeControl`, `ExportLimitControl`, `ScheduleControl` | change a setting that a Sofar G3 keeps, once, when the owner asks |
-| `InverterSettingControl` | the same for every `Setting` of a profile |
+| `InverterSettingControl` | changes a `Setting` of a profile, once, when the owner asks |
+| `StorageModeControl`, `ExportLimitControl`, `ScheduleControl` | the same for what a Sofar G3 keeps in several registers; in its folder, with `schedule`: what is valid, and as text |
 | `WriteTurn` | one writer at a time, and a limit of 20 an hour and 200 a day for what the logger writes by itself |
 | `ReadingPace` | how often power is read: 1, 2, 5 or 10 seconds |
 | `control_commands`, `control_settings`, `control_entities` | the settings by name, their JSON, and what Home Assistant is told |
@@ -56,8 +57,8 @@ small library of its own, and one inverter family is one class in it.
 | `drv_inverter*` | the OpenBeken driver: serial port and MQTT, and `_web`, `_control`, `_net`, `_file`, `_storage` for the page, control, the server's port layer, stored settings and the recorder |
 
 Rules that keep it that way:
-- **The logger itself can only write a `ControlWrite`**, and it cannot be made for any register or value outside its list. Only
-  battery control and the four classes for the inverter's own settings make them, and only after the owner turned control on. `Monitor::takes` has the last word:
+- **The logger itself can only write a `ControlWrite`**, made from a `Setting` or by the write class of a family. That class alone checks the
+  values, so each of its functions refuses what is out of range. Only battery control and the four classes for the inverter's own settings make them, and only after the owner turned control on. `Monitor::takes` has the last word:
   a recognised inverter, and a write that its own profile lists.
 - **What other programs write goes another way**: `inverter_server` to `Monitor::seatGuest`, as bytes. It is refused there unless the owner
   allowed it, sent once, never repeated, and never counted as ours. When it changes who decides over the battery
@@ -195,7 +196,7 @@ all this with real browsers.
 2. To recognise it by itself, add a profile with a fingerprint, as in `profiles/sofar_hyd_es/`, in a folder of its own, and list it in
    `profiles.cpp`. Every family has the same files: `profile.*`, and `sections.cpp` if it shows how it is set.
 3. To give it common values, add blocks and sensors, as in `profiles/deye/profile.cpp`.
-4. If the logger may control it (`takesControl`), also say in `steersBattery` which registers decide over the battery. Without that, the
+4. If the logger may tell its battery a window, give the profile a `BatteryPort` in `battery()`, accept its write in `takes`, and say in `steersBattery` which registers decide over the battery. Without that, the
    logger does not notice when another program takes over.
 5. Add a simulated inverter to `firmware/inverter/tests/test_inverter.cpp`.
 6. Say "untested" in its name until someone has seen it work with a real inverter.
@@ -206,11 +207,11 @@ Nothing outside the profile changes: the page draws what it gets, in a drawer of
 - **A section**: a function that reads the registers and writes rows, and a line in the profile's `Section` table. See `profiles/deye/sections.cpp`. It
   opens nothing while the registers are unknown. A row that starts with a `DaySlot` is a part of the day: the page draws those as a bar over 24 hours.
 - **A setting**: a line in the profile's `Setting` table, and `.with("its_key")` on the cell that shows it. The page, the commands, the limits and reading back
-  come with it, and so does the control in Home Assistant. Only with a source for the register and its range. The profile must read that register, or the setting never appears. At most 61 in one profile. The key `inverter_mode` belongs to the line that shows the mode.
+  come with it, and so does the control in Home Assistant. Only with a source for the register and its range. The profile must read that register, or the setting never appears. At most 61 in one profile, or 52 with a `BatteryPort`. The key `inverter_mode` belongs to the line that shows the mode.
   With `about`, one explanation per option, a choice says what each does; the mode then becomes cards.
   A number below zero needs only a lowest value below zero. One over two registers names their order, `HighFirst` or `LowFirst`.
   `tests/invented_brand.h` has all of these, and its test shows that a profile is enough.
-- Something that only makes sense as several registers at once, like a rule of a Sofar, needs its own kind in `ControlWrite`.
+- Something that only makes sense as several registers at once, like a rule of a Sofar, needs a write class in the folder of its profile, and `Profile::takes` to accept it.
 
 ## What LSW-3 loggers are used with
 From public sources, not tested here:

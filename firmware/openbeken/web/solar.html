@@ -1683,7 +1683,7 @@ function inverterModePart(c,asked){
       :"The battery mode of the logger pauses until the inverter is in passive mode again."+(PLANS[wanted.id]?" The inverter goes by what is stored in it at once"+(S.plan&&S.plan.draft&&S.plan.line&&lineOfPlan(wanted.id,S.plan.draft)!==S.plan.line?", not by what you changed below and did not save.":"."):""),"Change to "+shortMode(wanted.id),[["storage_mode",wanted.id]]):null,
     requestText(c.storage_request)];
 }
-// What the inverter's own modes go by. The logger has each as one line of words, see control/schedule.h.
+// What the inverter's own modes go by. The logger has each as one line of words, see profiles/sofar_g3/schedule.h.
 var PART="(on|off) (\\d\\d:\\d\\d)-(\\d\\d:\\d\\d) ",DAY="(\\d\\d-\\d\\d)";
 var PLANS={
   peak_shaving:{line:/^(\d+) (\d+)$/,rows:[[["sell","Most to the grid","W",100,50000],["buy","Most from the grid","W",100,50000]]]},

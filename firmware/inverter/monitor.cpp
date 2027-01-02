@@ -79,7 +79,7 @@ bool Monitor::takes(const ControlWrite& write) const
 	if(write.isEmpty() || !isRecognised())
 		return false;
 	if(!write.ofSetting())
-		return active->takesControl();
+		return active->takes(write);
 	for(const Setting& setting : active->settings())
 		if(&setting == write.ofSetting())
 			return true;

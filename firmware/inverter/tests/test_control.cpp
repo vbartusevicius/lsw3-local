@@ -1,5 +1,6 @@
 // Runs the real monitor and battery control against a simulated Sofar that takes writes. Exit code 0 means every check passed.
-#include "../control/battery_control.h"
+#include "../control/battery_port.h"
+#include "../controls.h"
 #include "../control/control_commands.h"
 #include "../control/control_entities.h"
 #include "../model_choice.h"
@@ -36,7 +37,7 @@ static SimulatedInverter deye()
 struct Bench
 {
 	explicit Bench(SimulatedInverter& inverter, Millis start = 0, ProfileList profiles = detectableProfiles())
-		: inverter(inverter), now(start), monitor(inverter, profiles), control(monitor), storage(control, monitor), exportLimit(control, monitor), schedule(control, monitor), setting(control, monitor)
+		: inverter(inverter), now(start), monitor(inverter, profiles), all(monitor)
 	{
 		monitor.start(now);
 	}
@@ -48,11 +49,7 @@ struct Bench
 			monitor.tick(now);
 			if(inverter.time() % Second == 0)
 			{
-				storage.tick(now);
-				exportLimit.tick(now);
-				schedule.tick(now);
-				setting.tick(now);
-				control.tick(now);
+				all.tick(now);
 			}
 		}
 	}
@@ -64,11 +61,12 @@ struct Bench
 	SimulatedInverter& inverter;
 	Millis now;
 	Monitor monitor;
-	BatteryControl control;
-	StorageModeControl storage;
-	ExportLimitControl exportLimit;
-	ScheduleControl schedule;
-	InverterSettingControl setting;
+	Controls all;
+	BatteryControl& control = all.battery;
+	StorageModeControl& storage = all.sofar.storage;
+	ExportLimitControl& exportLimit = all.sofar.exportLimit;
+	ScheduleControl& schedule = all.sofar.schedule;
+	InverterSettingControl& setting = all.setting;
 };
 
 static ControlSettings settingsFor(BatteryMode mode)
@@ -118,32 +116,32 @@ static Bytes frameOf(const ControlWrite& order)
 static void framesAreExact()
 {
 	ControlWrite order;
-	CHECK(ControlWrite::passiveWindow(0, 0, order));
+	CHECK(SofarG3Write::passiveWindow(0, 0, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x75, 0x10 }));
-	CHECK(ControlWrite::passiveWindow(-16384, 16384, order));
+	CHECK(SofarG3Write::passiveWindow(-16384, 16384, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0xFF, 0xFF, 0xC0, 0x00, 0x00, 0x00, 0x40, 0x00,
 		0x15, 0xDB }));
-	CHECK(ControlWrite::passiveWindow(0, 20000, order));
+	CHECK(SofarG3Write::passiveWindow(0, 20000, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x4E, 0x20, 0x41, 0x68 }));
-	CHECK(ControlWrite::passiveWindow(-20000, -20000, order));
+	CHECK(SofarG3Write::passiveWindow(-20000, -20000, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0xFF, 0xFF, 0xB1, 0xE0, 0xFF, 0xFF, 0xB1, 0xE0,
 		0xDA, 0xD0 }));
-	CHECK(ControlWrite::passiveWindow(300, 300, order));
+	CHECK(SofarG3Write::passiveWindow(300, 300, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x87, 0x00, 0x06, 0x0C, 0, 0, 0, 0, 0x00, 0x00, 0x01, 0x2C, 0x00, 0x00, 0x01, 0x2C,
 		0xE5, 0x4A }));
-	CHECK(ControlWrite::storageMode(StorageMode::Passive, order));
+	CHECK(SofarG3Write::storageMode(StorageMode::Passive, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x10, 0x00, 0x01, 0x02, 0x00, 0x03, 0xE5, 0xC0 }));
-	CHECK(ControlWrite::storageMode(StorageMode::SelfUse, order));
+	CHECK(SofarG3Write::storageMode(StorageMode::SelfUse, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x10, 0x00, 0x01, 0x02, 0x00, 0x00, 0xA5, 0xC1 }));
-	CHECK(ControlWrite::passiveTimeout(300, TimeoutAction::PreviousMode, order));
+	CHECK(SofarG3Write::passiveTimeout(300, TimeoutAction::PreviousMode, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x84, 0x00, 0x02, 0x04, 0x01, 0x2C, 0x00, 0x01, 0x3B, 0x99 }));
-	CHECK(ControlWrite::passiveTimeout(0, TimeoutAction::Standby, order));
+	CHECK(SofarG3Write::passiveTimeout(0, TimeoutAction::Standby, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x84, 0x00, 0x02, 0x04, 0, 0, 0, 0, 0x3A, 0x6C }));
-	CHECK(ControlWrite::passiveTimeout(21600, TimeoutAction::Standby, order));
+	CHECK(SofarG3Write::passiveTimeout(21600, TimeoutAction::Standby, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x11, 0x84, 0x00, 0x02, 0x04, 0x54, 0x60, 0, 0, 0x2A, 0x42 }));
-	CHECK(ControlWrite::exportLimit(true, 20000, order));
+	CHECK(SofarG3Write::exportLimit(true, 20000, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x10, 0x23, 0x00, 0x02, 0x04, 0x00, 0x01, 0x00, 0xC8, 0x2C, 0x34 }));
-	CHECK(ControlWrite::exportLimit(false, 0, order));
+	CHECK(SofarG3Write::exportLimit(false, 0, order));
 	CHECK(frameOf(order) == Bytes({ 0x01, 0x10, 0x10, 0x23, 0x00, 0x02, 0x04, 0, 0, 0, 0, 0x7C, 0x62 }));
 }
 
@@ -151,22 +149,22 @@ static void writesHaveLimits()
 {
 	ControlWrite order;
 	CHECK(order.isEmpty());
-	CHECK(!ControlWrite::passiveWindow(-20001, 0, order) && !ControlWrite::passiveWindow(0, 20001, order));
-	CHECK(!ControlWrite::passiveWindow(1, 0, order) && !ControlWrite::passiveWindow(INT32_MIN, INT32_MAX, order));
-	CHECK(!ControlWrite::passiveWindow(20001, 20001, order) && !ControlWrite::passiveWindow(-20001, -20001, order));
+	CHECK(!SofarG3Write::passiveWindow(-20001, 0, order) && !SofarG3Write::passiveWindow(0, 20001, order));
+	CHECK(!SofarG3Write::passiveWindow(1, 0, order) && !SofarG3Write::passiveWindow(INT32_MIN, INT32_MAX, order));
+	CHECK(!SofarG3Write::passiveWindow(20001, 20001, order) && !SofarG3Write::passiveWindow(-20001, -20001, order));
 	for(int mode = 0; mode < 256; mode++)
 	{
 		const bool allowed = mode <= 4 || mode == 7;	// never off-grid or generator
 		ControlWrite made;
-		CHECK(ControlWrite::storageMode(static_cast<StorageMode>(mode), made) == allowed && made.isEmpty() == !allowed);
+		CHECK(SofarG3Write::storageMode(static_cast<StorageMode>(mode), made) == allowed && made.isEmpty() == !allowed);
 	}
-	CHECK(!ControlWrite::passiveTimeout(1, TimeoutAction::Standby, order) && !ControlWrite::passiveTimeout(299, TimeoutAction::Standby, order));
-	CHECK(!ControlWrite::passiveTimeout(21601, TimeoutAction::Standby, order) && !ControlWrite::passiveTimeout(65535, TimeoutAction::Standby, order));
-	CHECK(!ControlWrite::passiveTimeout(300, static_cast<TimeoutAction>(2), order));
-	CHECK(!ControlWrite::exportLimit(true, -100, order) && !ControlWrite::exportLimit(true, 20100, order));
-	CHECK(!ControlWrite::exportLimit(true, 150, order) && !ControlWrite::exportLimit(true, 99, order));
+	CHECK(!SofarG3Write::passiveTimeout(1, TimeoutAction::Standby, order) && !SofarG3Write::passiveTimeout(299, TimeoutAction::Standby, order));
+	CHECK(!SofarG3Write::passiveTimeout(21601, TimeoutAction::Standby, order) && !SofarG3Write::passiveTimeout(65535, TimeoutAction::Standby, order));
+	CHECK(!SofarG3Write::passiveTimeout(300, static_cast<TimeoutAction>(2), order));
+	CHECK(!SofarG3Write::exportLimit(true, -100, order) && !SofarG3Write::exportLimit(true, 20100, order));
+	CHECK(!SofarG3Write::exportLimit(true, 150, order) && !SofarG3Write::exportLimit(true, 99, order));
 	CHECK(order.isEmpty());	// a refused value changes nothing
-	CHECK(ControlWrite::passiveWindow(-20000, 20000, order) && order.start() == 0x1187 && order.size() == 6);
+	CHECK(SofarG3Write::passiveWindow(-20000, 20000, order) && order.start() == 0x1187 && order.size() == 6);
 }
 
 // The other tests rely on the simulated inverter being strict
@@ -564,7 +562,7 @@ static void turningOffTakesBackAnUnsentWrite()
 		monitor.tick(now);
 	CHECK(monitor.link() == Link::Online && !monitor.cancelWrite());
 	ControlWrite write;
-	CHECK(ControlWrite::passiveWindow(0, 0, write) && monitor.requestWrite(write));
+	CHECK(SofarG3Write::passiveWindow(0, 0, write) && monitor.requestWrite(write));
 	CHECK(monitor.cancelWrite() && monitor.writeState() == WriteState::Idle);
 	const uint32_t before = monitor.writes();
 	for(const Millis end = now + 5000; now < end; now += 25)
@@ -685,7 +683,7 @@ static void modelFixedByHand()
 			bench.run(10 * Minute);
 			CHECK(bench.monitor.link() == Link::Online && !bench.monitor.isRecognised() && bench.condition() == Condition::NotRecognised);
 			CHECK(!bench.storage.request(StorageMode::SelfUse));
-			CHECK(ControlWrite::passiveWindow(0, 0, order) && !bench.monitor.requestWrite(order));	// not even directly
+			CHECK(SofarG3Write::passiveWindow(0, 0, order) && !bench.monitor.requestWrite(order));	// not even directly
 		}
 		CHECK(bench.writes() == 0 && bench.monitor.writes() == 0);
 	}
@@ -1119,7 +1117,8 @@ public:
 	}
 	Span<Sensor> sensors() const override { return sofar.sensors(); }
 	void readStatus(const RegisterStore& registers, Status& status) const override { sofar.readStatus(registers, status); }
-	bool takesControl() const override { return true; }
+	const BatteryPort* battery() const override { return sofar.battery(); }
+	bool takes(const ControlWrite& write) const override { return sofar.takes(write); }
 
 private:
 	SofarG3 sofar;
@@ -1308,6 +1307,12 @@ static void commandsAreExact()
 	for(const StorageModeName& known : storageModeNames())
 		CHECK(parseStorageMode(known.name, mode) && mode == known.mode);
 	CHECK(storageModeNames().size() == 6);
+	// Home Assistant is offered the same ones
+	std::string options;
+	for(const StorageModeName& known : storageModeNames())
+		options += (options.empty() ? "\"" : ",\"") + std::string(known.name) + "\"";
+	const Span<ControlEntity> entities = allProfiles()[0]->controlEntities();
+	CHECK(entities.size() && entities[0].more == ",\"ops\":[" + options + "]");
 	mode = StorageMode::Timing;
 	for(const char* name : { "off_grid", "generator", "5", "", "Passive", "passive " })
 		CHECK(!parseStorageMode(name, mode));
@@ -1365,7 +1370,7 @@ static std::string reportOf(const Bench& bench)
 {
 	char buffer[1280];	// of sendControl() in drv_inverter_web.cpp
 	Text text(buffer, sizeof(buffer));
-	writeControl(bench.control, bench.storage, bench.exportLimit, bench.schedule, bench.setting, bench.monitor, text);
+	bench.all.writeReport(text);
 	CHECK(text.fits());
 	if(getenv("SHOW_JSON"))
 		printf("JSON %s\n", buffer);
@@ -1373,7 +1378,7 @@ static std::string reportOf(const Bench& bench)
 }
 
 // Checks what Home Assistant is told about each control. Returns their keys
-static std::set<std::string> announcedBy(const Bench& bench, const std::string& topic)
+static std::set<std::string> announcedBy(const Bench& bench)
 {
 	const Profile& profile = *bench.monitor.profile();
 	std::set<std::string> keys;
@@ -1385,7 +1390,7 @@ static std::set<std::string> announcedBy(const Bench& bench, const std::string& 
 		const std::string json = buffer, key = controlEntityKey(profile, i), component = controlEntityComponent(profile, i);
 		CHECK(text.fits() && text.length() < 1400 && keys.insert(key).second);
 		CHECK(json.find("\"uniq_id\":\"dev1_control_" + key + "\"") != std::string::npos);
-		const std::string expected = key.find("_rule_") != std::string::npos ? "rules" : component == "sensor" || key == "reading_interval" ? "control" : topic;
+		const std::string expected = findSetting(profile.settings(), key.c_str()) ? "settings" : key.find("_rule_") != std::string::npos ? "rules" : "control";
 		CHECK(json.find("\"stat_t\":\"~/inverter/" + expected + "\"") != std::string::npos);
 		CHECK((json.find("\"cmd_t\":\"~/inverter/set/" + key + "\"") != std::string::npos) == (component != "sensor"));
 		if(getenv("SHOW_JSON"))
@@ -1404,7 +1409,7 @@ static void everySettingIsAnnounced()
 	bench.control.apply(settingsFor(BatteryMode::Monitor));
 	bench.run(2 * Minute);
 	const Profile& profile = *bench.monitor.profile();
-	const std::set<std::string> keys = announcedBy(bench, "settings");
+	const std::set<std::string> keys = announcedBy(bench);
 	CHECK(profile.settings().size() == 33 && keys.size() == 35 && keys.count("setting_request") && keys.count("reading_interval"));
 	const std::set<std::string> switches = { "sell_solar", "slots", "grid_shaving", "gen_shaving" }, selects = { "inverter_mode" };
 	for(size_t i = 0; i < profile.settings().size(); i++)
@@ -1492,7 +1497,7 @@ static void reportsAreJson()
 	bench.run(Minute);
 	CHECK(reportOf(bench).find("storage_mode") == std::string::npos);
 
-	const std::set<std::string> keys = announcedBy(bench, "control");
+	const std::set<std::string> keys = announcedBy(bench);
 	CHECK(keys.size() == 32);
 	for(const char* key : { "export_limit", "export_limit_on", "strategy", "passive_timeout_s", "battery_mode", "storage_mode", "control", "top_up_power", "peak_shaving_buy",
 		"peak_shaving_sell", "timing", "timing_slot", "time_of_use", "time_of_use_slot",
@@ -1949,13 +1954,13 @@ static void rulesAreExact()
 	CHECK(parseRule("7 on 22:30-05:15 30 100 02-29 12-31 67", use) && use.weekdays == 0x60);
 
 	ControlWrite order;
-	CHECK(!ControlWrite::timingSlot(4, order) && !ControlWrite::timeOfUseSlot(8, order) && !ControlWrite::peakShaving({ 0, 0 }, order) && order.isEmpty());
-	CHECK(ControlWrite::peakShaving({ 5000, 70 * 100 }, order) && order.start() == 0x1130 && order.size() == 4 && order.kept() == 4 && !order.hasResult());
+	CHECK(!SofarG3Write::timingSlot(4, order) && !SofarG3Write::timeOfUseSlot(8, order) && !SofarG3Write::peakShaving({ 0, 0 }, order) && order.isEmpty());
+	CHECK(SofarG3Write::peakShaving({ 5000, 70 * 100 }, order) && order.start() == 0x1130 && order.size() == 4 && order.kept() == 4 && !order.hasResult());
 	// The checksum was calculated with another program
-	CHECK(parseRule(Timing, timing) && ControlWrite::timingRule(timing, order));
+	CHECK(parseRule(Timing, timing) && SofarG3Write::timingRule(timing, order));
 	CHECK(frameOf(order) == withCrc({ 0x01, 0x10, 0x11, 0x11, 0x00, 0x0F, 0x1E, 0, 0, 0, 3, 0x00, 0x01, 0x17, 0x00, 0x17, 0x01, 0x17, 0x3B, 0, 0, 0x03, 0xE8,
 		0, 0, 0x03, 0xE8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }));
-	CHECK(parseRule(TimeOfUse, use) && ControlWrite::timeOfUseRule(use, order));
+	CHECK(parseRule(TimeOfUse, use) && SofarG3Write::timeOfUseRule(use, order));
 	CHECK(frameOf(order) == withCrc({ 0x01, 0x10, 0x11, 0x20, 0x00, 0x10, 0x20, 0, 0, 0, 0, 0, 0, 0x02, 0x00, 0, 90, 0, 0, 0x0F, 0xA0, 0x0A, 0x01, 0x02, 0x1C,
 		0, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }));
 }
@@ -2446,13 +2451,24 @@ static void settingsOfADeyeAreChanged()
 	settingWritesAllowed = false;
 }
 
+// Otherwise nobody notices when another program takes over
+static void everyBatteryIsWatched(const Profile& profile)
+{
+	ControlWrite order;
+	if(profile.battery())
+		CHECK(profile.battery()->order({ 0, 0 }, order) && profile.takes(order) && profile.steersBattery(order.start(), order.size()));
+}
+
 // A new brand is a profile and nothing else
 static void aNewBrandIsOnlyAProfile()
 {
 	static const InventedBrand acme;
 	static const Profile* const brands[] = { &acme };
+	everyBatteryIsWatched(acme);
+	for(const Profile* profile : allProfiles())
+		everyBatteryIsWatched(*profile);
 	using Brand = InventedBrand;
-	inventedWrites = { { Brand::Offset, 1 }, { Brand::Budget, 2 }, { Brand::Reserve, 2 }, { Brand::Boost, 1 } };
+	inventedWrites = { { Brand::Offset, 1 }, { Brand::Budget, 2 }, { Brand::Reserve, 2 }, { Brand::Boost, 1 }, { InventedWrite::Lowest, 2 } };
 	SimulatedInverter inverter;
 	inverter.set(Brand::Mark, { 0xACE0, 1234 });
 	inverter.set(Brand::Offset, { 0xFFCE, 0x0001, 0x86A0, 0x3CB0, 0xFFFF, 0xABCD });	// -50, 100000, -50000
@@ -2474,7 +2490,8 @@ static void aNewBrandIsOnlyAProfile()
 	CHECK(textOf(writeSections).find("[\"Off\",\"boost\"]") != std::string::npos);
 	Text page(buffer, sizeof(buffer));
 	CHECK(writeSetting(bench.monitor, 2, "", page) && strstr(buffer, "\"value\":\"-50000\",\"lowest\":-100000,\"highest\":100000"));
-	CHECK(announcedBy(bench, "settings") == (std::set<std::string>{ "grid_offset", "day_budget", "reserve_power", "boost", "setting_request", "reading_interval" }));
+	CHECK(announcedBy(bench) == (std::set<std::string>{ "grid_offset", "day_budget", "reserve_power", "boost", "setting_request", "reading_interval", "battery_mode", "control", "strategy",
+		"charge_power", "auto_limit", "saver_max_power", "charge_floor", "charge_target", "top_up_power" }));
 	Text range(buffer, sizeof(buffer));
 	writeControlDiscovery(bench.monitor, 2, { "dev1", "Solar", "base", "1", "http://192.168.1.2" }, range);
 	CHECK(strstr(buffer, "\"min\":-100000,\"max\":100000"));
@@ -2495,6 +2512,20 @@ static void aNewBrandIsOnlyAProfile()
 	const size_t before = bench.writes();
 	CHECK(!change("grid_offset", "-501") && !change("day_budget", "-1") && !change("day_budget", "2000001") && !change("day_budget", "4294967296") && !change("reserve_power", "-100001"));
 	CHECK(bench.writes() == before);
+
+	// Battery control
+	bench.control.apply(charging(-700));
+	bench.run(Minute);
+	CHECK(bench.writes() == before && bench.condition() == Condition::NotPassive);	// not steered
+	inverter.set(InventedWrite::Steered, { 1 });
+	bench.run(Minute);
+	CHECK(bench.writes() == before + 1 && bench.condition() == Condition::Active && bench.last().start == InventedWrite::Lowest);
+	CHECK(bench.last().values == (Values{ 0xFD44, 0xFD44 }));
+	bench.control.apply(saverOnly());
+	bench.run(Minute);
+	CHECK(bench.writes() == before + 2 && bench.last().values == (Values{ 0, 20000 }) && bench.strategy() == SaverStrategy::Window);
+	ControlWrite sofars;	// for the same family only
+	CHECK(SofarG3Write::passiveWindow(0, 0, sofars) && !bench.monitor.takes(sofars) && !bench.storage.request(StorageMode::SelfUse));
 	inventedWrites.clear();
 }
 

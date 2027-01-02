@@ -19,7 +19,9 @@ public:
 	Span<Sensor> sensors() const override;
 	Span<Section> sections() const override;
 	void readStatus(const RegisterStore& registers, Status& status) const override;
-	bool takesControl() const override { return true; }
+	const BatteryPort* battery() const override;
+	bool takes(const ControlWrite& write) const override;
+	Span<ControlEntity> controlEntities() const override;
 	bool steersBattery(uint16_t start, uint16_t count) const override;
 	bool readBattery(const RegisterStore& registers, BatteryFacts& battery) const override;
 };

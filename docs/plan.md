@@ -67,7 +67,8 @@ was done, and when, in the [lab log](lab-log.md).
    does Wi-Fi keep up?
 
 ## Battery saver for any inverter
-Today it is built on registers of a Sofar G3. The decisions would be shared, and a profile would only say how its inverter does three things:
+Today it needs an inverter whose battery can be told a window of power, as a Sofar G3 can. For others the decisions would be shared, and a profile would only say how its inverter does
+three things:
 
 | State | The inverter is told | When |
 |---|---|---|
@@ -81,7 +82,7 @@ Today it is built on registers of a Sofar G3. The decisions would be shared, and
 - "Normal" has to bring back what the owner had before. Where is that kept over a restart, and what if the owner changes it meanwhile?
 
 Steps, each one usable alone:
-1. Move what is Sofar's out of `control/` into its profile: mode, battery window, schedules. No change in behaviour: the same tests, and the same frames on the wire.
+1. The page: it shows a Sofar's modes, and the button for its passive mode, to every family with battery control. They must come from the profile, too.
 2. The three states as an interface of the profile. Sofar keeps its window and its loop. An invented inverter in the tests gets the saver from its profile alone.
 3. Deye. **Guess:** raise the charge of its time of use slots to hold, and let a slot charge from the grid to top up. Setting the discharge current to 0 may also
    block the battery in an outage. First ask its owner, and read the document: does the charge of a slot count without the grid?
@@ -94,6 +95,38 @@ Steps, each one usable alone:
      serial number, address or name. Nothing is sent by the logger itself: the owner sees the text in the browser and sends it.
 
    Whether a family is experimental is one word in its profile. The same section can later hold other things that are not proven. In Home Assistant its controls appear only once it is turned on here.
+
+### Draft: sell an amount, then stop
+Not to be built yet. "Sell 20 kWh at 15 kW, then stop" would be a fourth state, **Sell**, next to the three above. As far as known, a Deye has only the rate: its "maximum
+sell power" is a limit in W, and nothing in it counts kWh. The logger would count.
+
+| The owner gives | Example | Why |
+|---|---|---|
+| Energy | 20 kWh | where it ends |
+| Rate | 15 kW | a limit, not a promise. At best 20 kWh take 1 h 20 min; longer if the battery, the inverter or the home's own use does not leave 15 kW |
+| Lowest charge | 30 % | ends there, even if less was sold |
+| Latest end | 21:00 | ends there, even if less was sold |
+
+- **Counted** is what the inverter's own total of exported energy grew by since the start, so the sun is included. Its steps, often 0.1 kWh, are the accuracy.
+- **It ends** at the first of: amount sold, lowest charge, latest end, the owner's stop, a setting changed by somebody else, or no readings for some minutes. After a restart of the
+  logger it does not go on.
+- **The lowest charge and the end must also be in the inverter.** If the logger dies, the inverter would go on selling with what it was told last. A family that cannot
+  hold such a limit itself does not get this state.
+- **Never above the grid operator's limit.** The rate can only be lower than the limit that is set in the inverter for it.
+- **Few writes:** only at the start and at the end, never to steer in between.
+
+| Family | Start | End | Known |
+|---|---|---|---|
+| Deye | keep the present values; then lowest charge in the time of use slots, sell power, work mode that sells first | the kept values back | **guess**: the registers are known, what they do together was not tried |
+| Sofar | passive mode with a window that discharges | the window or mode from before | **guess**: the window limits the battery, not the sale, so the home's use comes off. It ends by itself only with a passive timeout |
+
+Like "Normal" above, it must bring back what was there before, also after a power cut in the middle. Solve that once for both.
+
+Questions for the owner who asked:
+1. Does "20 kWh" mean what the meter exports, or what leaves the battery?
+2. Who starts it: a button, a time, or Home Assistant with the price? With Home Assistant an automation can do all of this today: set the sell power and the work mode, and set
+   them back when the exported energy has grown by 20 kWh. It has no protection if Home Assistant or the logger stops.
+3. Is the sell power used for something else, such as a fixed limit of the grid operator?
 
 ## Also seen in others
 Not needed to replace the stock logger, so after everything above:

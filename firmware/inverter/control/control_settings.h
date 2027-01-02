@@ -1,6 +1,6 @@
 #pragma once
 
-#include "control_write.h"
+#include <stdint.h>
 
 namespace inverter {
 
@@ -24,6 +24,7 @@ struct BatteryWindow
 // What the owner wants. Nothing is written with the defaults.
 struct ControlSettings
 {
+	static constexpr int32_t MostWatts = 20000;
 	static constexpr int32_t LeastAutoLimit = 100;
 	static constexpr uint8_t HighestFloor = 95;
 	static constexpr uint8_t LeastTopUp = 5;	// % between floor and target, so that it does not start and stop all the time

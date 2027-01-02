@@ -1,6 +1,6 @@
 ---
 name: safety-reviewer
-description: Independent, read-only review for faults that brick a logger, write wrongly to an inverter, or open it to other websites. Use before a build goes on hardware and after changes in lsw3/, driver/, control/, gateway/, patches/, board.mk, build.sh or the tester. Say what changed, not what you conclude.
+description: Independent, read-only review for faults that brick a logger, write wrongly to an inverter, or open it to other websites. Use before a build goes on hardware and after changes in lsw3/, driver/, control/, controls.*, a write or battery class in profiles/, gateway/, patches/, board.mk, build.sh or the tester. Say what changed, not what you conclude.
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high

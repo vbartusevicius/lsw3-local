@@ -1,6 +1,6 @@
 #include "profile.h"
 
-#include "../../control/schedule.h"
+#include "schedule.h"
 
 namespace inverter {
 

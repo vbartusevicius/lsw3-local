@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../text.h"
+#include "../../text.h"
 
 #include <stdint.h>
 

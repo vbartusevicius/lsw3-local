@@ -20,6 +20,7 @@ void DRV_Mutex_Free();
 #include "drv_inverter_file.h"
 #include "inverter/control/control_commands.h"
 #include "inverter/control/control_entities.h"
+#include "inverter/controls.h"
 
 #if ENABLE_DRIVER_INVERTER
 
@@ -27,11 +28,8 @@ using namespace inverter;
 
 namespace {
 
-BatteryControl battery(Inverter_Monitor());
-StorageModeControl storage(battery, Inverter_Monitor());
-ExportLimitControl exportLimit(battery, Inverter_Monitor());
-ScheduleControl schedule(battery, Inverter_Monitor());
-InverterSettingControl setting(battery, Inverter_Monitor());
+Controls controls(Inverter_Monitor());
+const BatteryControl& battery = controls.battery;
 
 // The settings over a restart. Without a file, or with a damaged one, control is off.
 class SettingsFile
@@ -81,7 +79,7 @@ public:
 	{
 		if(strlen(key) >= sizeof(Command::key))
 			return;
-		if(!isOfTheLogger(key) && (count || isChanging()))
+		if(!isOfTheLogger(key) && (count || controls.isChanging()))
 		{
 			if(!add(key, value))
 				ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: too many commands at once, %s was dropped", key);
@@ -111,7 +109,7 @@ public:
 			ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: %u commands waited too long and were dropped", static_cast<unsigned>(count));
 			count = 0;
 		}
-		if(!count || isChanging())
+		if(!count || controls.isChanging())
 			return;
 		if(running && running->result() != ChangeResult::Done)	// the others may build on it
 		{
@@ -142,12 +140,6 @@ private:
 		return !strcmp(key, "control") || !strcmp(key, "battery_mode") || !strcmp(key, ReadingIntervalKey);
 	}
 
-	static bool isChanging()
-	{
-		const auto isWaiting = [](const SettingControl& control) { return control.result() == ChangeResult::Waiting; };
-		return !setting.isIdle() || !schedule.isIdle() || isWaiting(storage) || isWaiting(exportLimit);
-	}
-
 	void carryOut(const char* key, const char* value)
 	{
 		const bool good = execute(key, value);
@@ -155,17 +147,9 @@ private:
 			ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: command %s over MQTT is not possible", key);
 		if(isOfTheLogger(key))	// it did not wait, so what is under way is still what the next one builds on
 			return;
-		running = good ? controlOf(key) : nullptr;
+		running = good ? controls.of(key) : nullptr;
 		if(!good)
 			drop();
-	}
-
-	static const SettingControl* controlOf(const char* key)
-	{
-		const Profile* const profile = Inverter_Monitor().profile();
-		if(profile && findSetting(profile->settings(), key))
-			return &setting;
-		return !strcmp(key, "storage_mode") ? static_cast<const SettingControl*>(&storage) : !strncmp(key, "export_limit", 12) ? static_cast<const SettingControl*>(&exportLimit) : &schedule;
 	}
 
 	void drop()
@@ -327,14 +311,14 @@ private:
 	bool sendState(char* buffer, size_t size, bool always)
 	{
 		Text text(buffer, size);
-		writeControl(battery, storage, exportLimit, schedule, setting, Inverter_Monitor(), text);
+		controls.writeReport(text);
 		return state.publish(text, always);
 	}
 
 	bool sendSettings(char* buffer, size_t size)
 	{
 		// While one is changed it is read again, and not known for a moment
-		if(!owner || !owner->settings().size() || !setting.isIdle())
+		if(!owner || !owner->settings().size() || !controls.setting.isIdle())
 			return false;
 		Text text(buffer, size);
 		writeSettingValues(Inverter_Monitor(), text);
@@ -343,10 +327,10 @@ private:
 
 	bool sendRules(char* buffer, size_t size)
 	{
-		if(!owner || !owner->takesControl())
+		if(!owner || !hasRules(*owner))
 			return false;
 		Text text(buffer, size);
-		writeRules(schedule, text);
+		controls.writeRules(text);
 		return rules.publish(text, false);
 	}
 
@@ -438,38 +422,10 @@ commandResult_t controlCommand(const void*, const char*, const char* args, int)
 
 bool execute(const char* key, const char* value)
 {
-	const Profile* profile = Inverter_Monitor().profile();
-	if(profile && findSetting(profile->settings(), key))
-		return setting.change(key, value);
-	if(!strcmp(key, ReadingIntervalKey))
-	{
-		ReadingPace pace;
-		if(!parsePace(value, pace))
-			return false;
-		Inverter_Monitor().setPace(pace);	// drv_inverter.cpp stores it
-		return true;
-	}
-	if(!strcmp(key, "storage_mode"))
-	{
-		StorageMode mode;
-		return parseStorageMode(value, mode) && storage.request(mode);
-	}
-	if(!strncmp(key, "export_limit", 12))
-		return commandExportLimit(key, value, exportLimit);
-	if(!strncmp(key, "peak_shaving", 12) || !strncmp(key, "timing", 6) || !strncmp(key, "time_of_use", 11))
-		return commandSchedule(key, value, schedule);
-	ControlSettings settings = battery.settings();
-	if(!applyCommand(key, value, settings))
+	if(!controls.execute(key, value))
 		return false;
-	battery.apply(settings);
-	if(!settings.enabled)
-	{
-		storage.cancel();
-		exportLimit.cancel();
-		schedule.cancel();
-		setting.cancel();
+	if(!battery.settings().enabled)
 		waiting.forgetAll();
-	}
 	return true;
 }
 
@@ -491,10 +447,10 @@ bool InverterControl_Command(const char* key, const char* value)
 
 void InverterControl_WriteState(Text& out)
 {
-	writeControl(battery, storage, exportLimit, schedule, setting, Inverter_Monitor(), out);
+	controls.writeReport(out);
 }
 
-void InverterControl_WriteRules(Text& out) { writeRules(schedule, out); }
+void InverterControl_WriteRules(Text& out) { controls.writeRules(out); }
 
 bool InverterControl_SendNext(const char* discoveryPrefix, const Device& device, char* buffer, size_t size)
 {
@@ -508,7 +464,7 @@ void InverterControl_Init(void)
 	if(loaded)
 		return;
 	loaded = true;
-	battery.apply(file.load());
+	controls.battery.apply(file.load());
 	//cmddetail:{"name":"inverterControl","args":"[key] [value]",
 	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on, peak_shaving, timing, timing_slot, time_of_use, time_of_use_slot, reading_interval (1, 2, 5, 10), and those of the inverter in /solar/sections.json. Off until turned on.",
 	//cmddetail:"fn":"controlCommand","file":"driver/drv_inverter_control.cpp","requires":"",
@@ -518,11 +474,7 @@ void InverterControl_Init(void)
 
 void InverterControl_OnEverySecond(void)
 {
-	storage.tick(g_timeMs);
-	exportLimit.tick(g_timeMs);
-	schedule.tick(g_timeMs);
-	setting.tick(g_timeMs);
-	battery.tick(g_timeMs);
+	controls.tick(g_timeMs);
 	waiting.everySecond();
 	commandTopic.everySecond(battery.settings().enabled);
 	file.everySecond(battery.settings());

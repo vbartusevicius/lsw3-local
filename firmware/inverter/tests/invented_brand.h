@@ -2,9 +2,57 @@
 // Assistant because of that would be missing for the next real brand, too.
 #pragma once
 
+#include "../control/battery_port.h"
+#include "../control/control_write.h"
 #include "../profile.h"
 
 namespace inverter {
+
+// Its battery stays between two registers, lowest and highest, while the one before them is 1
+class InventedWrite : public ControlWrite
+{
+public:
+	static constexpr uint16_t Steered = 0x3020, Lowest = 0x3021;
+
+	static bool window(const BatteryWindow& window, ControlWrite& write)
+	{
+		InventedWrite made(Lowest, 2);
+		made.put(0, static_cast<uint16_t>(window.lowest));
+		made.put(1, static_cast<uint16_t>(window.highest));
+		write = made;
+		return true;
+	}
+
+private:
+	using ControlWrite::ControlWrite;
+};
+
+class InventedBattery final : public BatteryPort
+{
+public:
+	constexpr InventedBattery() {}
+	Readiness readiness(const RegisterStore& registers) const override
+	{
+		uint16_t steered;
+		return !registers.get(holding(InventedWrite::Steered), steered) ? Readiness::Unknown : steered ? Readiness::Ready : Readiness::OtherMode;
+	}
+	bool find(const RegisterStore& registers, BatteryWindow& window) const override
+	{
+		return signedAt(registers, InventedWrite::Lowest, window.lowest) && signedAt(registers, InventedWrite::Lowest + 1, window.highest);
+	}
+	bool order(const BatteryWindow& window, ControlWrite& write) const override { return InventedWrite::window(window, write); }
+	uint16_t keepsFor(const RegisterStore&) const override { return 0; }
+
+private:
+	static bool signedAt(const RegisterStore& registers, uint16_t address, int32_t& value)
+	{
+		uint16_t raw;
+		if(!registers.get(holding(address), raw))
+			return false;
+		value = static_cast<int16_t>(raw);
+		return true;
+	}
+};
 
 class InventedBrand final : public Profile
 {
@@ -23,6 +71,9 @@ public:
 	void readStatus(const RegisterStore&, Status& status) const override { status.state = "Running"; }
 	Span<Section> sections() const override { return Sections; }
 	Span<Setting> settings() const override { return Settings; }
+	const BatteryPort* battery() const override { return &Battery; }
+	bool takes(const ControlWrite& write) const override { return write.start() == InventedWrite::Lowest && write.size() == 2; }
+	bool steersBattery(uint16_t start, uint16_t count) const override { return start <= InventedWrite::Lowest + 1 && start + count > InventedWrite::Steered; }
 
 	static constexpr uint16_t Mark = 0x3000, Power = 0x3001, Offset = 0x3010, Budget = 0x3011, Reserve = 0x3013, Boost = 0x3015;
 
@@ -31,6 +82,7 @@ private:
 	static constexpr Block Blocks[] = {
 		{ { FunctionCode::ReadHolding, Power, 1 }, Period::Fast, 0 },
 		{ { FunctionCode::ReadHolding, Offset, 6 }, Period::Slow, 0 },
+		{ { FunctionCode::ReadHolding, InventedWrite::Steered, 3 }, Period::Slow, 0 },
 	};
 	static constexpr Sensor Sensors[] = { { Metric::PvPower, holding(Power), unsigned16, 1, 0 } };
 	static constexpr const char* OffOn[] = { "Off", "On" };
@@ -49,6 +101,7 @@ private:
 		section.row({ "Boost", onOrOff(value >> 4 & 1).with("boost") });
 	}
 	static constexpr Section Sections[] = { { "Boost", "Boost", writeBoost } };
+	static constexpr InventedBattery Battery{};
 };
 
 // C++14 needs these outside the class, too
@@ -59,5 +112,7 @@ constexpr Sensor InventedBrand::Sensors[];
 constexpr const char* InventedBrand::OffOn[];
 constexpr Setting InventedBrand::Settings[];
 constexpr Section InventedBrand::Sections[];
+constexpr InventedBattery InventedBrand::Battery;
+constexpr uint16_t InventedWrite::Steered, InventedWrite::Lowest;
 
 }

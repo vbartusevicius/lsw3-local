@@ -9,6 +9,10 @@
 
 namespace inverter {
 
+class BatteryPort;
+class ControlWrite;
+struct ControlEntity;
+
 enum class Period : uint8_t
 {
 	Fast,	// power
@@ -79,8 +83,12 @@ public:
 	virtual Span<Section> sections() const { return {}; }
 	// What its owner may change, each on its own
 	virtual Span<Setting> settings() const { return {}; }
-	// Whether what control/control_write.h has for a Sofar G3 is meant for this family
-	virtual bool takesControl() const { return false; }
+	// For battery control. nullptr where the battery cannot be told a window
+	virtual const BatteryPort* battery() const { return nullptr; }
+	// Whether the write class of this family makes writes like this one. Those of settings() do not come here.
+	virtual bool takes(const ControlWrite&) const { return false; }
+	// What Home Assistant gets beside the settings and battery control
+	virtual Span<ControlEntity> controlEntities() const { return {}; }
 	// Whether a write there changes who decides what the battery does. Only registers that are read and written with 3 and 16.
 	virtual bool steersBattery(uint16_t, uint16_t) const { return false; }
 	// False while unknown

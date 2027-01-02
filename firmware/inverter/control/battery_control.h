@@ -72,7 +72,6 @@ private:
 	bool compareFirst(const BatteryWindow& target, Millis now);
 	void writeIfNeeded(const BatteryWindow& target, Millis now);
 	bool isPending() const { return turn.isOf(WriteTurn::Writer::Battery); }
-	bool findWindow(BatteryWindow& found) const;
 	Millis renewal() const;
 	BatterySample sample() const;
 

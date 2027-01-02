@@ -1,13 +1,11 @@
 #include "battery_control.h"
 
 #include "../derived.h"
+#include "battery_port.h"
 
 namespace inverter {
 
 namespace {
-
-constexpr uint16_t StorageModeRegister = 0x1110;
-constexpr uint16_t PassiveTimeoutRegister = 0x1184;
 
 // Both batteries together, where there are two
 bool readBatteries(const Readings& readings, Metric first, Metric second, double share, double& value)
@@ -144,8 +142,7 @@ void BatteryControl::decide(Millis now)
 
 BatteryControl::Condition BatteryControl::judge() const
 {
-	uint16_t mode;
-	if(monitor.link() == Link::Online && monitor.profile() && !monitor.profile()->takesControl())
+	if(monitor.link() == Link::Online && monitor.profile() && !monitor.profile()->battery())
 		return Condition::NotSupported;
 	if(!wanted.enabled)
 		return Condition::Off;
@@ -153,11 +150,15 @@ BatteryControl::Condition BatteryControl::judge() const
 		return Condition::Monitoring;
 	if(monitor.link() != Link::Online || !monitor.profile())
 		return Condition::WaitingForInverter;
-	if(!monitor.takesWrites())
+	if(!monitor.isRecognised())
 		return Condition::NotRecognised;
-	if(!monitor.registers().get(holding(StorageModeRegister), mode))
-		return Condition::WaitingForInverter;
-	return mode == static_cast<uint16_t>(StorageMode::Passive) ? Condition::Active : Condition::NotPassive;
+	switch(monitor.profile()->battery()->readiness(monitor.registers()))
+	{
+		case BatteryPort::Readiness::Unknown: break;
+		case BatteryPort::Readiness::OtherMode: return Condition::NotPassive;
+		case BatteryPort::Readiness::Ready: return Condition::Active;
+	}
+	return Condition::WaitingForInverter;
 }
 
 void BatteryControl::takeResult(Millis now)
@@ -214,27 +215,12 @@ bool BatteryControl::compareFirst(const BatteryWindow& target, Millis now)
 	if(policy.isCompared())
 		return true;
 	BatteryWindow found;
-	const bool read = findWindow(found);
+	const bool read = monitor.profile()->battery()->find(monitor.registers(), found);
 	if(!read && !comparing.isRunning())
 		comparing.start(now);
 	if(!read && !comparing.passed(now, CompareWait))
 		return false;
 	policy.compare(target, read ? &found : nullptr, now);
-	return true;
-}
-
-// What the inverter holds. Only good before the first write: afterwards it can show the window before for minutes.
-bool BatteryControl::findWindow(BatteryWindow& found) const
-{
-	ControlWrite layout;
-	uint16_t values[ControlWrite::MaxRegisters];
-	if(!ControlWrite::passiveWindow(0, 0, layout))
-		return false;
-	for(size_t i = 0; i < layout.size(); i++)
-		if(!monitor.registers().get(holding(static_cast<uint16_t>(layout.start() + i)), values[i]))
-			return false;
-	const auto signed32 = [&values](size_t i) { return static_cast<int32_t>(static_cast<uint32_t>(values[i]) << 16 | values[i + 1]); };
-	found = { signed32(2), signed32(4) };
 	return true;
 }
 
@@ -252,7 +238,7 @@ void BatteryControl::writeIfNeeded(const BatteryWindow& target, Millis now)
 		return;
 	}
 	ControlWrite order;
-	if(!ControlWrite::passiveWindow(target.lowest, target.highest, order))
+	if(!monitor.profile()->battery()->order(target, order))
 		return;
 	if(turn.submit(WriteTurn::Writer::Battery, order, cause, now))
 	{
@@ -264,13 +250,10 @@ void BatteryControl::writeIfNeeded(const BatteryWindow& target, Millis now)
 		turn.giveBack(WriteTurn::Writer::Battery);
 }
 
-// How often an unchanged window has to be repeated: twice per passive timeout, never when the inverter has none
+// How often an unchanged window has to be repeated: twice in the time the inverter keeps it, never when that is for good
 Millis BatteryControl::renewal() const
 {
-	uint16_t seconds;
-	if(!monitor.registers().get(holding(PassiveTimeoutRegister), seconds) || !seconds)
-		return 0;
-	return seconds * Millis(500);
+	return monitor.profile()->battery()->keepsFor(monitor.registers()) * Millis(500);
 }
 
 BatterySample BatteryControl::sample() const

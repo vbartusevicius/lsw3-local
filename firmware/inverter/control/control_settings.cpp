@@ -33,7 +33,7 @@ bool parseMode(const char* name, BatteryMode& mode)
 
 bool ControlSettings::isValid() const
 {
-	const int32_t most = ControlWrite::MostWatts;
+	const int32_t most = MostWatts;
 	return static_cast<uint8_t>(mode) < ModeCount
 		&& isWithin(chargePower, -most, most)
 		&& isWithin(autoLimit, LeastAutoLimit, most)

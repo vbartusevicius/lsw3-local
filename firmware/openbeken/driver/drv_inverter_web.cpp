@@ -20,7 +20,7 @@ int __wrap_http_fn_empty_url(http_request_t* request);
 #include "drv_inverter_storage.h"
 #include "drv_inverter_web.h"
 #include "solar_page.h"
-#include "inverter/control/control_commands.h"
+#include "inverter/controls.h"
 #include "inverter/history.h"
 #include "inverter/sections.h"
 #include "inverter/web.h"
