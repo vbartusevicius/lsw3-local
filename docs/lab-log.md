@@ -283,3 +283,6 @@
 - **The message recorder on the real inverter**, for 6.5 minutes: 949 messages, half of them reads of another program. Answers took 25 to 75 ms. It needed 3.7 KB of memory (100847 bytes free instead
   of 104607), which came back after Stop. The whole log was read in 2 s, without a failed read of the inverter. At this rate the reads go back a little over an hour,
   because the other program reads as much as the logger. Not tried: a write, a refusal, a restart while it records, a full log, the buttons of the page on this logger.
+- **Installed `2027.01.02.1043` on the opened logger**, over the web from `0957`, on the real inverter. Inverter back 18 s after the start, settings and chart as before, battery saver on. After
+  6 minutes: no restart, 428 answers and 7 failures, 104897 bytes of memory free, nothing written. The page shows all modes and fields of a Sofar, now from its profile. The
+  owner tried the scrolling message list there: it works.
