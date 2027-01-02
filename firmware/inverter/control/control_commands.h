@@ -20,6 +20,7 @@ struct NumberSetting
 Span<NumberSetting> numberSettings();
 // Those that this inverter goes by. All, until battery control knows better
 Span<NumberSetting> numberSettings(const Profile& profile);
+bool hasBatteryControl(const Profile& profile);
 // Inverters without a window have only battery saver
 bool offersMode(const Profile& profile, BatteryMode mode);
 
@@ -35,7 +36,8 @@ bool parseSettings(const char* text, ControlSettings& settings);
 // How often the power values are read, in seconds
 constexpr const char* ReadingIntervalKey = "reading_interval";
 
-// The members about the battery and the logger's own settings, without the brace at the end
+// The members about the battery and the logger's own settings, without the brace at the end. With battery control also the
+// modes and numbers that this inverter offers, for the web page
 void writeBatteryControl(const ControlSettings& settings, const ControlReport& report, const Monitor& monitor, Text& out);
 
 }

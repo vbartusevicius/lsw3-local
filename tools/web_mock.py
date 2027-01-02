@@ -31,7 +31,10 @@ SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "control-off", "control-active-saver", "control-charge",
           "control-not-passive", "control-stopped", "control-refuse",
           "control-topup", "control-loop", "control-limited", "control-other-mode",
-          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources", "deye"]
+          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources", "deye", "deye-saver"]
+# The second has battery saver without a window, as no real profile has it yet
+DEYES = ("deye", "deye-saver")
+BATTERY_MODES = ("monitor", "auto", "battery_saver", "charge", "standby")
 
 STATE = {"scene": "day", "start": time.time(), "chosen": None, "access": "read", "pace": 5, "taken_over": False}
 
@@ -164,7 +167,7 @@ def apply_control_command(key, value):
     scene = STATE["scene"]
     if scene in CONTROL_SCENES and CONTROL_SCENES[scene].get("refuse_all"):
         return False
-    if scene == "deye" and key in DEYE_SETTINGS:
+    if scene in DEYES and key in DEYE_SETTINGS:
         return change_deye(key, value)
     changed = dict(CONTROL_STATE)
     if key == "control":
@@ -175,7 +178,7 @@ def apply_control_command(key, value):
         else:
             return False
     elif key == "battery_mode":
-        if value not in ("monitor", "auto", "battery_saver", "charge", "standby"):
+        if value not in offered(scene)["modes"]:
             return False
         changed["mode"] = value
     elif key == "storage_mode":
@@ -322,7 +325,7 @@ def sections_json(scene):
     """Return the /solar/sections.json payload: how the inverter is set."""
     if scene in ("unknown", "table-only"):
         return {"sections": [], "settings": []}
-    if scene == "deye":
+    if scene in DEYES:
         return deye_json()
     shown = inverter_state(scene)
     rules = {kind: [shown[kind] if shown[kind][0] == str(n) else HIDDEN_RULES.get((kind, str(n))) for n in range(count)]
@@ -331,6 +334,13 @@ def sections_json(scene):
         {"drawer": "Inverter mode", "title": "Mode", "state": "Passive", "rows": [["Mode", "Passive"]]},
         {"drawer": "Inverter mode", "title": "Peak shaving", "state": "Set", "rows": [["Most from the grid", "5000 W"], ["Most to the grid", "5000 W"]]},
         {"drawer": "Export limit", "title": "Selling", "state": "No limit", "rows": [["Most power sold", "No limit"]]}]}
+
+
+def offered(scene):
+    """What the inverter's profile offers (addOffered() in control_commands.cpp)."""
+    if scene == "deye-saver":
+        return {"modes": ["monitor", "battery_saver"], "fields": ["charge_floor", "charge_target", "top_up_power"]}
+    return {"modes": list(BATTERY_MODES), "fields": [key for key in CONTROL_DEFAULTS if key not in ("enabled", "mode")], "storage_modes": list(INVERTER_MODES)}
 
 
 def control_json(scene):
@@ -343,11 +353,16 @@ def control_json(scene):
     sc.pop("rules", None)
     writes = sc.pop("writes", 0)
     out = {key: state[key] for key in CONTROL_DEFAULTS}
-    if scene == "deye":
+    if scene in DEYES:
         request = DEYE_STATE.get("request", [])
         setting = {"setting": DEYE_STATE["setting"], "setting_request": told(request)} if request else {}
-        return {**out, "condition": "not_supported", "text": "This inverter cannot be controlled", "writes_hour": 0, "writes": 0, **setting}
-    out.update(condition="monitoring" if state["enabled"] else "off", text=TEXT_MONITORING if state["enabled"] else TEXT_OFF,
+        if scene == "deye":
+            return {**out, "condition": "not_supported", "text": "This inverter cannot be controlled", "writes_hour": 0, "writes": 0, **setting}
+        saves = state["enabled"] and state["mode"] == "battery_saver"
+        return {**out, **offered(scene), "condition": "active" if saves else "monitoring" if state["enabled"] else "off",
+                "text": "Active" if saves else TEXT_MONITORING if state["enabled"] else TEXT_OFF, **({"strategy": "hold"} if saves else {}),
+                "writes_hour": 0, "writes": 0, **setting}
+    out.update(offered(scene), condition="monitoring" if state["enabled"] else "off", text=TEXT_MONITORING if state["enabled"] else TEXT_OFF,
                writes_hour=writes, writes=writes, **{k: told(v) if k == "schedule_request" else v for k, v in inverter_state(scene).items() if v is not None})
     if state["enabled"]:
         out["passive_timeout_s"] = 0
@@ -424,7 +439,7 @@ def scene_values(scene):
 
     if scene == "day":
         pv, load, bat, soc = 470, 870, 0, 80
-    elif scene in ("night", "deye"):
+    elif scene == "night" or scene in DEYES:
         pv, load, bat, soc = 0, 320, 0, 80
     elif scene == "charging":
         pv, load, bat, soc = 4200, 800, 3200, 65
@@ -752,7 +767,7 @@ def solar_json(scene):
         inv["state"] = ""
         inv["mode"] = ""
 
-    elif scene == "deye":
+    elif scene in DEYES:
         inv["model"] = "Deye three-phase hybrid, 48 V battery"
         inv["mode"] = sections_json(scene)["sections"][0]["state"]
         inv["faults"] = ["W31 Battery lost"]
@@ -763,7 +778,7 @@ def solar_json(scene):
     if values is not None:
         assert_physics(values)
 
-    if scene == "deye":
+    if scene in DEYES:
         values.update(battery_charge_limit=0, battery_discharge_limit=100)
 
     logger = {

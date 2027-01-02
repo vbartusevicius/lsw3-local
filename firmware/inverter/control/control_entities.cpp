@@ -17,8 +17,6 @@ constexpr size_t BatteryCount = sizeof(BatteryEntities) / sizeof(BatteryEntities
 constexpr ControlEntity ReadingEntity = { "select", ReadingIntervalKey, "Reading interval in seconds", ReadingIntervalKey, nullptr, ",\"ops\":[\"1\",\"2\",\"5\",\"10\"]" };
 constexpr ControlEntity ResultEntity = { "sensor", "setting_request", "Last setting change", "setting_request", nullptr };
 
-bool hasBatteryControl(const Profile& profile) { return profile.battery() || profile.batteryStates(); }
-
 bool isSwitch(const Setting& setting) { return setting.kind == Setting::Kind::Choice && setting.highest == setting.lowest + 1; }
 
 const char* componentOf(const Setting& setting)

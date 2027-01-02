@@ -78,6 +78,26 @@ const char* reasonName(ControlReport::Reason reason)
 	return nullptr;
 }
 
+void addOffered(const Profile& profile, Text& out)
+{
+	const char* separator = "";
+	out.add(",\"modes\":[");
+	for(size_t i = 0; i <= static_cast<size_t>(BatteryMode::Standby); i++)
+		if(offersMode(profile, static_cast<BatteryMode>(i)))
+		{
+			out.addFormat("%s\"%s\"", separator, modeName(static_cast<BatteryMode>(i)));
+			separator = ",";
+		}
+	separator = "";
+	out.add("],\"fields\":[");
+	for(const NumberSetting& number : numberSettings(profile))
+	{
+		out.addFormat("%s\"%s\"", separator, number.key);
+		separator = ",";
+	}
+	out.add("]");
+}
+
 // Reads one word up to the next space. Returns what follows it, or nullptr when it is too long or missing.
 const char* nextWord(const char* text, char* word, size_t capacity)
 {
@@ -98,6 +118,8 @@ Span<NumberSetting> numberSettings(const Profile& profile)
 	const Span<NumberSetting> all = Numbers;
 	return profile.battery() || !profile.batteryStates() ? all : Span<NumberSetting>(all.begin() + OnlyOfWindows, all.size() - OnlyOfWindows);
 }
+
+bool hasBatteryControl(const Profile& profile) { return profile.battery() || profile.batteryStates(); }
 
 bool offersMode(const Profile& profile, BatteryMode mode)
 {
@@ -188,6 +210,8 @@ void writeBatteryControl(const ControlSettings& settings, const ControlReport& r
 		out.addFormat(",\"lowest\":%ld,\"highest\":%ld", static_cast<long>(report.window.lowest), static_cast<long>(report.window.highest));
 	out.addFormat(",\"writes_hour\":%lu,\"writes\":%lu", static_cast<unsigned long>(report.writesLastHour),
 		static_cast<unsigned long>(report.writesSinceStart));
+	if(monitor.profile() && hasBatteryControl(*monitor.profile()))
+		addOffered(*monitor.profile(), out);
 }
 
 }

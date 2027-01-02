@@ -116,6 +116,8 @@ a slow connection fewer: live values go first. Each snapshot is one message like
 | Key | Values |
 |---|---|
 | `enabled`, `mode` and the six numbers | the settings |
+| `modes`, `fields` | the battery modes and numbers that this inverter offers. Left out without battery control |
+| `storage_modes` | the modes of a Sofar G3 itself that `storage_mode` can be set to. Left out for others |
 | `reading_interval` | seconds between two readings of power |
 | `condition`, `text` | `off`, `monitoring`, `waiting`, `not_supported`, `not_recognised`, `not_passive`, `active`, `bringing_back` or `stopped`; and the same in words |
 | `reason` | why it stopped: `refused`, `no_answer`, `too_many_writes`. Without a window also `setting_refused`, `setting_not_seen`, `cannot_bring_back`, `limits_do_not_fit`, `record_unusable`, why it waits: `not_stored`, `too_many_writes`, and `still_changed` while control is off |

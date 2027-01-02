@@ -320,6 +320,13 @@ void SofarG3Control::writeReport(Text& out) const
 		if(value)
 			out.addFormat(",\"%s\":\"%s\"", key, value);
 	};
+	if(isOurs(monitor))
+	{
+		out.add(",\"storage_modes\":[");
+		for(const StorageModeName& known : StorageModes)
+			out.addFormat("%s\"%s\"", &known == StorageModes ? "" : ",", known.name);
+		out.add("]");
+	}
 	addPassiveTimeout(monitor, out);
 	addName("storage_mode", storageModeName(monitor));
 	addName("storage_request", resultName(storage.result()));

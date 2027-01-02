@@ -239,15 +239,34 @@ const behaviours = {
     await page.waitForFunction(() => document.querySelectorAll('.msg').length >= 50);
     expect(await rows() === 50, 'rows', await rows());
     const shown = await list();
-    for (const part of ['192.168.111.222', 'read “Inverter mode”', '> 01 03 11 10 00 01 80 F3', 'register 0x1110', '3 (passive), 35 ms', '12 00 … 69 more', 'register 0x0484, 44 registers'])
+    for (const part of ['192.168.111.222', 'read “Inverter mode”', '> 01 03 11 10 00 01 80 F3', 'register 0x1110', '3 (passive), 35 ms', '… 73 more', 'register 0x0484, 44 registers'])
       expect(shown.includes(part), 'list', part);
     for (const width of [1200, 768, 390, 360]) {
       await page.setViewportSize({ width, height: 850 });
-      await page.evaluate(() => { S.msgs.few = false; renderMessages(); scrollTo(0, 0); });
-      for (const [check, what] of await page.evaluate(layoutProblems)) fail(`${check}, ${width}`, what);
+      await page.evaluate(() => { S.msgs.few = false; newestMessages(); scrollTo(0, 0); });
+      const seen = await page.evaluate(() => { const list = document.getElementById('msg-list'), end = list.getBoundingClientRect().bottom;
+        return [...document.querySelectorAll('.msg')].filter(e => e.getBoundingClientRect().bottom <= end).length; });
+      expect(seen >= 10 && seen <= 20, `rows without scrolling, ${width}`, seen);
       await page.locator('#msgs').screenshot({ path: `${out}/messages-${width}.png` });
+      // All of them, for the checks of the layout: what is scrolled away covers nothing
+      await page.addStyleTag({ content: '#msg-list{max-height:none!important}' });
+      await page.evaluate(() => scrollTo(0, 0));
+      for (const [check, what] of await page.evaluate(layoutProblems)) fail(`${check}, ${width}`, what);
+      await page.evaluate(() => document.head.lastChild.remove());
     }
     await page.setViewportSize({ width: 1200, height: 850 });
+    // A new message does not take away the place where somebody reads
+    const first = () => page.textContent('.msg .top span');
+    const before = await first(), scrolled = await page.evaluate(() => {
+      const list = document.getElementById('msg-list'), last = S.msgs.reads.items[S.msgs.reads.items.length - 1];
+      list.scrollTop = 500;
+      S.msgs.reads.items.push(Object.assign({}, last, { u: last.u + 60, t: last.t + 60 }));
+      renderMessages();
+      return list.scrollTop;
+    });
+    expect(scrolled === 500 && await first() === before, 'the list jumps', scrolled);
+    await page.evaluate(() => { document.getElementById('msg-list').scrollTop = 0; });
+    await page.waitForFunction(old => document.querySelector('.msg .top span').textContent !== old, before);
     await page.check('#msg-few');
     await page.waitForFunction(() => document.querySelectorAll('.msg').length === 7);
     const few = await list();
@@ -348,6 +367,30 @@ const behaviours = {
     await save.click();
     await page.locator('#inv-mode-state').getByText('Export first, time of use').waitFor({ timeout: 15000 });
     expect(values(posts) === 'control=on slot2_time=05:30 slot2_charge=35 slot6_source=Grid slot6_charge=50 slot6_power=1000 slots_days=123456 gen_shaving=On inverter_mode=Export first', 'sent', values(posts));
+  }],
+
+  'saver-without-window': ['deye-saver', async (page, posts) => {	// battery modes and fields as the profile offers them, and its own settings next to them
+    const shown = selector => page.locator(selector).evaluateAll(all => all.filter(e => e.checkVisibility()).map(e => e.textContent));
+    await openAll(page);
+    expect((await shown('#inv-mode .mode-card, #ctrl-inv *, #ctrl-export *, #ctrl-modes button')).length === 0, 'shown while control is off');
+    await page.click('#bat-mode .allow');
+    await page.click('.ctrl-confirm button.primary');
+    await page.locator('#ctrl-modes button').first().waitFor();
+    expect((await shown('#ctrl-modes button')).join() === 'Watch only,Battery saver', 'modes', await shown('#ctrl-modes button'));
+    await button(page, 'Battery saver').click();
+    expect((await shown('#ctrl-fields .name')).join() === 'Top-up power,Top up from,Up to', 'fields', await shown('#ctrl-fields .name'));
+    expect((await page.textContent('#inv-mode-state')) === 'Zero export to load, time of use', 'state of the inverter mode', await page.textContent('#inv-mode-state'));
+    expect(!(await shown('#ctrl-inv *, #ctrl-plan *, #ctrl-export *')).length && (await shown('#inv-mode .mode-card')).length === 3, 'modes of another family');
+    await field(page, 'Top up from').fill('50');
+    await page.click('#ctrl-end .apply');
+    await page.locator('#fact-strategy').getByText('Keeping the charge').waitFor({ timeout: 15000 });
+    expect((await page.textContent('#bat-link-text')) === 'Battery saver', 'link at the battery');
+    expect(values(posts) === 'control=on charge_floor=50 battery_mode=battery_saver', 'sent', values(posts));
+    await page.evaluate(() => scrollTo(0, 0));
+    for (const [check, what] of await page.evaluate(layoutProblems)) fail(check, what);
+    await page.screenshot({ path: `${out}/saver-without-window.png`, fullPage: true });
+    await page.click('#logger-ctrl .switch');
+    expect((await page.textContent('#logger-ctrl .ctrl-confirm')).includes('choose \u201cWatch only\u201d first'), 'turning off does not say how to end it');
   }],
 
   stop: ['control-limited', async (page, posts) => {	// for all settings, so it is with the logger

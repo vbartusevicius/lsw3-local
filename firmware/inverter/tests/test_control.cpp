@@ -1476,7 +1476,9 @@ static void reportsAreJson()
 	bench.run(Minute);
 	std::string report = reportOf(bench);
 	for(const char* part : { "\"enabled\":true", "\"mode\":\"battery_saver\"", "\"condition\":\"active\"", "\"text\":\"Active\"",
-		"\"strategy\":\"window\"", "\"lowest\":0,\"highest\":20000", "\"writes_hour\":1,\"writes\":1", "\"passive_timeout_s\":0", "\"storage_mode\":\"passive\"" })
+		"\"strategy\":\"window\"", "\"lowest\":0,\"highest\":20000", "\"writes_hour\":1,\"writes\":1", "\"passive_timeout_s\":0", "\"storage_mode\":\"passive\"",
+		"\"modes\":[\"monitor\",\"auto\",\"battery_saver\",\"charge\",\"standby\"]", "\"fields\":[\"charge_power\",\"auto_limit\",\"saver_max_power\",\"charge_floor\",\"charge_target\",\"top_up_power\"]",
+		"\"storage_modes\":[\"self_use\",\"time_of_use\",\"timing\",\"passive\",\"peak_shaving\",\"export_first\"]" })
 		CHECK(report.find(part) != std::string::npos);
 	CHECK(report.find("reason") == std::string::npos && report.find("storage_request") == std::string::npos);
 	CHECK(report.find("timeout_action") == std::string::npos);	// nothing follows when there is no timeout
@@ -1497,7 +1499,7 @@ static void reportsAreJson()
 	CHECK(report.find("stays in force. The inverter refused") != std::string::npos && report.find("lowest") == std::string::npos);
 	inverter.set(0x1110, { 5 });	// a mode without a name here
 	bench.run(Minute);
-	CHECK(reportOf(bench).find("storage_mode") == std::string::npos);
+	CHECK(reportOf(bench).find("\"storage_mode\":") == std::string::npos);
 
 	const std::set<std::string> keys = announcedBy(bench);
 	CHECK(keys.size() == 32);
@@ -2516,6 +2518,7 @@ static void aNewBrandIsOnlyAProfile()
 	CHECK(bench.writes() == before);
 
 	// Battery control
+	CHECK(reportOf(bench).find("\"standby\"],\"fields\":[\"charge_power\"") != std::string::npos && reportOf(bench).find("storage_modes") == std::string::npos);
 	bench.control.apply(charging(-700));
 	bench.run(Minute);
 	CHECK(bench.writes() == before && bench.condition() == Condition::NotPassive);	// not steered
@@ -2607,6 +2610,7 @@ static void statesHoldAndTopUp()
 	CHECK(b.writes() == 0 && b.is(Condition::Off));
 	b.save();
 	CHECK(b.present() == b.Hold && b.writes() == 2 && b.is(Condition::Active, SaverStrategy::Hold));
+	CHECK(reportOf(*b.bench).find(",\"modes\":[\"monitor\",\"battery_saver\"],\"fields\":[\"charge_floor\",\"charge_target\",\"top_up_power\"]}") != std::string::npos);
 	b.run(Hour);
 	CHECK(b.writes() == 2);
 	b.inverter.set(ReserveBrand::Charge, { 60 });

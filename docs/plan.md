@@ -84,10 +84,9 @@ three things. [How it works](battery-control.md#battery-saver-without-a-window).
 - **Top up must end by itself** if the logger dies: the inverter needs a target of its own.
 
 Steps, each one usable alone:
-1. The page: it shows a Sofar's modes, and the button for its passive mode, to every family with battery control. They must come from the profile, too, and so must the fields: without a window only battery saver, floor, target and power.
-2. Deye. **Guess:** raise the charge of its time of use slots to hold, and let a slot charge from the grid to top up. Setting the discharge current to 0 may also
+1. Deye. **Guess:** raise the charge of its time of use slots to hold, and let a slot charge from the grid to top up. Setting the discharge current to 0 may also
    block the battery in an outage. First ask its owner, and read the document: does the charge of a slot count without the grid?
-3. Until owners of that family have reported that it works, the page shows it under **Experimental**, closed and off. An owner can turn it on after reading:
+2. Until owners of that family have reported that it works, the page shows it under **Experimental**, closed and off. An owner can turn it on after reading:
    - **what it does:** the three states in plain words, and which settings of the inverter it changes, with their present values
    - **the risks:** nobody has tried it on this family; the battery may not supply the home in an outage, or may charge from the grid at a high price; if the logger dies,
      the last state stays; every change wears the inverter's memory a little. And how to get back: turn it off, and which settings to look at on the inverter's display
