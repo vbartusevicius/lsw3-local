@@ -289,3 +289,6 @@
 - **Installed `2027.01.02.1524` on the opened logger**, over the web from `1043`, on the real inverter. Inverter back 22 s after the start, settings as before, battery saver on. After
   5 minutes: no restart, 386 answers and 7 failures, all 7 in the first 22 s, 104932 bytes of memory free, nothing written. A Sofar has no Experimental section, so battery saver without a window is
   still only tried in simulation.
+- **Installed `2027.01.02.1624` on the opened logger**, over the web from `1524`, on the real inverter: the minified page and the smaller library. Inverter back 17 s after the start, settings
+  the same. After 6 minutes: no restart, 419 answers and 7 failures, all 7 in the first 17 s, 105460 bytes of memory free, nothing written. The page was opened in a browser there, without an error. The fixes for a Deye in
+  this version are only tested in simulation. Not tried: a reading interval of 1 s with the page that now follows it.
