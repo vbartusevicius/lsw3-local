@@ -6,7 +6,6 @@ namespace inverter {
 
 namespace {
 
-constexpr uint16_t BatteryManagedBy = 111, ByCharge = 1;
 constexpr uint16_t WorkMode = 142, ExportFirst = 0;
 constexpr uint16_t MostSold = 143, SellsSolar = 145;
 constexpr uint16_t TimeOfUse = 146;		// bit 0: on, then the days from Monday
@@ -65,14 +64,14 @@ uint16_t minutes(uint16_t time) { return static_cast<uint16_t>(time / 100 * 60 +
 // The chosen level of the battery in a slot, which the inverter keeps as charge or as voltage
 Cell batteryLevel(uint16_t managedBy, uint16_t charge, uint16_t volts, const char* key)
 {
-	return managedBy == ByCharge ? Cell::format("%u %%", charge).with(key) : Cell::format("%u.%02u V", volts / 100, volts % 100);
+	return managedBy == DeyeByCharge ? Cell::format("%u %%", charge).with(key) : Cell::format("%u.%02u V", volts / 100, volts % 100);
 }
 
 void timeOfUse(const RegisterStore& registers, SectionWriter& section)
 {
 	struct Slot { uint16_t time, power, volts, charge, source; } slots[Slots];
 	uint16_t enabled, managedBy;
-	if(!read(registers, TimeOfUse, enabled) || !read(registers, BatteryManagedBy, managedBy))
+	if(!read(registers, TimeOfUse, enabled) || !read(registers, DeyeBatteryManagedBy, managedBy))
 		return;
 	for(uint16_t i = 0; i < Slots; i++)
 	{
@@ -91,7 +90,7 @@ void timeOfUse(const RegisterStore& registers, SectionWriter& section)
 		const char* const* keys = SlotKeys[i];
 		const Slot& slot = slots[i];
 		const uint16_t end = slots[(i + 1) % Slots].time;
-		const uint8_t level = managedBy == ByCharge && slot.charge <= 100 ? static_cast<uint8_t>(slot.charge) : DaySlot::UnknownLevel;
+		const uint8_t level = managedBy == DeyeByCharge && slot.charge <= 100 ? static_cast<uint8_t>(slot.charge) : DaySlot::UnknownLevel;
 		section.row({ minutes(slot.time), minutes(end), level, (slot.source & 3) != 0 }, { Cell::format("%02u:%02u to %02u:%02u", slot.time / 100, slot.time % 100, end / 100, end % 100).with(keys[0]),
 			batteryLevel(managedBy, slot.charge, slot.volts, keys[1]), Cell::format("%u W", slot.power).with(keys[2]),
 			Cell(Sources[slot.source & 3]).with(keys[3]) });

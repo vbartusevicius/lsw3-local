@@ -172,6 +172,9 @@ details.drawer>summary .state.warn{color:var(--warn)}
 .ctrl-toggle{display:grid;grid-template-columns:1fr 1fr;height:38px}
 .ctrl-toggle button{border-radius:6px 0 0 6px}
 .ctrl-toggle button+button{border-radius:0 6px 6px 0;border-left:0}
+.tag{font-size:11px;font-weight:500;color:var(--warn);border:1px solid currentColor;border-radius:4px;padding:1px 6px}
+.exp-part{font-size:13px;color:var(--ink2);max-width:72ch}
+.exp-part h3{color:var(--ink);margin:16px 0 6px}.exp-part ul,.exp-part ol{margin:0;padding-left:20px}.exp-part li{margin:4px 0}.exp-part p{margin:8px 0 0}.exp-part a.btn{text-decoration:none}.exp-part b{color:var(--ink)}
 .ctrl-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
 .ctrl-confirm{padding:12px;background:var(--surf2);border-radius:8px;margin-top:10px;font-size:13px;color:var(--ink2)}
 .ctrl-confirm .b{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
@@ -543,7 +546,7 @@ function round(){
   }).then(function(){
     if((S.data.inverter||{}).link!=="online"){S.sections=null;S.sectionsAt=0}
     // While a change is under way the logger reads that part again, and does not know it for a moment
-    else if(due(S.sectionsAt,30000)&&(S.control||{}).setting_request!=="waiting"&&!isBusy("setting_request"))return fetchJson("/solar/sections.json").then(function(x){S.sections=x.sections;S.settings=x.settings||[];for(var id in x.rules||{})S.rules[id]=x.rules[id].slice();S.sectionsAt=Date.now();render()});
+    else if(due(S.sectionsAt,30000)&&(S.control||{}).setting_request!=="waiting"&&!isBusy("setting_request"))return fetchJson("/solar/sections.json").then(function(x){S.sections=x.sections;S.settings=x.settings||[];S.saver=x.saver||[];S.advice=x.advice;for(var id in x.rules||{})S.rules[id]=x.rules[id].slice();S.sectionsAt=Date.now();render()});
   }).then(function(){
     var av=document.getElementById("all-values");
     if(av&&av.open&&due(S.detailsAt,30000))return detailsFrom(0,[]);
@@ -688,9 +691,11 @@ function render(){
   show("bat-mode",ctrlVisible);show("inv-mode",S.ownModes);
   // Other inverters have no battery modes, but perhaps settings
   var hasSettings=!!S.control&&!silent&&!unknown&&(S.sections||[]).some(takesSettings);
-  show("logger-ctrl",ctrlVisible||hasSettings);
+  S.experiment=!!cond&&!!S.control.experimental&&!silent&&!unknown;
+  show("logger-ctrl",ctrlVisible||hasSettings||S.experiment);
   show("export",S.ownModes&&S.control.export_limit!=null);
-  if(ctrlVisible||hasSettings)renderControl();
+  show("experiment",S.experiment);
+  if(ctrlVisible||hasSettings||S.experiment)renderControl();
   if(!ctrlVisible)show("bat-link",false);
   renderSections(S.ownModes);
   document.querySelectorAll(".day-now").forEach(placeNow);
@@ -886,7 +891,7 @@ function setting(id,title,parts){
   var box=drawer(id,title,parts.map(function(x){return h("div",{id:x})}).concat(h("div",{id:id+"-sections"}),h("div",{class:"ctrl-msg",role:"status"})));
   box.classList.add("setting");box.style.display="none";
   box.querySelector("summary").insertBefore(h("span",{class:"state num",id:id+"-state"}),box.querySelector(".chv-box"));
-  var values=document.getElementById("all-values");
+  var values=document.getElementById("experiment")||document.getElementById("all-values");	// what is not proven comes last
   if(values)values.parentNode.insertBefore(box,values);
   return box;
 }
@@ -918,6 +923,7 @@ function buildFrame(){
   setting("bat-mode","Battery mode",["ctrl-top","ctrl-modes","ctrl-fields","ctrl-end","ctrl-facts"]);
   setting("inv-mode","Inverter mode",["ctrl-inv","ctrl-plan"]);
   setting("export","Export limit",["ctrl-export"]);
+  setting("experiment","Experimental",["exp-top","exp-body","exp-report"]);
   // Drawers
   drawer("all-values","All values",[
     h("input",{class:"search",id:"val-search",type:"text",placeholder:"Search values...","aria-label":"Search values",oninput:filterValues}),
@@ -1086,9 +1092,11 @@ function flowAriaLabel(f){
 /* --- Battery --- */
 // Between which charge levels the battery saver tops up. Null when it does not.
 function topUp(c){
-  if(!c||!c.enabled||c.mode!=="battery_saver"||!c.charge_floor||!c.top_up_power)return null;
+  if(!c||!c.enabled||c.mode!=="battery_saver"||!c.charge_floor)return null;
+  var hasPower=(c.fields||[]).indexOf("top_up_power")>=0;	// without it the inverter charges as fast as it likes
+  if(hasPower&&!c.top_up_power)return null;
   if(c.condition!=="active"&&c.condition!=="waiting")return null;
-  return{from:c.charge_floor,to:c.charge_target,power:c.top_up_power,now:c.strategy==="topup"};
+  return{from:c.charge_floor,to:c.charge_target,power:hasPower?c.top_up_power:null,now:c.strategy==="topup"};
 }
 function renderBattery(d){
   var v=d.values||{},inv=d.inverter||{},wrap=h("div"),soc=v.battery_soc,power=v.battery_power,reserve=v.battery_reserve;
@@ -1108,7 +1116,7 @@ function renderBattery(d){
   wrap.appendChild(bar(soc));
   if(reserve>0)wrap.appendChild(h("div",{class:"bat-scale"},h("span",{style:"left:"+Math.max(4,Math.min(90,reserve))+"%",title:"Kept in reserve"},Math.round(reserve)+"%")));
   if(top_up)wrap.appendChild(h("div",{class:"bat-line num",id:"bat-topup"},[
-    h("span",{},[h("i",{class:"bat-key"}),top_up.now?"Topping up to "+top_up.to+"%":"Tops up from "+top_up.from+"% to "+top_up.to+"%"]),h("span",{},fmtPow(top_up.power))]));
+    h("span",{},[h("i",{class:"bat-key"}),top_up.now?"Topping up to "+top_up.to+"%":"Tops up from "+top_up.from+"% to "+top_up.to+"%"]),top_up.power==null?null:h("span",{},fmtPow(top_up.power))]));
   if(v.battery2_soc!=null){wrap.appendChild(bar(v.battery2_soc,true));wrap.appendChild(h("div",{class:"bat-line"},[h("span",{},"Battery 2"),h("span",{class:"num"},Math.round(v.battery2_soc)+"%")]))}
   var line=h("div",{class:"bat-line num"});
   if(v.battery_capacity!=null)line.appendChild(h("span",{},fmtNum(v.battery_capacity*soc/100,1)+" of "+fmtNum(v.battery_capacity,1)+" kWh"));
@@ -1704,7 +1712,7 @@ function renderControl(){
   if(!c||!document.getElementById("logger-ctrl"))return;
   updateDraft(c);
   var draft=S.controlDraft,on=c.enabled,asked=S.controlConfirm,from=S.controlFrom,limits=windowText(c);
-  setState("bat-mode",!on?"Off":modeOf(c.mode).name+(c.condition==="stopped"?", stopped":c.condition==="not_passive"?", paused":c.taken_over?", taken over":""),on&&(c.condition==="stopped"||c.taken_over));
+  setState("bat-mode",!on?"Off":modeOf(c.mode).name+(c.condition==="stopped"?", stopped":c.condition==="not_passive"?", paused":c.taken_over?", taken over":"")+(c.experimental?" (experimental)":""),on&&(c.condition==="stopped"||c.taken_over));
   if(S.ownModes){
     setState("inv-mode",c.storage_mode||c.condition==="not_passive"?shortMode(c.storage_mode):"Unknown");
     setState("export",!c.export_limit_on?"No limit":c.export_limit?fmtPow(c.export_limit):"Nothing is sold");
@@ -1716,6 +1724,7 @@ function renderControl(){
   else renderBatteryMode(c,asked,draft);
   if(!S.ownModes)["ctrl-inv","ctrl-plan","ctrl-export"].forEach(function(id){redraw(id,0,function(){return[]})});
   else renderOwnModes(c,asked,draft);
+  if(S.experiment)renderExperiment(c,asked);
   if(S.controlVisible&&on)updateFields();
   document.querySelectorAll(".ctrl-msg").forEach(function(e){
     var message=e.closest("details").id===from?S.controlMsg:"";
@@ -1753,6 +1762,7 @@ function renderBatteryLink(c){
   link.setAttribute("aria-label",document.getElementById("bat-link-text").textContent+": open the setting");
   link.classList.toggle("warn",stopped);
 }
+function openDrawer(id){var box=document.getElementById(id);box.open=true;box.scrollIntoView({block:"center"})}
 function openRuler(){
   var box=document.getElementById(ruler(S.control));
   box.open=true;
@@ -1789,6 +1799,56 @@ function controlTop(c,asked){
       c.reason==="changed_meanwhile"?button("Bring back all",function(){S.controlFrom="bat-mode";ctrlSend([["battery_mode","monitor"]])})
         :cond==="stopped"?button("Start again",function(){S.controlFrom="bat-mode";ctrlSend([["battery_mode",S.control.mode]])}):null]),
     asked==="passive"&&cond==="not_passive"?confirmBox("Switch the inverter to passive mode so the logger can control the battery.","Switch to passive",[["storage_mode","passive"]]):null];
+}
+// Battery saver where nobody has reported yet that it works. The logger tells which settings it changes, and offers it only where it can work
+var ISSUES="https://github.com/vbartusevicius/lsw3-local/issues/new";
+function renderExperiment(c,asked){
+  var on=c.experimental==="on",model=((S.data||{}).inverter||{}).model||"this inverter",plan=S.saver||[];
+  setState("experiment",on?"Battery saver: on":"Battery saver: off");
+  redraw("exp-top",[c.enabled,on,asked==="experiment",lockedKey(c,asked),model],function(){
+    return[h("div",{class:"ctrl-row"},[h("b",{},"Battery saver"),h("span",{class:"tag"},"Experimental")]),
+      h("p",{class:"exp-part"},"Nobody has reported yet that this works on a "+model+". It follows the maker\u2019s documents and has only run with a simulated inverter. Try it only while you can look after the inverter.")].concat(
+      !c.enabled?readOnly("experiment",c):[h("div",{class:"ctrl-actions"},on?[button("Turn off",function(){S.controlFrom="experiment";ctrlSend([["experimental","off"]])},"exp-off"),button("Open battery mode",function(){openDrawer("bat-mode")})]
+        :button("Turn on",function(){ask("experiment","experiment")},"exp-on")),
+      asked==="experiment"?confirmBox("Did you read the risks, and write down the settings in the table below? Nothing changes yet: you then choose \u201cBattery saver\u201d under Battery mode. It also appears in Home Assistant.","Turn on",[["experimental","on"]]):null]);
+  });
+  redraw("exp-body",[plan,S.advice,c.charge_floor,c.charge_target],function(){return experimentText(c,plan)});
+  var links=[true,false].map(reportAddress);
+  redraw("exp-report",links,function(){return[h("div",{class:"exp-part"},[h("h3",{},"Tell how it went"),
+    h("div",{},"This helps the next owner of this model. It opens a new issue on GitHub, where you see the text before you send it. The logger sends nothing."),
+    h("div",{class:"ctrl-actions"},links.map(function(href,i){return h("a",{class:"btn",target:"_blank",rel:"noopener noreferrer",href:href},i?"It does not work":"It works")}))])]});
+}
+function experimentText(c,plan){
+  function list(tag,items){return h(tag,{},items.filter(Boolean).map(function(x){return h("li",{},[h("b",{},x[0]+" "),x[1]])}))}
+  function differ(one,other){return plan.filter(function(x){return x[one]!==x[other]}).length}
+  var kept=plan.some(function(x){return x.had!=null}),before=kept?"had":"now",columns=["name",before,"hold","topup"];
+  return[h("div",{class:"exp-part"},[
+    h("h3",{},"What it does"),
+    list("ul",[["Keeping the charge.","The sun charges the battery. While the grid is there, the battery does not supply the house."],
+      ["Topping up.",c.charge_floor?"When the charge falls to "+c.charge_floor+" %, the battery charges, also from the grid, up to "+c.charge_target+" %. It may take an hour to begin, because the logger spreads its changes.":"Never, because \u201cTop up from\u201d is 0."],
+      ["Turned off.","The settings that you had are brought back."]]),
+    h("h3",{},"What it changes in the inverter"),
+    plan.length?h("table",{class:"tbl"},[h("thead",{},h("tr",{},["Setting",kept?"You had":"Now","Keeping the charge","Topping up"].map(function(x){return h("th",{},x)}))),
+      h("tbody",{},plan.map(function(x){return h("tr",{},columns.map(function(k){return h("td",{},x[k]==null?"?":x[k])}))}))]):h("div",{},"Reading the settings\u2026"),
+    S.advice?h("p",{},S.advice):null,
+    h("h3",{},"The risks"),
+    list("ul",[["An outage.","Nobody knows yet whether the battery still supplies the house in an outage while it is kept charged. Test that before you rely on it."],
+      ["Cost.","Topping up buys from the grid, whatever the price is then."],
+      ["A broken logger.","The inverter then stays as it was set last. Put the settings back on its display, so write down the column \u201c"+(kept?"You had":"Now")+"\u201d."],
+      ["Wear.","Each change is stored in the inverter\u2019s memory, which wears out after very many. Here it takes up to "+differ(before,"hold")+" changes to begin, and "+2*differ("hold","topup")+" for each top-up."]]),
+    h("h3",{},"What to try"),
+    list("ol",[["Keeping the charge.","After dark, the charge should stay and the house should buy from the grid."],
+      ["Topping up.","Set \u201cTop up from\u201d above the present charge. It should charge, and stop at \u201cUp to\u201d."],
+      ["No grid.","During both, switch off the grid at the main switch, if you know how to do that safely. Does the battery supply the house?"],
+      ["No logger.","Unplug it during a top-up. The inverter should still stop at \u201cUp to\u201d by itself."],
+      ["Turned off.","Compare the settings on the inverter with what you wrote down."]])])];
+}
+function reportAddress(works){
+  var d=S.data||{},c=S.control,i=d.inverter||{},model=i.model||"unknown model",l=d.logger||{};
+  return ISSUES+"?title="+encodeURIComponent("Battery saver "+(works?"works":"does not work")+" on "+model)+"&body="+encodeURIComponent(
+    ["Model: "+model,"Inverter software: "+(i.software||"not known"),"Logger software: "+(l.version||"not known"),
+      "Battery saver: "+(c.experimental==="on"?modeOf(c.mode).name:"off")+", "+(c.text||""),c.strategy?"Now: "+(STRATEGIES[c.strategy]||[c.strategy])[0]:"",
+      c.setting?"Last change: "+c.setting+", "+c.setting_request:"","","What I tried (keeping the charge, topping up, no grid, no logger):","","What happened:",""].filter(function(x,n){return x||n>6}).join("\n"));
 }
 // How the inverter is kept to it: who follows the sun, how long an order lasts, and what that costs in writes
 var STRATEGIES={window:["Inverter by itself","Set once. The inverter follows the sun without more writes."],
@@ -1896,7 +1956,7 @@ function renderPlan(c){
 }
 function nothingToSet(id,c){
   if(id==="passive")return[h("div",{class:"ctrl-row"},[h("div",{},[h("b",{},"Battery mode: "+modeOf(c.mode).name),h("div",{class:"ctrl-status"},modeOf(c.mode).exp)]),
-    button("Open battery mode",function(){var box=document.getElementById("bat-mode");box.open=true;box.scrollIntoView({block:"center"})})])];
+    button("Open battery mode",function(){openDrawer("bat-mode")})])];
   return inverterMode(id)?[h("div",{class:"ctrl-status"},"Nothing to set here. The inverter does this by itself."+(id==="export_first"?" How much it may sell is under Export limit.":""))]:[];
 }
 function limitsPart(id,c,busy){
@@ -2085,7 +2145,7 @@ function ctrlSend(sends){
   S.controlBusy=true;S.controlSent++;S.controlMsg="";renderControl();
   function done(message){
     S.controlBusy=false;S.controlMsg=message;
-    return fetchJson("/solar/control.json").then(function(c){if(c.enabled!==S.control.enabled){S.sectionsAt=0;soon()}takeControl(c)})
+    return fetchJson("/solar/control.json").then(function(c){if(c.enabled!==S.control.enabled||c.experimental){S.sectionsAt=0;soon()}takeControl(c)})
       .catch(function(){S.controlMsg=message||"Could not read the logger"}).then(function(){S.controlSent++;render()});
   }
   function sendOne(i){

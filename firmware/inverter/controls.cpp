@@ -35,9 +35,11 @@ bool Controls::execute(const char* key, const char* value, Origin by)
 		monitor.setPace(pace);	// drv_inverter.cpp stores it
 		return true;
 	}
+	if(!strcmp(key, "experimental"))
+		return tryOut(value);
 	const ControlSettings before = battery.settings();
 	ControlSettings settings = before;
-	if(!applyCommand(key, value, settings) || (monitor.profile() && settings.mode != before.mode && !offersMode(*monitor.profile(), settings.mode)))
+	if(!applyCommand(key, value, settings) || (monitor.profile() && settings.mode != before.mode && !offersMode(*monitor.profile(), settings, settings.mode)))
 		return false;
 	const bool isRepeated = settings == before && report().condition != ControlReport::Condition::Stopped;
 	battery.apply(settings);
@@ -49,6 +51,22 @@ bool Controls::execute(const char* key, const char* value, Origin by)
 		setting.cancel();
 		states.cancel();
 	}
+	return true;
+}
+
+// Either way nothing is saved at first: battery saver ends and brings back what it changed, or waits until the owner chooses it
+bool Controls::tryOut(const char* value)
+{
+	ControlSettings settings = battery.settings();
+	const bool wanted = !strcmp(value, "on");
+	if((!wanted && strcmp(value, "off")) || (wanted && (!settings.enabled || !states.canBeTried())))
+		return false;
+	settings.experimentFor = wanted ? experimentOf(*monitor.profile()) : 0;
+	if(settings == battery.settings())
+		return true;
+	settings.mode = BatteryMode::Monitor;
+	battery.apply(settings);
+	states.ordered(false);
 	return true;
 }
 

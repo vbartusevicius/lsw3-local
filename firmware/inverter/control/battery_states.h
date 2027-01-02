@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control_settings.h"
+#include "../register_store.h"
 #include "../types.h"
 
 namespace inverter {
@@ -24,6 +25,16 @@ public:
 	virtual size_t sources() const = 0;
 	// What one of them has to be. Another result in a later release makes the record of an inverter that is set by then unusable. `before` is what the owner had there
 	virtual int32_t value(State state, size_t index, int32_t before, const SaverLimits& limits) const = 0;
+
+	// Whether owners have seen it work on a real inverter of this family. Until then it is an experiment, which the owner has to turn on first
+	virtual bool isTried() const { return false; }
+	// Whether one of them limits the power from the grid. Without it the inverter charges as fast as it likes
+	virtual bool limitsPower() const { return true; }
+	// What the owner has to set on the inverter first, because no setting here does it. nullptr for nothing
+	virtual const char* advice() const { return nullptr; }
+	// Whether the inverter goes by them now: it has a battery, and manages it by its charge in %, not by its voltage. False, and `suits` as it was,
+	// while that is not known
+	virtual bool judge(const RegisterStore& registers, bool& suits) const = 0;
 
 protected:
 	~BatteryStates() = default;

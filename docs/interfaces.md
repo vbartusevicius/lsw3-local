@@ -117,6 +117,7 @@ a slow connection fewer: live values go first. Each snapshot is one message like
 |---|---|
 | `enabled`, `mode` and the six numbers | the settings |
 | `modes`, `fields` | the battery modes and numbers that this inverter offers. Left out without battery control |
+| `experimental` | `on` or `off`: whether the owner lets [battery saver without a window](battery-control.md#battery-saver-without-a-window) run where nobody has reported yet that it works. Left out where there is no such thing or it cannot work now |
 | `storage_modes` | the modes of a Sofar G3 itself that `storage_mode` can be set to. Left out for others |
 | `reading_interval` | seconds between two readings of power |
 | `condition`, `text` | `off`, `monitoring`, `waiting`, `not_supported`, `not_recognised`, `not_passive`, `active`, `bringing_back` or `stopped`; and the same in words |
@@ -149,10 +150,11 @@ The same on the web, over MQTT and in the console. What they do: [Battery contro
 | `export_limit` | 0 to 20000 W in steps of 100. Also turns the limit on | writes at once |
 | `export_limit_on` | `on`, `off`. `on` is refused while the limit is 0 W | writes at once |
 | `reading_interval` | 1, 2, 5 or 10 seconds, for every inverter. The [same setting](user-guide.md#reading-interval) as on the page; nothing is written to the inverter | 5 |
+| `experimental` | `on`, `off`. `on` only while control is on and the report has `experimental`. Both set the mode to `monitor`; `off` also brings back what battery saver changed. Counts only for this family of inverters | `off` |
 | `forget_before` | `yes` gives up a record of [battery saver without a window](battery-control.md#battery-saver-without-a-window) that cannot be used, or, when the reason is `changed_meanwhile`, keeps what was changed and brings back the rest. Refused otherwise | |
 
 ### Settings of the inverter
-For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` to `export_limit_on` do nothing there, and the `condition` of battery control stays `not_supported`, and these do nothing on a Sofar. **Not tried on a real inverter.**
+For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` to `export_limit_on` do nothing there, except `battery_mode`, `charge_floor` and `charge_target` once `experimental` is on; until then the `condition` of battery control is `not_supported` or `monitoring`. These do nothing on a Sofar. **Not tried on a real inverter.**
 
 | Key | Values | Register |
 |---|---|---|
@@ -168,7 +170,7 @@ For a **Deye three-phase 48 V** hybrid. The keys above from `battery_mode` to `e
 | `grid_shaving`, `gen_shaving` | peak shaving from the grid, from the generator: `On`, `Off` | 178, two bits each |
 | `grid_shaving_power`, `gen_shaving_power` | 0 to 40000 W, 0 to 16000 W | 191, 190 |
 
-`/solar/sections.json` has `sections`, each a title, a state and rows, and `settings`, those that can be changed. A setting with a choice can have `about`,
+`/solar/sections.json` has `sections`, each a title, a state and rows, and `settings`, those that can be changed. `saver` lists what an [experiment](#control-keys) changes, each with its `name`, what it is `now`, what you `had`, and its value for `hold` and `topup`; `advice` is what to set on the inverter first. A setting with a choice can have `about`,
 one explanation per option. The row of a time slot ends with `{"from":0,"to":300,"level":80,"charges":true}`: minutes since midnight, and `level` is left out if
 the inverter goes by voltage. `rules` has the lines below for `timing` (4) and `time_of_use` (8), in order; null is one that the
 logger has not read since it started or another program changed them.

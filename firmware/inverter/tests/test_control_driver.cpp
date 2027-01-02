@@ -313,7 +313,7 @@ static void settingsOfADeye()
 	const std::vector<std::string> ours = { "Host: 192.168.1.2", "X-Requested-With: solar" };
 	CHECK(command("control off"));
 	run(60);
-	CHECK(sections().find("\"settings\":[],\"rules\":{\"timing\":[") != std::string::npos && sections().find("\"state\":\"Passive\"") != std::string::npos);
+	CHECK(sections().find("\"settings\":[],\"saver\":[],\"rules\":{\"timing\":[") != std::string::npos && sections().find("\"state\":\"Passive\"") != std::string::npos);
 	simulated.registers.clear();
 	simulated.rules.clear();
 	simulated.isDeye = true;
@@ -325,17 +325,17 @@ static void settingsOfADeye()
 	run(120);
 	simulated.on = true;
 	run(180);
-	CHECK(sections().find("[\"Mode\",[\"Zero export to load, time of use\",\"inverter_mode\"]]") != std::string::npos && sections().find("\"settings\":[],\"rules\":{\"timing\":[") != std::string::npos);
+	CHECK(sections().find("[\"Mode\",[\"Zero export to load, time of use\",\"inverter_mode\"]]") != std::string::npos && sections().find("\"settings\":[],\"saver\":[],\"rules\":{\"timing\":[") != std::string::npos);
 	CHECK(post("solar/control?key=slots&value=Off", ours) == 400);
 	published.clear();
 	CHECK(command("control on"));
 	run(60);
-	CHECK(count("homeassistant/", true) == 0);
+	CHECK(count("homeassistant/", true) == 5);	// those of the experiment, which may be left from before a restart
 	for(const char* topic : { "number/Logger_1_control_sell_power", "switch/Logger_1_control_slots", "select/Logger_1_control_inverter_mode" })
 		CHECK(count(std::string("homeassistant/") + topic + "/config") == 1);
-	CHECK(!count("_control_battery_mode") && count("inverter/control") && count("logger1/inverter/settings"));
+	CHECK(count("_control_battery_mode") == count("_control_battery_mode", true) && count("inverter/control") && count("logger1/inverter/settings"));
 	CHECK(sections().find("\"settings\":[{\"key\":\"inverter_mode\",\"name\":\"Work mode\",\"kind\":\"choice\",\"value\":\"Zero export to load\",\"options\":[\"Export first\",") != std::string::npos);
-	CHECK(answer.find("\"key\":\"gen_shaving_power\"") != std::string::npos && answer.find("}],\"rules\":{\"timing\":[null,null,null,null],") != std::string::npos && answer.substr(answer.size() - 3) == "]}}");
+	CHECK(answer.find("\"key\":\"gen_shaving_power\"") != std::string::npos && answer.find("}],\"saver\":[],\"rules\":{\"timing\":[null,null,null,null],") != std::string::npos && answer.substr(answer.size() - 3) == "]}}");
 	if(getenv("SHOW_JSON"))
 		printf("JSON %s\n", answer.c_str());
 	settingWritesAllowed = true;
@@ -389,7 +389,7 @@ static void settingsOfADeye()
 	published.clear();
 	CHECK(command("control off"));	// what waits is forgotten, and Home Assistant loses all of them
 	run(90);
-	CHECK(simulated.writes.size() <= done + 1 && simulated.registers[155] != 1200 && count("homeassistant/", true) == 35);
+	CHECK(simulated.writes.size() <= done + 1 && simulated.registers[155] != 1200 && count("homeassistant/", true) == 40);
 	CHECK(command("control on"));
 	run(20);
 	settingWritesAllowed = false;
@@ -445,6 +445,35 @@ static void safeFileSurvives()
 	CHECK(!damaged.load(takeGood) && !damaged.holds(""));
 	files["/a"] = files["/b"] = std::string(1000, 'x') + "\n";
 	CHECK(!restarted().load(takeGood));
+}
+
+// The controls of an experiment are in Home Assistant only while it is on, and the page tells what it would change
+static void experimentComesAndGoes()
+{
+	simulated.set(111, { 1 });
+	simulated.set(148, { 0, 500, 900, 1300, 1730, 2200, 5000, 5000, 5000, 5000, 5000, 5000 });
+	simulated.set(166, { 20, 20, 20, 20, 20, 20 });
+	simulated.set(172, { 1, 1, 1, 1, 1, 1 });
+	simulated.set(588, { 80 });
+	CHECK(command("control off"));
+	run(240);
+	const std::string shown = sections();
+	CHECK(shown.find("\"saver\":[{\"name\":\"Slot 1 charges from\",\"now\":\"Grid\",\"hold\":\"Solar\",\"topup\":\"Grid\"},{") != std::string::npos);
+	CHECK(shown.find("}],\"advice\":\"Grid charging must") != std::string::npos && shown.find("\",\"rules\":{") != std::string::npos);
+	CHECK(!command("experimental on") && command("control on"));
+	published.clear();
+	InverterControl_AnnounceAgain();
+	run(120);
+	CHECK(count("battery_mode/config") == count("battery_mode/config", true) && count("charge_floor/config") == count("charge_floor/config", true) && count("slot1_source/config") == 1);
+	published.clear();
+	CHECK(command("experimental on"));
+	run(60);
+	CHECK(count("homeassistant/") == 5 && count("homeassistant/", true) == 0 && count("battery_mode/config") == 1 && count("charge_floor/config") == 1);
+	CHECK(files["/battery.cfg"].find("1 1 ") == std::string::npos && files["/battery.cfg"].find(" monitor ") != std::string::npos);
+	published.clear();
+	CHECK(receive("logger1/inverter/set/experimental", "off") == 1);
+	run(60);
+	CHECK(count("homeassistant/", true) == 5 && count("homeassistant/") == 5 && files["/battery.cfg"].find("1 1 monitor ") == 0);
 }
 
 // What the owner had is in the file before the first change, and the file is empty once it is back
@@ -511,6 +540,7 @@ int main(int count, char** arguments)
 	turnedOff();
 	settingsOfADeye();
 	printf("FILE %s", files["/battery.cfg"].c_str());
+	experimentComesAndGoes();
 	savedBeforeChanged();
 	safeFileSurvives();
 	CHECK(forbiddenRequests == 0);

@@ -21,6 +21,9 @@ bool InverterControl_Command(const char* key, const char* value, inverter::Origi
 void InverterControl_WriteState(inverter::Text& out);
 // With the driver mutex: the rules of a Sofar that are known, as JSON
 void InverterControl_WriteRules(inverter::Text& out);
+// What an experiment changes, one setting at a time, and what to do first. False when there are no more
+bool InverterControl_WritePlan(size_t index, const char* separator, inverter::Text& out);
+const char* InverterControl_Advice(void);
 // With the driver mutex, while MQTT is connected: sends the next message about control. False when there is none.
 bool InverterControl_SendNext(const char* discoveryPrefix, const inverter::Device& device, char* buffer, size_t size);
 void InverterControl_AnnounceAgain(void);

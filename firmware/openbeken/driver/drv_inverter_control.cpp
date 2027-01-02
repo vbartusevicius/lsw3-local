@@ -164,7 +164,7 @@ private:
 		for(const NumberSetting& number : numberSettings())
 			if(!strcmp(key, number.key))
 				return true;
-		return !strcmp(key, "control") || !strcmp(key, "battery_mode") || !strcmp(key, ReadingIntervalKey);
+		return !strcmp(key, "control") || !strcmp(key, "battery_mode") || !strcmp(key, "experimental") || !strcmp(key, ReadingIntervalKey);
 	}
 
 	void carryOut(const char* key, const char* value)
@@ -285,9 +285,18 @@ public:
 				return true;
 			leaving = false;
 			owner = profile;
+			offered = 0;
 			settings.sendAgain();
 			rules.sendAgain();
 		}
+		if(on && owner && offered != offeredOf(*owner))	// those of an experiment come and go with it
+		{
+			offered = offeredOf(*owner);
+			toRemove = allOf(owner) & ~offered;
+			announced &= offered;
+		}
+		if(on && owner && removeNext(prefix))
+			return true;
 		if(on)
 			return sendState(buffer, size, false) || sendSettings(buffer, size) || sendRules(buffer, size) || announceNext(prefix, device, buffer, size);
 		if(sayOff)
@@ -361,6 +370,14 @@ private:
 		return rules.publish(text, false);
 	}
 
+	static uint64_t offeredOf(const Profile& profile)
+	{
+		uint64_t found = 0;
+		for(size_t i = 0; i < controlEntityCount(profile); i++)
+			found |= uint64_t(controlEntityIsOffered(profile, battery.settings(), i)) << i;
+		return found;
+	}
+
 	static uint64_t allOf(const Profile* profile) { return profile ? (uint64_t(1) << controlEntityCount(*profile)) - 1 : 0; }
 
 	static bool sendConfig(const char* prefix, const Profile& profile, size_t index, const char* config)
@@ -375,7 +392,7 @@ private:
 		const Profile* const profile = Inverter_Monitor().profile();
 		for(size_t i = 0; profile && i < controlEntityCount(*profile); i++)
 		{
-			if(announced >> i & 1 || !controlEntityIsKnown(Inverter_Monitor(), i))
+			if(announced >> i & 1 || !(offered >> i & 1) || !controlEntityIsKnown(Inverter_Monitor(), i))
 				continue;
 			Text text(buffer, size);
 			writeControlDiscovery(Inverter_Monitor(), i, device, text);
@@ -406,6 +423,7 @@ private:
 	bool leaving = false;			// until they are removed
 	bool cleaned = false;			// none is left in Home Assistant
 	uint64_t announced = 0;	// one bit for each
+	uint64_t offered = 0;
 	uint64_t toRemove = 0;
 	Report state{"inverter/control"};
 	Report settings{"inverter/settings"};	// of the inverter, each by its key
@@ -480,6 +498,18 @@ void InverterControl_WriteState(Text& out)
 
 void InverterControl_WriteRules(Text& out) { controls.writeRules(out); }
 
+static bool hasExperiment() { return controls.report().experiment != ControlReport::Experiment::None; }
+
+bool InverterControl_WritePlan(size_t index, const char* separator, Text& out)
+{
+	return hasExperiment() && controls.states.writePlan(index, separator, out);
+}
+
+const char* InverterControl_Advice(void)
+{
+	return hasExperiment() ? Inverter_Monitor().profile()->batteryStates()->advice() : nullptr;
+}
+
 bool InverterControl_SendNext(const char* discoveryPrefix, const Device& device, char* buffer, size_t size)
 {
 	return messages.sendNext(discoveryPrefix, device, buffer, size);
@@ -495,7 +525,7 @@ void InverterControl_Init(void)
 	controls.battery.apply(file.load());
 	keptFile.load();
 	//cmddetail:{"name":"inverterControl","args":"[key] [value]",
-	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on, peak_shaving, timing, timing_slot, time_of_use, time_of_use_slot, reading_interval (1, 2, 5, 10), forget_before (yes), and those of the inverter in /solar/sections.json. Off until turned on.",
+	//cmddetail:"descr":"Changes settings of the inverter. Keys: control (on, off), battery_mode (monitor, auto, battery_saver, charge, standby), charge_power, auto_limit, saver_max_power, charge_floor, charge_target, top_up_power, storage_mode, export_limit, export_limit_on, peak_shaving, timing, timing_slot, time_of_use, time_of_use_slot, reading_interval (1, 2, 5, 10), forget_before (yes), experimental (on, off), and those of the inverter in /solar/sections.json. Off until turned on.",
 	//cmddetail:"fn":"controlCommand","file":"driver/drv_inverter_control.cpp","requires":"",
 	//cmddetail:"examples":"inverterControl battery_mode standby"}
 	CMD_RegisterCommand("inverterControl", controlCommand, NULL);

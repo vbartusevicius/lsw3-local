@@ -45,7 +45,7 @@ small library of its own, and one inverter family is one class in it.
 | `Controls` | everything that can be changed, by the names that commands have; the one place that lists a family whose control needs a state, such as `SofarG3Control` |
 | `BatteryPort` | how one family is told the battery power to stay within. A profile that has one gets battery control |
 | `BatteryControl` | the battery modes; `BatterySaver` finds the window for one of them, `WritePolicy` decides when a write is really needed |
-| `BatteryStates`, `StateSaver` | for inverters without such a window: a profile says which of its settings mean Hold and Top up, and the saver sets them and brings back what the owner had. Only an invented brand in the tests has this yet |
+| `BatteryStates`, `StateSaver` | for inverters without such a window: a profile says which of its settings mean Hold and Top up, and the saver sets them and brings back what the owner had. Until the profile says `isTried()`, the page offers it under Experimental only |
 | `InverterSettingControl` | changes a `Setting` of a profile, once, when the owner asks |
 | `StorageModeControl`, `ExportLimitControl`, `ScheduleControl` | the same for what a Sofar G3 keeps in several registers; in its folder, with `schedule`: what is valid, and as text |
 | `WriteTurn` | one writer at a time, and a limit of 20 an hour and 200 a day for what the logger writes by itself |
@@ -213,8 +213,8 @@ all this with real browsers.
 3. To give it common values, add blocks and sensors, as in `profiles/deye/profile.cpp`.
 4. If the logger may tell its battery a window, give the profile a `BatteryPort` in `battery()`, accept its write in `takes`, and say in `steersBattery` which registers decide over the battery. Without that, the
    logger does not notice when another program takes over.
-   If it cannot, but some of its settings have the same effect, give the profile `BatteryStates` in `batteryStates()`: the keys, up to 12, and their values for Hold and Top up. Read the rules in
-   `control/battery_states.h` first: the battery must still supply the home in an outage, and topping up must end by itself.
+   If it cannot, but some of its settings have the same effect, give the profile `BatteryStates` in `batteryStates()`: the keys, up to 16, their values for Hold and Top up, and `judge()`, whether the battery is there and managed by its charge. See `profiles/deye/battery.cpp`. Read the rules in
+   `control/battery_states.h` first: the battery must still supply the home in an outage, and topping up must end by itself. It is an experiment, which the owner has to turn on and which the page explains, until `isTried()` says that owners have seen it work.
 5. Add a simulated inverter to `firmware/inverter/tests/test_inverter.cpp`.
 6. Say "untested" in its name until someone has seen it work with a real inverter.
 

@@ -128,6 +128,8 @@ public:
 		const bool isToppingUp = state == State::TopUp;
 		return index == 0 ? isToppingUp : index == 1 ? (isToppingUp ? limits.target : 100) : limits.topUpPower;
 	}
+	bool isTried() const override { return true; }
+	bool judge(const RegisterStore&, bool& suits) const override { return suits = true; }
 
 private:
 	static constexpr const char* Keys[] = { "grid_charge", "reserve", "grid_charge_power" };
@@ -193,6 +195,8 @@ public:
 		const bool isToppingUp = state == State::TopUp;
 		return index < sources() ? isToppingUp : isToppingUp ? limits.target : 100;
 	}
+	bool isTried() const override { return true; }
+	bool judge(const RegisterStore&, bool& suits) const override { return suits = true; }
 
 private:
 	static constexpr const char* Keys[] = { "grid1", "grid2", "grid3", "grid4", "grid5", "grid6", "charge1", "charge2", "charge3", "charge4", "charge5", "charge6" };
@@ -252,6 +256,8 @@ public:
 	Span<const char* const> keys() const override { return Keys; }
 	size_t sources() const override { return 1; }
 	int32_t value(State, size_t index, int32_t, const SaverLimits&) const override { return index ? 100 : 0; }
+	bool isTried() const override { return true; }
+	bool judge(const RegisterStore&, bool& suits) const override { return suits = true; }
 
 	static constexpr const char* Keys[] = { "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "w14", "w15" };
 };

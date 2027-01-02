@@ -42,6 +42,8 @@ const NumberSetting* findNumber(const char* key)
 	return nullptr;
 }
 
+bool mayHaveBatteryControl(const Profile& profile) { return profile.battery() || profile.batteryStates(); }
+
 // The settings of a profile come first, then how the last change went, battery control, and what only this family has. What every inverter has is the last.
 ControlEntity entityOf(const Profile& profile, size_t index)
 {
@@ -50,7 +52,7 @@ ControlEntity entityOf(const Profile& profile, size_t index)
 	index -= profile.settings().size();
 	if(profile.settings().size() && !index--)
 		return ResultEntity;
-	if(hasBatteryControl(profile))
+	if(mayHaveBatteryControl(profile))
 	{
 		if(index < BatteryCount)
 			return BatteryEntities[index];
@@ -79,7 +81,7 @@ void addModes(const Profile& profile, Text& out)
 	BatteryMode offered[static_cast<size_t>(BatteryMode::Standby) + 1];
 	size_t count = 0;
 	for(size_t i = 0; i <= static_cast<size_t>(BatteryMode::Standby); i++)
-		if(offersMode(profile, static_cast<BatteryMode>(i)))
+		if(hasMode(profile, static_cast<BatteryMode>(i)))
 			offered[count++] = static_cast<BatteryMode>(i);
 	addOptions(count, [&offered](size_t i) { return modeName(offered[i]); }, out);
 }
@@ -108,7 +110,14 @@ void addRange(const Setting& setting, Text& out)
 size_t controlEntityCount(const Profile& profile)
 {
 	const size_t settings = profile.settings().size();
-	return (settings ? settings + 1 : 0) + (hasBatteryControl(profile) ? BatteryCount + numberSettings(profile).size() : 0) + profile.controlEntities().size() + 1;
+	return (settings ? settings + 1 : 0) + (mayHaveBatteryControl(profile) ? BatteryCount + numberSettings(profile).size() : 0) + profile.controlEntities().size() + 1;
+}
+
+bool controlEntityIsOffered(const Profile& profile, const ControlSettings& settings, size_t index)
+{
+	const size_t first = profile.settings().size() + (profile.settings().size() ? 1 : 0);
+	const bool isOfBattery = mayHaveBatteryControl(profile) && index >= first && index < first + BatteryCount + numberSettings(profile).size();
+	return !isOfBattery || hasBatteryControl(profile, settings);
 }
 
 bool hasRules(const Profile& profile)

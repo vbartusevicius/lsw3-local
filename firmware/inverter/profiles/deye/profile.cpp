@@ -20,7 +20,6 @@ constexpr uint16_t LowVoltageTypes[] = { 0x0005, 0x0500 };
 constexpr uint16_t HighVoltageTypes[] = { 0x0006, 0x0007, 0x0008, 0x0600, 0x0601 };
 
 // Read with the details
-constexpr uint16_t BatteryManagedBy = 111, ByCharge = 1, NoBattery = 2;
 constexpr uint16_t ShutdownCharge = 115;
 constexpr uint16_t WorkMode = 142, TimeOfUse = 146;
 constexpr uint16_t BmsVoltage = 215;
@@ -92,7 +91,7 @@ bool fromBms(const RegisterStore& registers, Register source, int32_t& value)
 bool charge(const RegisterStore& registers, Register source, int32_t& value)
 {
 	uint16_t managedBy;
-	return !(registers.get(holding(BatteryManagedBy), managedBy) && managedBy == NoBattery) && unsigned16(registers, source, value);
+	return !(registers.get(holding(DeyeBatteryManagedBy), managedBy) && managedBy == DeyeNoBattery) && unsigned16(registers, source, value);
 }
 
 bool percent(const RegisterStore& registers, Register source, int32_t& value)
@@ -260,7 +259,7 @@ bool Deye::readBattery(const RegisterStore& registers, BatteryFacts& battery) co
 {
 	uint16_t managedBy;
 	int32_t shutdown;
-	if(!ownSensors.size() || !registers.get(holding(BatteryManagedBy), managedBy) || managedBy != ByCharge
+	if(!ownSensors.size() || !registers.get(holding(DeyeBatteryManagedBy), managedBy) || managedBy != DeyeByCharge
 		|| !percent(registers, holding(ShutdownCharge), shutdown))
 		return false;
 	// Its capacity is a setting, and with time of use the lowest charge depends on the hour: so no times are calculated

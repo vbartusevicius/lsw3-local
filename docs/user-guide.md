@@ -219,5 +219,7 @@ The battery's own section names the mode that decides over it, and leads to that
 
 When the battery saver is set to top up, a bracket above the battery bar shows the two levels.
 
-**Battery saver on an inverter other than a Sofar** is being prepared; no inverter offers it yet. It will change the inverter's own settings, which stay if the logger breaks:
-[write them down before you turn it on](battery-control.md#battery-saver-without-a-window).
+### Experimental
+On a Deye three-phase hybrid with a 48 V battery, the page has a section **Experimental** with a battery saver that **nobody has tried on a real inverter yet**. It is off until you turn it on. The
+section lists what it does, which settings it changes and their present values, the risks, and what to try. **Write the settings down first:** if the logger breaks,
+[the inverter keeps what it was told last](battery-control.md#battery-saver-without-a-window). "It works" and "It does not work" open a GitHub issue with the model and versions filled in; you see it before you send it.

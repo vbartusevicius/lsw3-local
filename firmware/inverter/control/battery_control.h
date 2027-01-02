@@ -27,9 +27,19 @@ struct ControlReport
 		SettingRefused, SettingNotSeen, CannotBringBack, LimitsDoNotFit, RecordUnusable, NotStored, StillChanged, ChangedMeanwhile,
 	};
 
+	enum class Experiment : uint8_t
+	{
+		None,		// there is none, or it cannot work here now
+		Offered,
+		On,
+	};
+
 	Condition condition;
 	Reason reason;
 	SaverStrategy strategy;
+	Experiment experiment;		// battery saver, where nobody has reported yet that it works
+	bool withoutWindow;			// battery saver changes settings of the inverter instead
+	bool hasRecord;				// of what the owner had before battery saver
 	bool takenOver;				// another program did the last change, so this one only watches until the owner chooses again
 	bool hasWindow;				// whether `window` says what is wanted now
 	BatteryWindow window;
@@ -40,6 +50,8 @@ struct ControlReport
 	uint32_t writesSinceStart;
 };
 const char* describe(ControlReport::Condition condition);
+// What the battery is left with, where nothing keeps it to a window now. Empty otherwise
+const char* describeRest(const ControlReport& report);
 const char* describe(ControlReport::Reason reason);
 
 // Keeps the battery within the window the owner's mode asks for, with as few writes as possible.

@@ -539,7 +539,7 @@ static void turningOffWritesNothing()
 		bench.run(Hour);
 		const ControlReport report = bench.control.report();
 		CHECK(bench.writes() == 1 && !report.hasWindow && report.hasConfirmed && report.confirmed == (BatteryWindow{ 0, 0 }));
-		CHECK(strstr(describe(report.condition), "stays in force"));
+		CHECK(strstr(describeRest(report), "stays in force"));
 	}
 	bench.control.apply(settingsFor(BatteryMode::Standby));	// still there
 	bench.run(Minute);
@@ -1271,7 +1271,7 @@ static void clockWrapsInEveryMode()
 static void everythingHasText()
 {
 	for(int i = 0; i <= static_cast<int>(Condition::Stopped); i++)
-		CHECK(strlen(describe(static_cast<Condition>(i))) > 5);
+		CHECK(strlen(describe(static_cast<Condition>(i))) >= 3);
 	for(int i = 1; i <= static_cast<int>(Reason::ChangedMeanwhile); i++)
 		CHECK(strlen(describe(static_cast<Reason>(i))) > 5);
 	CHECK(!strcmp(strategyName(SaverStrategy::None), "none") && !strcmp(strategyName(SaverStrategy::TopUp), "topup"));
@@ -1387,6 +1387,8 @@ static std::set<std::string> announcedBy(const Bench& bench)
 	std::set<std::string> keys;
 	for(size_t i = 0; i < controlEntityCount(profile); i++)
 	{
+		if(!controlEntityIsOffered(profile, bench.control.settings(), i))
+			continue;
 		char buffer[1792];
 		Text text(buffer, sizeof(buffer));
 		writeControlDiscovery(bench.monitor, i, { "dev1", "My \"solar\"", "base/topic", "1.2.3", "http://192.168.1.2" }, text);
@@ -3609,8 +3611,250 @@ static void statesOfEveryProfileFit()
 	}
 }
 
+// ---- The experiment: battery saver where nobody has reported yet that it works
+
+// Three slots as its owner has them, and what else is in the same registers
+struct DeyeBench
+{
+	using Values = std::vector<uint16_t>;
+	static constexpr uint16_t ManagedBy = 111, TimeOfUse = 146, Levels = 166, Sources = 172, Charge = 588;
+
+	DeyeBench() : inverter(deye()), bench(inverter)
+	{
+		settingWritesAllowed = true;
+		inverter.set(ManagedBy, { 1 });
+		inverter.set(115, { 10 });
+		inverter.set(142, { 1, 9000, 0, 1, 0x0100 | 0x1F << 1 });
+		inverter.set(148, { 0, 500, 900, 1300, 1730, 2200, 5000, 5000, 5000, 5000, 5000, 5000 });
+		inverter.set(Levels, { 20, 20, 30, 30, 40, 100 });
+		inverter.set(Sources, { 0x0020, 2, 3, 1, 0, 0 });
+		inverter.set(178, { 0xAA9A });
+		inverter.set(Charge, { 80 });
+		owners = present();
+		run(3 * Minute);
+	}
+	~DeyeBench() { settingWritesAllowed = false; }
+
+	void run(Millis time)
+	{
+		for(Millis passed = 0; passed < time; passed += Second)
+		{
+			bench.run(Second);
+			bench.all.states.setStored(true);
+		}
+	}
+	Values present()
+	{
+		Values all = { inverter.registers[TimeOfUse] };
+		for(uint16_t i = 0; i < 12; i++)
+			all.push_back(inverter.registers[Levels + i]);
+		return all;
+	}
+	bool order(const char* key, const char* value) { return bench.all.execute(key, value); }
+	bool has(const char* part) const { return reportOf(bench).find(part) != std::string::npos; }
+	bool isHidden() const { return !has("\"experimental\"") && !has("\"modes\""); }
+
+	SimulatedInverter inverter;
+	Bench bench;
+	Values owners;
+};
+
+static void experimentIsTheOwnersChoice()
+{
+	DeyeBench b;
+	CHECK(b.has("\"experimental\":\"off\"") && !b.has("\"modes\"") && !b.order("experimental", "on"));	// control is off
+	CHECK(b.order("control", "on") && !b.order("battery_mode", "battery_saver") && !b.order("experimental", "yes"));
+	const std::set<std::string> before = announcedBy(b.bench);
+	CHECK(b.order("experimental", "on") && b.order("experimental", "on"));
+	b.run(10 * Minute);
+	CHECK(b.has("\"experimental\":\"on\"") && b.has(",\"modes\":[\"monitor\",\"battery_saver\"],\"fields\":[\"charge_floor\",\"charge_target\"]}") && b.bench.writes() == 0);
+	std::set<std::string> after = announcedBy(b.bench);
+	CHECK(after.size() == before.size() + 5);
+	for(const char* key : { "battery_mode", "control", "strategy", "charge_floor", "charge_target" })
+		CHECK(after.erase(key) == 1);
+	CHECK(after == before);
+
+	CHECK(b.order("battery_mode", "battery_saver") && b.order("saver_max_power", "20000"));
+	b.run(5 * Minute);
+	const DeyeBench::Values hold = { 0x01FF, 100, 100, 100, 100, 100, 100, 0x0020, 2, 2, 0, 0, 0 };	// the generator and the other bits stay as they were
+	CHECK(b.present() == hold && b.bench.all.report().strategy == SaverStrategy::Hold);
+	char buffer[320];
+	const auto plan = [&](size_t index)
+	{
+		Text text(buffer, sizeof(buffer));
+		CHECK(b.bench.all.states.writePlan(index, "", text) && text.fits());
+		return std::string(buffer);
+	};
+	CHECK(plan(2) == "{\"name\":\"Slot 3 charges from\",\"now\":\"Generator\",\"had\":\"Grid, generator\",\"hold\":\"Generator\",\"topup\":\"Grid, generator\"}");
+	CHECK(plan(6) == "{\"name\":\"Battery in slot 1\",\"now\":\"100 %\",\"had\":\"20 %\",\"hold\":\"100 %\",\"topup\":\"85 %\"}");
+	CHECK(plan(13) == "{\"name\":\"Days of time of use\",\"now\":\"Every day\",\"had\":\"Mon Tue Wed Thu Fri\",\"hold\":\"Every day\",\"topup\":\"Every day\"}");
+	Text none(buffer, sizeof(buffer));
+	CHECK(!b.bench.all.states.writePlan(14, "", none));
+
+	b.run(Hour);
+	b.inverter.set(DeyeBench::Charge, { 60 });
+	b.run(5 * Minute);
+	CHECK(b.present() == (DeyeBench::Values{ 0x01FF, 85, 85, 85, 85, 85, 85, 0x0021, 3, 3, 1, 1, 1 }) && b.bench.all.report().strategy == SaverStrategy::TopUp);
+	b.inverter.set(DeyeBench::Charge, { 85 });
+	b.run(5 * Minute);
+	CHECK(b.present() == hold);
+
+	CHECK(b.order("experimental", "off"));
+	b.run(5 * Second);
+	CHECK(b.has("\"condition\":\"bringing_back\"") && b.has("\"modes\":[\"monitor\"]") && b.has("\"experimental\":\"off\"") && !b.order("battery_mode", "battery_saver"));
+	CHECK(announcedBy(b.bench) == before);
+	b.run(5 * Minute);
+	CHECK(b.present() == b.owners && !b.has("\"modes\"") && b.has("\"experimental\":\"off\""));
+}
+
+static void textsFitTheInverter()
+{
+	DeyeBench b;
+	CHECK(b.has("\"text\":\"Off\"") && b.order("control", "on") && b.order("experimental", "on"));
+	b.run(Second);
+	CHECK(b.has("\"text\":\"Monitoring only. Nothing is written\""));
+	b.inverter.refusedWrites = { DeyeBench::Levels };
+	CHECK(b.order("battery_mode", "battery_saver"));
+	b.run(10 * Minute);
+	CHECK(b.present() == b.owners && b.has("\"text\":\"Stopped. The inverter has its settings from before battery saver. The inverter refused one of the settings that battery saver changes\""));
+	SimulatedInverter inverter = sofar();
+	Bench window(inverter);
+	window.run(Minute);
+	CHECK(reportOf(window).find("\"text\":\"Off. A battery window written before stays in force\"") != std::string::npos);
+}
+
+// Then the inverter no longer stops charging at the target by itself
+static void noTopUpWhenTheVoltageCounts()
+{
+	for(const bool isToppingUp : { false, true })
+	{
+		DeyeBench b;
+		CHECK(b.order("control", "on") && b.order("experimental", "on") && b.order("battery_mode", "battery_saver"));
+		b.run(Hour + 10 * Minute);
+		const auto charges = [&b] { return (b.inverter.registers[DeyeBench::Sources] & 1) != 0; };
+		if(isToppingUp)
+		{
+			b.inverter.set(DeyeBench::Charge, { 50 });
+			b.run(5 * Minute);
+			CHECK(charges());
+		}
+		b.inverter.set(DeyeBench::ManagedBy, { 0 });
+		b.inverter.set(DeyeBench::Charge, { 50 });
+		b.run(5 * Minute);
+		CHECK(!charges());
+		b.run(2 * Hour);
+		CHECK(!charges() && b.bench.all.report().strategy == SaverStrategy::Hold);
+	}
+}
+
+static void experimentIsOnlyShownWhereItCanWork()
+{
+	DeyeBench b;
+	CHECK(b.order("control", "on"));
+	for(const uint16_t managedBy : std::vector<uint16_t>{ 2, 0 })	// no battery, or one that is managed by its voltage
+	{
+		b.inverter.set(DeyeBench::ManagedBy, { managedBy });
+		b.run(2 * Minute);
+		CHECK(b.isHidden() && !b.order("experimental", "on"));
+		b.inverter.set(DeyeBench::ManagedBy, { 1 });
+		b.run(2 * Minute);
+		CHECK(b.has("\"experimental\":\"off\""));
+	}
+	b.inverter.refusedReads.insert(DeyeBench::Charge);
+	b.run(5 * Minute);
+	CHECK(b.isHidden() && !b.order("experimental", "on"));
+	DeyeBench other;
+	other.inverter.refusedReads = { DeyeBench::Levels };
+	other.run(5 * Minute);
+	CHECK(other.isHidden());
+	// Once it is on, it does not hide: the owner must be able to turn it off
+	DeyeBench on;
+	CHECK(on.order("control", "on") && on.order("experimental", "on"));
+	on.inverter.set(DeyeBench::ManagedBy, { 2 });
+	on.run(2 * Minute);
+	CHECK(on.has("\"experimental\":\"on\"") && on.order("experimental", "off"));
+	on.run(Second);
+	CHECK(on.isHidden());
+
+	// Not where it has a window, or was tried
+	SimulatedInverter inverter = sofar();
+	Bench window(inverter);
+	window.control.apply(settingsFor(BatteryMode::Monitor));
+	window.run(2 * Minute);
+	CHECK(!window.all.execute("experimental", "on") && reportOf(window).find("experimental") == std::string::npos);
+	ReserveBench tried;
+	CHECK(tried.order("control", "on") && !tried.order("experimental", "on") && reportOf(*tried.bench).find("experimental") == std::string::npos);
+}
+
+// It was allowed for one family. The logger may have moved to another one since, or the mode is from there
+static void experimentIsForOneFamily()
+{
+	for(const uint16_t allowedFor : std::vector<uint16_t>{ 0, 1234 })
+	{
+		DeyeBench b;
+		ControlSettings settings = settingsFor(BatteryMode::BatterySaver);
+		settings.experimentFor = allowedFor;
+		b.bench.control.apply(settings);
+		b.run(Hour);
+		CHECK(b.bench.writes() == 0 && b.has("\"experimental\":\"off\"") && b.has("\"condition\":\"not_supported\""));
+	}
+	DeyeBench b;
+	ControlSettings settings = settingsFor(BatteryMode::BatterySaver), back;
+	settings.experimentFor = experimentOf(*b.bench.monitor.profile());
+	CHECK(settings.experimentFor && parseSettings(stored(settings).c_str(), back) && back == settings);
+	b.bench.control.apply(back);
+	b.run(5 * Minute);
+	CHECK(b.bench.all.report().condition == Condition::Active);
+}
+
+// Something sets one of them all the time. That one is left alone, and the others are brought back
+static void aSettingThatNeverRests()
+{
+	for(const bool saves : { false, true })
+	{
+		ReserveBench b;
+		b.save();
+		CHECK(b.present() == b.Hold && (saves || b.order("battery_mode", "monitor")));
+		for(int i = 0; i < 20 * 60; i++)
+		{
+			if(i % 7 == 0)
+				b.inverter.set(ReserveBrand::Power, { static_cast<uint16_t>(3000 + i) });
+			b.run(Second);
+		}
+		CHECK(b.is(Condition::Monitoring) && b.file.empty() && b.report().takenOver == saves);
+		CHECK(b.present()[0] == b.Owners[0] && b.present()[1] == b.Owners[1] && b.present()[2] >= 3000);
+	}
+}
+
+// The answer is stored at once: after a restart, what is by chance just what battery saver sets would count as its own
+static void anAnswerIsNotForgotten()
+{
+	ReserveBench b;
+	b.save();
+	const ControlSettings saving = b.bench->control.settings();
+	CHECK(b.order("control", "off") && b.order("battery_mode", "monitor"));
+	b.run(Minute);
+	const ReserveBench::Values byHand = { 0xF0F0, 85, 2000 };	// 85 % is also where a top-up ends
+	b.set(byHand);
+	CHECK(b.order("control", "on"));
+	b.run(5 * Minute);
+	CHECK(b.report().reason == Reason::ChangedMeanwhile && b.order("forget_before", "yes"));
+	b.run(5 * Second);
+	ControlSettings watching = saving;
+	watching.mode = BatteryMode::Monitor;
+	b.start(watching, 10 * Minute);
+	CHECK(b.present()[1] == 85 && b.is(Condition::Monitoring) && b.file.empty());
+}
+
 int main()
 {
+	experimentIsTheOwnersChoice();
+	noTopUpWhenTheVoltageCounts();
+	textsFitTheInverter();
+	experimentIsOnlyShownWhereItCanWork();
+	experimentIsForOneFamily();
+	aSettingThatNeverRests();
+	anAnswerIsNotForgotten();
 	halfwayDoesNoHarm();
 	wrongReadingsAreNotBelieved();
 	turningOffAlwaysBringsBack();

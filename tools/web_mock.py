@@ -31,9 +31,9 @@ SCENES = ["day", "night", "charging", "charging-grid", "discharging",
           "control-off", "control-active-saver", "control-charge",
           "control-not-passive", "control-stopped", "control-refuse",
           "control-topup", "control-loop", "control-limited", "control-other-mode",
-          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources", "deye", "deye-saver", "deye-saver-changed"]
-# The second has battery saver without a window, as no real profile has it yet
-DEYES = ("deye", "deye-saver", "deye-saver-changed")
+          "control-timing", "control-time-of-use", "control-peak-shaving", "control-taken-over", "all-sources", "deye", "deye-experiment", "deye-saver", "deye-saver-changed"]
+# The first has no battery. The others have one: battery saver is offered, turned on, and has to ask something
+DEYES = ("deye", "deye-experiment", "deye-saver", "deye-saver-changed")
 BATTERY_MODES = ("monitor", "auto", "battery_saver", "charge", "standby")
 
 STATE = {"scene": "day", "start": time.time(), "chosen": None, "access": "read", "pace": 5, "taken_over": False}
@@ -75,6 +75,7 @@ TEXT_OFF = "Off. A battery window written before stays in force"
 TEXT_MONITORING = "Monitoring only. Nothing is written. A battery window written before stays in force"
 SAVER = {"enabled": True, "mode": "battery_saver"}
 CONTROL_SCENES = {
+    "deye-experiment": {"state": {"enabled": True}},
     "deye-saver-changed": {"state": SAVER},
     "control-off": {"state": {"enabled": False}},
     "control-active-saver": {"state": SAVER, "condition": "active", "text": "Active",
@@ -161,7 +162,7 @@ def open_scene(scene):
     MESSAGES.update(state="off", notable=[], reads=[])
     for kind, lines in CONTROL_SCENES.get(scene, {}).get("rules", {}).items():
         HIDDEN_RULES.update({(kind, line[0]): line for line in lines})
-    CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0, asks=scene == "deye-saver-changed")
+    CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0, asks=scene == "deye-saver-changed", experimental=scene in DEYES[2:])
     CONTROL_STATE.update(CONTROL_SCENES.get(scene, {}).get("state", {}))
 
 
@@ -180,8 +181,12 @@ def apply_control_command(key, value):
             changed["enabled"] = False
         else:
             return False
+    elif key == "experimental":
+        if value not in ("on", "off") or scene not in DEYES[1:] or (value == "on" and not changed["enabled"]):
+            return False
+        changed.update(experimental=value == "on", mode="monitor")
     elif key == "battery_mode":
-        if value not in offered(scene)["modes"]:
+        if value not in offered(scene).get("modes", []):
             return False
         changed.update(mode=value, asks=changed["asks"] and value != "monitor")
     elif key == "forget_before":
@@ -294,6 +299,19 @@ def change_deye(key, value):
     return True
 
 
+def deye_plan(value):
+    """What battery saver changes: writePlan() in state_saver.cpp, with the states of profiles/deye/battery.cpp."""
+    if STATE["scene"] == "deye":
+        return {"saver": []}
+    had = CONTROL_STATE["mode"] == "battery_saver"
+    target = f"{CONTROL_STATE['charge_target']} %"
+    rows = [(f"Slot {n} charges from", value(f"slot{n}_source"), "Solar", "Grid") for n in range(1, 7)]
+    rows += [(f"Battery in slot {n}", f"{value(f'slot{n}_charge')} %", "100 %", target) for n in range(1, 7)]
+    rows += [("Time of use", value("slots"), "On", "On"), ("Days of time of use", "Mon Tue Wed Thu Fri", "Every day", "Every day")]
+    return {"saver": [{"name": name, "now": hold if had else now, **({"had": now} if had else {}), "hold": hold, "topup": topup} for name, now, hold, topup in rows],
+            "advice": "Grid charging must be allowed in the battery menu on the inverter\u2019s display, too. How fast it charges is set there as well. Time of use needs at least one day before you start."}
+
+
 def deye_json():
     def value(key):
         return DEYE_STATE.get(key, DEYE_SETTINGS[key][1])
@@ -315,7 +333,7 @@ def deye_json():
         more = {"kind": "choice", "options": kind} if isinstance(kind, list) else {"kind": kind} if isinstance(kind, str) else \
             {"kind": "number", "lowest": kind[0], "highest": kind[1], "unit": kind[2]}
         settings.append({"key": key, "name": name, "value": value(key), **more, **({"about": ABOUT[key]} if key in ABOUT else {})})
-    return {"settings": settings, "sections": [
+    return {"settings": settings, **deye_plan(value), "sections": [
         {"drawer": "Inverter mode", "title": "Mode", "state": mode, "rows": [["Mode", [mode, "inverter_mode"]]]},
         {"drawer": "Inverter mode", "title": "Time of use", "state": value("slots"), "head": [[days, "slots_days"], "Battery", "Power", "Charges from"],
          "rows": [["Time of use", cell("slots"), "", ""]] + slots},
@@ -345,8 +363,12 @@ def sections_json(scene):
 
 def offered(scene):
     """What the inverter's profile offers (addOffered() in control_commands.cpp)."""
-    if scene != "deye" and scene in DEYES:
-        return {"modes": ["monitor", "battery_saver"], "fields": ["charge_floor", "charge_target", "top_up_power"]}
+    if scene in DEYES:
+        if scene == "deye":
+            return {}
+        if not CONTROL_STATE["experimental"]:
+            return {"experimental": "off"}
+        return {"experimental": "on", "modes": ["monitor", "battery_saver"], "fields": ["charge_floor", "charge_target"]}
     return {"modes": list(BATTERY_MODES), "fields": [key for key in CONTROL_DEFAULTS if key not in ("enabled", "mode")], "storage_modes": list(INVERTER_MODES)}
 
 
@@ -369,7 +391,7 @@ def control_json(scene):
             return {**out, **offered(scene), "condition": "stopped", "reason": "changed_meanwhile", "text": TEXT_ASKS, "writes_hour": 0, "writes": 0}
         saves = state["enabled"] and state["mode"] == "battery_saver"
         return {**out, **offered(scene), "condition": "active" if saves else "monitoring" if state["enabled"] else "off",
-                "text": "Active" if saves else TEXT_MONITORING if state["enabled"] else TEXT_OFF, **({"strategy": "hold"} if saves else {}),
+                "text": "Active" if saves else "Monitoring only. Nothing is written" if state["enabled"] else "Off", **({"strategy": "hold"} if saves else {}),
                 "writes_hour": 0, "writes": 0, **setting}
     out.update(offered(scene), condition="monitoring" if state["enabled"] else "off", text=TEXT_MONITORING if state["enabled"] else TEXT_OFF,
                writes_hour=writes, writes=writes, **{k: told(v) if k == "schedule_request" else v for k, v in inverter_state(scene).items() if v is not None})
@@ -779,7 +801,7 @@ def solar_json(scene):
     elif scene in DEYES:
         inv["model"] = "Deye three-phase hybrid, 48 V battery"
         inv["mode"] = sections_json(scene)["sections"][0]["state"]
-        inv["faults"] = ["W31 Battery lost"]
+        inv["faults"] = ["W31 Battery lost"] if scene == "deye" else []
         for key in ("software", "battery_rated_cycles"):
             del inv[key]
 

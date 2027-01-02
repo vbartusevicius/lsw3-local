@@ -1,5 +1,8 @@
 #include "control_commands.h"
 
+#include "../modbus_client.h"
+#include "battery_states.h"
+
 #include <string.h>
 
 namespace inverter {
@@ -23,7 +26,7 @@ const NumberSetting Numbers[] = {
 
 #undef NUMBER_SETTING
 
-constexpr size_t OnlyOfWindows = 3;	// so many come first
+constexpr size_t OnlyOfWindows = 3;	// so many come first, and the power from the grid is the last
 
 constexpr int StorageVersion = 1;
 
@@ -79,12 +82,12 @@ const char* reasonName(ControlReport::Reason reason)
 	return nullptr;
 }
 
-void addOffered(const Profile& profile, Text& out)
+void addOffered(const Profile& profile, const ControlSettings& settings, Text& out)
 {
 	const char* separator = "";
 	out.add(",\"modes\":[");
 	for(size_t i = 0; i <= static_cast<size_t>(BatteryMode::Standby); i++)
-		if(offersMode(profile, static_cast<BatteryMode>(i)))
+		if(offersMode(profile, settings, static_cast<BatteryMode>(i)))
 		{
 			out.addFormat("%s\"%s\"", separator, modeName(static_cast<BatteryMode>(i)));
 			separator = ",";
@@ -117,14 +120,31 @@ Span<NumberSetting> numberSettings() { return Numbers; }
 Span<NumberSetting> numberSettings(const Profile& profile)
 {
 	const Span<NumberSetting> all = Numbers;
-	return profile.battery() || !profile.batteryStates() ? all : Span<NumberSetting>(all.begin() + OnlyOfWindows, all.size() - OnlyOfWindows);
+	const BatteryStates* const states = profile.batteryStates();
+	return profile.battery() || !states ? all : Span<NumberSetting>(all.begin() + OnlyOfWindows, all.size() - OnlyOfWindows - !states->limitsPower());
 }
 
-bool hasBatteryControl(const Profile& profile) { return profile.battery() || profile.batteryStates(); }
+uint16_t experimentOf(const Profile& profile)
+{
+	const uint16_t mark = modbusCrc(reinterpret_cast<const uint8_t*>(profile.id()), strlen(profile.id()));
+	return mark ? mark : 1;
+}
 
-bool offersMode(const Profile& profile, BatteryMode mode)
+bool offersStates(const Profile& profile, const ControlSettings& settings)
+{
+	return profile.batteryStates() && (profile.batteryStates()->isTried() || settings.experimentFor == experimentOf(profile));
+}
+
+bool hasBatteryControl(const Profile& profile, const ControlSettings& settings) { return profile.battery() || offersStates(profile, settings); }
+
+bool hasMode(const Profile& profile, BatteryMode mode)
 {
 	return profile.battery() || !profile.batteryStates() || mode == BatteryMode::Monitor || mode == BatteryMode::BatterySaver;
+}
+
+bool offersMode(const Profile& profile, const ControlSettings& settings, BatteryMode mode)
+{
+	return hasMode(profile, mode) && (mode == BatteryMode::Monitor || !profile.batteryStates() || hasBatteryControl(profile, settings));
 }
 
 bool applyCommand(const char* key, const char* value, ControlSettings& settings)
@@ -154,7 +174,7 @@ bool applyCommand(const char* key, const char* value, ControlSettings& settings)
 void writeSettings(const ControlSettings& settings, Text& out)
 {
 	const char* const start = out.c_str() + out.length();
-	out.addFormat("%d %d %s", StorageVersion, settings.enabled, modeName(settings.mode));
+	out.addFormat("%d %ld %s", StorageVersion, static_cast<long>(settings.enabled + 2L * settings.experimentFor), modeName(settings.mode));
 	for(const NumberSetting& number : Numbers)
 		out.addFormat(" %ld", static_cast<long>(number.get(settings)));
 	endLine(out, start);
@@ -170,8 +190,12 @@ bool parseSettings(const char* text, ControlSettings& settings)
 	char word[24];
 	const char* rest = nextWord(text, word, sizeof(word));
 	rest = rest ? nextWord(rest, word, sizeof(word)) : nullptr;
-	found.enabled = rest && !strcmp(word, "1");
-	rest = rest ? nextWord(rest, word, sizeof(word)) : nullptr;
+	int32_t allowed = 0;
+	if(!rest || !parseWhole(word, allowed))
+		return false;
+	found.enabled = allowed & 1;
+	found.experimentFor = static_cast<uint16_t>(allowed >> 1);
+	rest = nextWord(rest, word, sizeof(word));
 	if(!rest || !parseMode(word, found.mode))
 		return false;
 	for(const NumberSetting& number : Numbers)
@@ -202,7 +226,7 @@ void writeBatteryControl(const ControlSettings& settings, const ControlReport& r
 	out.addFormat(",\"%s\":%u", ReadingIntervalKey, monitor.readingPace().seconds);
 	addName("condition", conditionName(report.condition));
 	const bool hasReason = report.reason != ControlReport::Reason::None;
-	out.addFormat(",\"text\":\"%s%s%s\"", describe(report.condition), hasReason ? ". " : "", describe(report.reason));
+	out.addFormat(",\"text\":\"%s%s%s%s\"", describe(report.condition), describeRest(report), hasReason ? ". " : "", describe(report.reason));
 	addName("reason", reasonName(report.reason));
 	if(report.takenOver)
 		out.add(",\"taken_over\":true");
@@ -211,8 +235,10 @@ void writeBatteryControl(const ControlSettings& settings, const ControlReport& r
 		out.addFormat(",\"lowest\":%ld,\"highest\":%ld", static_cast<long>(report.window.lowest), static_cast<long>(report.window.highest));
 	out.addFormat(",\"writes_hour\":%lu,\"writes\":%lu", static_cast<unsigned long>(report.writesLastHour),
 		static_cast<unsigned long>(report.writesSinceStart));
-	if(monitor.profile() && hasBatteryControl(*monitor.profile()))
-		addOffered(*monitor.profile(), out);
+	if(report.experiment != ControlReport::Experiment::None)
+		out.addFormat(",\"experimental\":\"%s\"", report.experiment == ControlReport::Experiment::On ? "on" : "off");
+	if(monitor.profile() && (hasBatteryControl(*monitor.profile(), settings) || report.hasRecord))
+		addOffered(*monitor.profile(), settings, out);
 }
 
 }

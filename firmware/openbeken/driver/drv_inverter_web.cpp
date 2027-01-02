@@ -158,7 +158,17 @@ int sendSections(http_request_t* request)
 			if(more && writeSetting(monitor, i, separator, out))
 				separator = ",";
 		}) && more;
-	poststr(request, "],\"rules\":");
+	poststr(request, "],\"saver\":[");
+	more = true;
+	for(size_t i = 0; more; i++)
+		more = sendPart<320>(request, [&](Text& out) { more = InverterControl_WritePlan(i, i ? "," : "", out); }) && more;
+	poststr(request, "]");
+	sendPart<320>(request, [](Text& out)
+	{
+		if(const char* advice = InverterControl_Advice())
+			out.addFormat(",\"advice\":\"%s\"", advice);
+	});
+	poststr(request, ",\"rules\":");
 	if(!sendPart<LongestRules>(request, [](Text& out) { InverterControl_WriteRules(out); }))
 		poststr(request, "{}");
 	poststr(request, "}");

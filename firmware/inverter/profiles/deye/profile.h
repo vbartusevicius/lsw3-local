@@ -1,8 +1,11 @@
 #pragma once
 
+#include "../../control/battery_states.h"
 #include "../../profile.h"
 
 namespace inverter {
+
+constexpr uint16_t DeyeBatteryManagedBy = 111, DeyeByCharge = 1, DeyeNoBattery = 2;	// 0: by its voltage
 
 // Deye and the same inverters under other names, such as Sunsynk. Register 0 says which family it is. Built from
 // published register lists; only the three-phase one with a 48 V battery was seen working.
@@ -24,6 +27,7 @@ public:
 	void readStatus(const RegisterStore& registers, Status& status) const override;
 	bool readBattery(const RegisterStore& registers, BatteryFacts& battery) const override;
 	uint8_t solarInputs(const RegisterStore& registers) const override;
+	const BatteryStates* batteryStates() const override;
 
 private:
 	const char* ownId;

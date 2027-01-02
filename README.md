@@ -194,6 +194,7 @@ and why the original can come back.
 | Sending what MQTT missed | with a simulated broker only |
 | Other inverters | tables checked against ha-solarman's code, none on real hardware |
 | Battery control | charging with 2 kW worked on a real Sofar, and battery saver ran for a night without a write; the rest with a simulated inverter only |
+| Battery saver on a Deye | **experimental**, with a simulated inverter only. Off until you turn it on |
 | Settings the inverter keeps | peak shaving limits were written on a real Sofar and read back; mode, export limit, timing and time of use with a simulated inverter only |
 | Reading through ports 502 and 8899 | both worked on a real Sofar; one program read it for 15 hours |
 | Writing through ports 502 and 8899 | with a simulated inverter only |

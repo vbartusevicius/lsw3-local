@@ -71,7 +71,7 @@ was done, and when, in the [lab log](lab-log.md).
 
 ## Battery saver for any inverter
 Today it needs an inverter whose battery can be told a window of power, as a Sofar G3 can. For others the decisions are shared, and a profile only says how its inverter does
-three things. [How it works](battery-control.md#battery-saver-without-a-window). Built and simulated; no profile of a real inverter has it yet.
+three things. [How it works](battery-control.md#battery-saver-without-a-window). Built and simulated; on a Deye three-phase 48 V hybrid an owner can turn it on as an experiment.
 
 | State | The inverter is told | When |
 |---|---|---|
@@ -83,20 +83,11 @@ three things. [How it works](battery-control.md#battery-saver-without-a-window).
 - **Hold must still let the battery supply the home in an outage.** Otherwise it defeats its purpose.
 - **Top up must end by itself** if the logger dies: the inverter needs a target of its own.
 
-Steps, each one usable alone:
-1. Deye. **Guess:** raise the charge of its time of use slots to hold, and let a slot charge from the grid to top up. Setting the discharge current to 0 may also
-   block the battery in an outage. First ask its owner, and read the document: does the charge of a slot count without the grid?
-   Before that, small things in the shared part: one wrong high reading of the charge ends a top-up early, which costs writes; and the page does not show why it waits
-   (`not_stored`, `too_many_writes`).
-2. Until owners of that family have reported that it works, the page shows it under **Experimental**, closed and off. An owner can turn it on after reading:
-   - **what it does:** the three states in plain words, and which settings of the inverter it changes, with their present values
-   - **the risks:** nobody has tried it on this family; the battery may not supply the home in an outage, or may charge from the grid at a high price; if the logger dies,
-     the last state stays; every change wears the inverter's memory a little. And how to get back: turn it off, and which settings to look at on the inverter's display
-   - **what to try:** hold, top up, the grid cut off during both, the logger unplugged
-   - **"It works" and "It does not work":** both open a new issue on GitHub with the model, its software version, the logger's version and the last result filled in. No
-     serial number, address or name. Nothing is sent by the logger itself: the owner sees the text in the browser and sends it.
-
-   Whether a family is experimental is one word in its profile. The same section can later hold other things that are not proven. In Home Assistant its controls appear only once it is turned on here.
+Open:
+1. **An owner of a Deye who tries it**: does it hold, does a top-up charge and stop, does the battery supply the home without the grid during both, and does the inverter go on without the logger?
+   The **Experimental** section of the page asks for exactly that, and opens a GitHub issue. When it works, `isTried()` in the profile's `BatteryStates` takes the label away.
+2. Small things in the shared part: one wrong high reading of the charge ends a top-up early, which costs writes; and the page does not show why it waits (`not_stored`, `too_many_writes`).
+3. Other families: the same few lines in a profile, once their settings are known.
 
 ### Draft: sell an amount, then stop
 Not to be built yet. "Sell 20 kWh at 15 kW, then stop" would be a fourth state, **Sell**, next to the three above. As far as known, a Deye has only the rate: its "maximum

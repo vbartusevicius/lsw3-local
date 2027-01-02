@@ -1,6 +1,8 @@
 #include "state_saver.h"
 
 #include "../modbus_client.h"
+#include "../sections.h"
+#include "control_commands.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +45,10 @@ bool StateSaver::forget()
 {
 	if(reason == Reason::ChangedMeanwhile)
 	{
+		// At once, because after a restart one that is just what battery saver sets would look like its own. Unless they moved on since the question
+		int32_t present[BatteryStates::Most];
+		if(states() && isUsable() && load(present) && !memcmp(present, seen, kept.count * sizeof(seen[0])))
+			keep(present);
 		isUnwatched = false;
 		ordered(false);
 		return true;
@@ -107,9 +113,26 @@ void StateSaver::ordered(bool wantsAllBack)
 void StateSaver::tick(Millis now, bool ownersTurn)
 {
 	setting.tick(now);
+	judge(now);
 	linkWasLost = linkWasLost || monitor.link() != Link::Online;
 	takeResult(now);
 	condition = proceed(now, ownersTurn);
+}
+
+void StateSaver::judge(Millis now)
+{
+	int32_t present[BatteryStates::Most];
+	bool suits = false;
+	const bool isKnown = states() && monitor.isRecognised() && load(present) && states()->judge(monitor.registers(), suits);
+	if(isKnown)
+	{
+		unknown.stop();
+		isPossible = suits && battery.sample().chargeKnown;
+	}
+	else if(!unknown.isRunning())
+		unknown.start(now);
+	else if(unknown.passed(now, Doubt))	// until then it may only be read again
+		isPossible = false;
 }
 
 void StateSaver::takeResult(Millis now)
@@ -153,7 +176,7 @@ void StateSaver::notBroughtBack(Reason why)
 StateSaver::Condition StateSaver::proceed(Millis now, bool ownersTurn)
 {
 	const ControlSettings& settings = battery.settings();
-	const bool saves = settings.enabled && settings.mode == BatteryMode::BatterySaver;
+	const bool saves = settings.enabled && settings.mode == BatteryMode::BatterySaver && (!states() || offersStates(*monitor.profile(), settings));
 	if(!saves)
 	{
 		toppingUp = chargeSeen = hasDecided = false;
@@ -205,17 +228,18 @@ StateSaver::Condition StateSaver::proceed(Millis now, bool ownersTurn)
 	// Also when nobody waited for the result
 	if(hasAttempted && present[latest] == attempted && !(wasSeen & bitOf(latest) && written[latest] == attempted))
 		claim(latest, attempted);
+	const uint16_t odd = doubts(present);
 	if(takesAll)
 	{
-		if(!isCertain(present, Doubt, now))
+		if(!isCertain(present, odd, now))
 			return under;
 		for(size_t i = 0; i < kept.count; i++)
 			confirm(i, present[i]);
 		takesAll = isUnwatched = false;
 	}
-	if(isUnwatched && kept.count && unexpected(present))
+	else if(isUnwatched && odd)
 	{
-		if(!isCertain(present, Doubt, now))
+		if(!isCertain(present, odd, now))
 			return under;
 		reason = Reason::ChangedMeanwhile;
 		givesUp = true;
@@ -225,13 +249,22 @@ StateSaver::Condition StateSaver::proceed(Millis now, bool ownersTurn)
 	return goesBack ? bringBack(present, now) : save(present, now);
 }
 
-bool StateSaver::isCertain(const int32_t (&present)[BatteryStates::Most], Millis time, Millis now)
+uint16_t StateSaver::doubts(const int32_t (&present)[BatteryStates::Most])
+{
+	const uint16_t odd = static_cast<uint16_t>(unexpected(present) & ~theirs);
+	if(odd != doubted)
+		looked.stop();
+	doubted = odd;
+	return odd;
+}
+
+bool StateSaver::isCertain(const int32_t (&present)[BatteryStates::Most], uint16_t moving, Millis now)
 {
 	const size_t count = states()->keys().size();
 	bool isSame = looked.isRunning();
 	for(size_t i = 0; i < count; i++)
 	{
-		isSame = isSame && seen[i] == present[i];
+		isSame = isSame && (seen[i] == present[i] || (moving | theirs) & bitOf(i));
 		seen[i] = present[i];
 	}
 	if(!isSame)
@@ -239,7 +272,7 @@ bool StateSaver::isCertain(const int32_t (&present)[BatteryStates::Most], Millis
 		looked.start(now);
 		isLastLook = false;
 	}
-	if(!looked.passed(now, time))
+	if(!looked.passed(now, Doubt))
 		return false;
 	if(!isLastLook)
 	{
@@ -293,11 +326,8 @@ size_t StateSaver::nextOf(const int32_t (&present)[BatteryStates::Most], const i
 StateSaver::Condition StateSaver::save(const int32_t (&present)[BatteryStates::Most], Millis now)
 {
 	const size_t count = states()->keys().size();
-	const uint16_t odd = unexpected(present);
-	if(odd != doubted)
-		looked.stop();
-	doubted = odd;
-	if((odd || !kept.count) && !isCertain(present, Doubt, now))
+	const uint16_t odd = doubts(present);
+	if((odd || !kept.count) && !isCertain(present, isNew ? 0 : odd, now))	// what the owner has there now must be one value
 		return Condition::WaitingForInverter;
 	if(isNew || !kept.count)
 	{
@@ -356,7 +386,7 @@ StateSaver::Condition StateSaver::save(const int32_t (&present)[BatteryStates::M
 		kept.mark = markOf(kept);
 		stored = false;
 	}
-	if(wasSeen != (1u << count) - 1 && isCertain(present, Doubt, now))
+	if(wasSeen != (1u << count) - 1 && isCertain(present, 0, now))
 		for(size_t i = 0; i < count; i++)
 			confirm(i, present[i]);
 	return Condition::Active;
@@ -370,10 +400,7 @@ StateSaver::Condition StateSaver::bringBack(const int32_t (&present)[BatteryStat
 		isUntouched = false;
 		return reason == Reason::None ? Condition::Monitoring : Condition::Stopped;
 	}
-	const uint16_t odd = static_cast<uint16_t>(unexpected(present) & ~theirs);
-	if(odd != doubted)
-		looked.stop();
-	doubted = odd;
+	const uint16_t odd = doubts(present);
 	const uint16_t waiting = battery.writeTurn().budget().allowsAnother() ? 0 : limited;
 	const uint16_t stuck = static_cast<uint16_t>(odd | failed | waiting);
 	const size_t next = nextOf(present, kept.before, static_cast<uint16_t>(theirs | stuck), stuck);
@@ -397,7 +424,7 @@ StateSaver::Condition StateSaver::bringBack(const int32_t (&present)[BatteryStat
 		reason = failure;
 		return Condition::Stopped;
 	}
-	if(!isCertain(present, Doubt, now))	// also when all is back: the record is the only one
+	if(!isCertain(present, odd, now))	// also when all is back: the record is the only one
 		return Condition::BringingBack;
 	if(odd)
 	{
@@ -470,7 +497,9 @@ bool StateSaver::decide(State& state, Millis now)
 	chargeSeen = chargeSeen || sample.chargeKnown;
 	if(settings.chargeFloor && !chargeSeen)
 		return false;
-	const bool isWanted = settings.topUpPower > 0 && saver::shouldTopUp(toppingUp, sample.chargeKnown, sample.charge, settings);
+	bool suits = true;
+	states()->judge(monitor.registers(), suits);	// otherwise it would not end by itself
+	const bool isWanted = suits && (settings.topUpPower > 0 || !states()->limitsPower()) && saver::shouldTopUp(toppingUp, sample.chargeKnown, sample.charge, settings);
 	if(!isWanted)
 		low.stop();
 	else if(!low.isRunning())
@@ -557,8 +586,13 @@ bool StateSaver::isExpected(size_t index, int32_t value) const
 
 void StateSaver::amend(ControlReport& report) const
 {
+	using Experiment = ControlReport::Experiment;
 	if(!states() && (monitor.profile() || (!kept.count && !damaged)))
 		return;
+	report.withoutWindow = true;
+	report.hasRecord = kept.count || damaged;
+	if(states() && !states()->isTried())
+		report.experiment = offersStates(*monitor.profile(), battery.settings()) ? Experiment::On : isPossible || report.hasRecord ? Experiment::Offered : Experiment::None;
 	const bool waits = (condition == Condition::WaitingForInverter && battery.settings().writes()) || (condition == Condition::BringingBack && limited);
 	report.condition = condition;
 	report.reason = damaged || (kept.count && monitor.isRecognised() && !isUsable()) ? Reason::RecordUnusable
@@ -567,6 +601,42 @@ void StateSaver::amend(ControlReport& report) const
 		: waits && kept.count && !stored ? Reason::NotStored
 		: waits && !battery.writeTurn().budget().allowsAnother() ? Reason::TooManyWrites : Reason::None;
 	report.strategy = condition != Condition::Active ? SaverStrategy::None : toppingUp ? SaverStrategy::TopUp : SaverStrategy::Hold;
+}
+
+static void writeReadable(const char* key, const Setting& setting, int32_t value, Text& out)
+{
+	out.addFormat(",\"%s\":\"", key);
+	if(setting.kind == Setting::Kind::Days)
+		out.add(weekdays(static_cast<uint8_t>(value)).text);
+	else
+		setting.writeNumber(value, out);
+	if(setting.kind == Setting::Kind::Number)
+		out.addFormat(" %s", setting.unit);
+	out.add("\"");
+}
+
+bool StateSaver::writePlan(size_t index, const char* separator, Text& out) const
+{
+	if(!states() || !monitor.isRecognised() || index >= states()->keys().size())
+		return false;
+	const Setting& setting = *settingAt(index);
+	const bool isKept = kept.count && isUsable();
+	const SaverLimits limits = battery.settings().saverLimits();
+	uint32_t content = 0;
+	const bool isKnown = setting.load(monitor.registers(), content);
+	out.addFormat("%s{\"name\":\"%s\"", separator, setting.name);
+	if(isKnown)
+		writeReadable("now", setting, setting.value(content), out);
+	if(isKept)
+		writeReadable("had", setting, kept.before[index], out);
+	if(isKnown || isKept)
+	{
+		const int32_t before = isKept ? kept.before[index] : setting.value(content);
+		writeReadable("hold", setting, states()->value(State::Hold, index, before, limits), out);
+		writeReadable("topup", setting, states()->value(State::TopUp, index, before, limits), out);
+	}
+	out.add("}");
+	return true;
 }
 
 void StateSaver::writeKept(Text& out) const

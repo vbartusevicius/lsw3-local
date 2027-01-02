@@ -35,7 +35,8 @@ passive timeout is 0.
 - After 10 minutes at 0 W, `loop` no longer repeats it.
 
 ### Battery saver without a window
-**Built and simulated only. No inverter uses it yet.** Some inverters cannot be told a window of power. For those, battery saver would change some of their own settings:
+**Experimental: simulated only, nobody has tried it on a real inverter.** Some inverters cannot be told a window of power. For those, battery saver changes some of their own settings.
+So far that is a Deye three-phase hybrid with a 48 V battery:
 
 | Strategy | When | What it does |
 |---|---|---|
@@ -45,6 +46,21 @@ passive timeout is 0.
 > **Before you turn it on, write down these settings of your inverter.** It keeps whatever it was told last. If the logger breaks or is unplugged for good, battery
 > saver's settings stay: the battery is not used while the grid is there, or is kept charged from the grid up to the target. What you had before is then only in the
 > logger, and you have to set it by hand. To remove a logger that works, choose `monitor` first, while the inverter is awake, and wait until the page no longer says that it gets its settings back.
+
+**How to turn it on:** open **Experimental** on the logger's page, read the risks, and turn it on there; then choose `battery_saver` as the battery mode. Turning it off there brings your
+settings back. The section appears only where it can work: the inverter has a battery, its charge in % is known, the battery is managed by that and not by its voltage, and all the settings can be
+read. What you allow counts only for that family of inverters.
+
+On a Deye it changes 14 settings: time of use is turned on for every day, and in each of the six slots
+
+| Strategy | Battery in the slot | Charges from |
+|---|---|---|
+| `hold` | 100 % | the sun only |
+| `topup` | the target | the grid, too |
+
+Whether a slot charges from a generator stays as you have it, but while holding it would charge up to 100 %. Grid charging must also be allowed in the battery menu on the display; the charging current is
+set there, so there is no top-up power here. Time of use needs at least one day before you start, or battery saver stops with `cannot_bring_back`: the logger could not write "no day" again. If the battery is
+switched to being managed by its voltage meanwhile, no top-up starts and a running one ends. **Nobody knows yet whether the battery supplies the house in an outage while it holds.** Starting takes up to 14 writes and each top-up up to 24.
 
 - **It writes only when that changes**, one setting after the other, with the limits below. `monitor` and `battery_saver` are the only modes.
 - **Halfway does no harm.** Charging from the grid is turned off before a level is raised, and on only after the levels are set.
@@ -56,12 +72,13 @@ passive timeout is 0.
 - **One wrong reading changes nothing.** A value that the logger did not set has to stay for a minute before it counts as yours. So it takes about a minute to start, and one
   more at the end until the record is given up. An inverter that shows wrong values for longer than that can still mislead it.
 - **A record that is damaged, or of another inverter or version, is never used and never overwritten.** Set the settings by hand, then send [`forget_before yes`](interfaces.md#control-keys).
-- **What you change meanwhile stays**, on the inverter or anywhere else. Battery saver then stops, the mode goes to `monitor`, and only the rest is brought back. A change on the
+- **What you change meanwhile stays**, on the inverter or anywhere else, also if something changes it all the time. Battery saver then stops, the mode goes to `monitor`, and only the rest is brought back. A change on the
   inverter's display in the same second in which the logger writes that setting can be lost.
+- **Before you install an older version**, turn battery saver off and wait until your settings are back. An older version turns control off and leaves the inverter as it is.
 - **Turning control off writes nothing**, as always, so the inverter stays as it is. Turn control on with the mode `monitor` to get your settings back.
 - **If settings were changed while control was off or the logger had no power, it asks** and writes nothing until you answer: "Bring back all" (`battery_mode monitor`) or
   "Keep the changed ones" (`forget_before yes`), which brings back only the rest. It cannot know which you want. The same happens if the power goes while the inverter is
-  adjusting a value. A setting that you set to just what battery saver sets counts as not changed, so compare them on the inverter afterwards.
+  adjusting a value. What you keep is stored at once. A setting that you set to just what battery saver sets counts as not changed, so compare them on the inverter afterwards.
 
 ## The inverter's own mode
 `passive` lets the logger control the battery. In every other mode the inverter follows its own rules, and battery control

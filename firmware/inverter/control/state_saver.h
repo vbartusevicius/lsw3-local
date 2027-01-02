@@ -22,6 +22,11 @@ public:
 	// Puts in how it is going, for an inverter that is controlled this way
 	void amend(ControlReport& report) const;
 
+	// Whether this inverter has everything that an experiment with it needs: a battery whose charge is known, and settings that can all be read
+	bool canBeTried() const { return isPossible && states() && !states()->isTried(); }
+	// For the page: one of the settings that battery saver changes, what it is now, what it will be, and what the owner had. False when there are no more
+	bool writePlan(size_t index, const char* separator, Text& out) const;
+
 	// What the owner had, as one line for storing. Empty when nothing has to be brought back
 	void writeKept(Text& out) const;
 	// False when the line is damaged
@@ -57,13 +62,16 @@ private:
 	uint16_t markOf(const Kept& record) const;
 	bool isUsable() const;
 	bool load(int32_t (&present)[BatteryStates::Most]) const;
+	void judge(Millis now);
 
 	void takeResult(Millis now);
 	Condition proceed(Millis now, bool ownersTurn);
 	Condition save(const int32_t (&present)[BatteryStates::Most], Millis now);
 	Condition bringBack(const int32_t (&present)[BatteryStates::Most], Millis now);
-	// True once separate readings showed the same for that long
-	bool isCertain(const int32_t (&present)[BatteryStates::Most], Millis time, Millis now);
+	// Those that are not as expected and not already known to be somebody else's. It takes that long again when they are others than before
+	uint16_t doubts(const int32_t (&present)[BatteryStates::Most]);
+	// True once separate readings showed the same for that long. Those in `moving` may change meanwhile: something may set them all the time
+	bool isCertain(const int32_t (&present)[BatteryStates::Most], uint16_t moving, Millis now);
 	// One bit for each that is not as expected
 	uint16_t unexpected(const int32_t (&present)[BatteryStates::Most]) const;
 	// The one to change next, so that halfway does no harm. kept.count when there is none
@@ -93,6 +101,8 @@ private:
 	Kept kept = {};
 	bool stored = false;
 	bool damaged = false;
+	bool isPossible = false;
+	Stopwatch unknown;	// since it cannot be judged
 	bool isUntouched = false;	// nothing was changed since the record was made
 	bool isNew = false;		// the owner's order: what is there now is theirs
 	bool isFresh = false;	// the settings were read again since

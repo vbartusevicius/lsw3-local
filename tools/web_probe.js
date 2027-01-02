@@ -387,6 +387,46 @@ const behaviours = {
     expect(values(posts) === 'battery_mode=monitor', 'sent', values(posts));
   }],
 
+  'experiment': ['deye-experiment', async (page, posts) => {	// battery saver where nobody has reported yet that it works
+    const text = selector => page.textContent(selector);
+    await page.click('#experiment > summary');
+    expect((await text('#experiment-state')) === 'Battery saver: off' && !(await page.locator('#bat-mode').isVisible()), 'offered, and nothing else shown');
+    for (const word of ['Nobody has reported yet', 'An outage.', 'Cost.', 'A broken logger.', 'Wear.', 'up to 8 changes to begin, and 24 for each', 'Grid charging must be allowed'])
+      expect((await text('#experiment')).includes(word), 'explains', word);
+    expect((await page.locator('#exp-body tbody tr').count()) === 14 && (await text('#exp-body tbody tr:nth-child(7)')) === 'Battery in slot 180 %100 %85 %', 'table', await text('#exp-body tbody tr:nth-child(7)'));
+    await page.evaluate(() => scrollTo(0, 0));
+    for (const [check, what] of await page.evaluate(layoutProblems)) fail(check, what);
+    await page.screenshot({ path: `${out}/experiment.png`, fullPage: true });
+    await page.click('.exp-on');
+    expect(values(posts) === '', 'sent without a question', values(posts));
+    await page.click('#experiment .ctrl-confirm button.primary');
+    await page.locator('#bat-mode').waitFor();
+    expect((await text('#bat-mode-state')) === 'Watch only (experimental)', 'label at the battery mode', await text('#bat-mode-state'));
+    await button(page, 'Open battery mode').click();
+    await page.click('#ctrl-modes button[data-mode=battery_saver]');
+    await page.click('#ctrl-end .apply');
+    await page.locator('#exp-body th').getByText('You had').waitFor({ timeout: 15000 });
+    expect(!(await text('#bat-sec')).includes('kW ') && (await text('#bat-sec')).includes('Tops up from 60% to 85%'), 'top-up at the battery', await text('#bat-sec'));
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.evaluate(() => scrollTo(0, 0));
+    for (const [check, what] of await page.evaluate(layoutProblems)) fail(check, `360: ${what}`);
+    await page.screenshot({ path: `${out}/experiment-on.png`, fullPage: true });
+    const report = page.locator('#exp-report a').last();
+    await page.waitForFunction(() => document.querySelector('#exp-report a').href.includes('Keeping'));
+    const link = new URL(await report.getAttribute('href')), body = link.searchParams.get('body');
+    expect(link.href.startsWith('https://github.com/vbartusevicius/lsw3-local/issues/new?') && link.searchParams.get('title') === 'Battery saver does not work on Deye three-phase hybrid, 48 V battery', 'title', link.searchParams.get('title'));
+    expect(['Logger software: 2026.12.27.1940', 'Battery saver: Battery saver, Active', 'Now: Keeping the charge', 'What happened:'].every(part => body.includes(part)), 'body', body);
+    const secrets = await page.evaluate(() => [S.data.inverter.serial, S.data.logger.name, location.host].filter(Boolean));
+    expect(!secrets.some(secret => link.href.includes(encodeURIComponent(secret))) && (await report.getAttribute('rel')) === 'noopener noreferrer', 'tells too much', link.href);
+    await page.click('.exp-off');
+    await page.locator('#bat-mode').waitFor({ state: 'hidden' });
+    expect(values(posts) === 'experimental=on battery_mode=battery_saver experimental=off', 'sent', values(posts));
+  }],
+  'experiment-hidden': ['deye', async page => {	// no battery
+    await openAll(page);
+    expect(!(await page.locator('#experiment').isVisible()) && !(await page.locator('#bat-mode').isVisible()), 'shown where it cannot work');
+  }],
+
   'saver-without-window': ['deye-saver', async (page, posts) => {	// battery modes and fields as the profile offers them, and its own settings next to them
     const shown = selector => page.locator(selector).evaluateAll(all => all.filter(e => e.checkVisibility()).map(e => e.textContent));
     await openAll(page);
@@ -396,7 +436,7 @@ const behaviours = {
     await page.locator('#ctrl-modes button').first().waitFor();
     expect((await shown('#ctrl-modes button')).join() === 'Watch only,Battery saver', 'modes', await shown('#ctrl-modes button'));
     await button(page, 'Battery saver').click();
-    expect((await shown('#ctrl-fields .name')).join() === 'Top-up power,Top up from,Up to', 'fields', await shown('#ctrl-fields .name'));
+    expect((await shown('#ctrl-fields .name')).join() === 'Top up from,Up to', 'fields', await shown('#ctrl-fields .name'));
     expect((await page.textContent('#inv-mode-state')) === 'Zero export to load, time of use', 'state of the inverter mode', await page.textContent('#inv-mode-state'));
     expect(!(await shown('#ctrl-inv *, #ctrl-plan *, #ctrl-export *')).length && (await shown('#inv-mode .mode-card')).length === 3, 'modes of another family');
     await field(page, 'Top up from').fill('50');
@@ -493,7 +533,7 @@ const behaviours = {
     const link = () => page.textContent('#bat-link-text');
     expect(await opened() === '' && await states(page) === 'Battery saver|Passive|No limit', 'at first', [await opened(), await states(page)]);
     const order = await page.evaluate(() => [...document.querySelectorAll('#content > section, #content > details')].map(e => e.id).join());
-    expect(order.endsWith('chart-sec,bat-mode,inv-mode,export,all-values,logger-sec'), 'order', order);
+    expect(order.endsWith('chart-sec,bat-mode,inv-mode,export,experiment,all-values,logger-sec') && !(await page.locator('#experiment').isVisible()), 'order', order);
     await page.click('#bat-link');
     expect(await opened() === 'bat-mode' && await page.locator('#ctrl-modes').isVisible() && await link() === 'Battery saver', 'link', await opened());
     await button(page, 'Charge').click();

@@ -47,6 +47,7 @@ struct ControlSettings
 	uint8_t chargeFloor = 60;		// battery saver tops up from this charge in %, 0 = never
 	uint8_t chargeTarget = 85;		// and up to this one
 	int32_t topUpPower = 2000;		// 0 = from the sun only
+	uint16_t experimentFor = 0;		// what the owner wants to try was only for this family, see experimentOf(). 0 = nothing
 
 	bool isValid() const;
 	bool writes() const { return enabled && mode != BatteryMode::Monitor; }

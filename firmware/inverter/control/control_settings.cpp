@@ -47,7 +47,7 @@ bool ControlSettings::operator==(const ControlSettings& other) const
 {
 	return enabled == other.enabled && mode == other.mode && chargePower == other.chargePower && autoLimit == other.autoLimit
 		&& saverMaxPower == other.saverMaxPower && chargeFloor == other.chargeFloor && chargeTarget == other.chargeTarget
-		&& topUpPower == other.topUpPower;
+		&& topUpPower == other.topUpPower && experimentFor == other.experimentFor;
 }
 
 bool fixedWindow(const ControlSettings& settings, BatteryWindow& window)

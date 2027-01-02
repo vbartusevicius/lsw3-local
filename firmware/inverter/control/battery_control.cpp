@@ -27,7 +27,7 @@ const char* describe(ControlReport::Condition condition)
 		case ControlReport::Condition::Off:
 			break;
 		case ControlReport::Condition::Monitoring:
-			return "Monitoring only. Nothing is written. A battery window written before stays in force";
+			return "Monitoring only. Nothing is written";
 		case ControlReport::Condition::WaitingForInverter:
 			return "Waiting for the inverter";
 		case ControlReport::Condition::NotSupported:
@@ -41,9 +41,20 @@ const char* describe(ControlReport::Condition condition)
 		case ControlReport::Condition::BringingBack:
 			return "The inverter gets back the settings from before battery saver";
 		case ControlReport::Condition::Stopped:
-			return "Stopped. The last battery window stays in force";
+			return "Stopped";
 	}
-	return "Off. A battery window written before stays in force";
+	return "Off";
+}
+
+const char* describeRest(const ControlReport& report)
+{
+	const bool isStopped = report.condition == ControlReport::Condition::Stopped;
+	if(report.withoutWindow)
+		return isStopped && !report.hasRecord ? ". The inverter has its settings from before battery saver" : "";
+	if(isStopped)
+		return ". The last battery window stays in force";
+	return report.condition == ControlReport::Condition::Off || report.condition == ControlReport::Condition::Monitoring
+		? ". A battery window written before stays in force" : "";
 }
 
 const char* describe(ControlReport::Reason reason)

@@ -38,6 +38,7 @@ public:
 
 private:
 	const Setting* settingOf(const char* key) const;
+	bool tryOut(const char* value);
 
 	Monitor& monitor;
 };

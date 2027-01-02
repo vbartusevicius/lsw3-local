@@ -20,9 +20,15 @@ struct NumberSetting
 Span<NumberSetting> numberSettings();
 // Those that this inverter goes by. All, until battery control knows better
 Span<NumberSetting> numberSettings(const Profile& profile);
-bool hasBatteryControl(const Profile& profile);
-// Inverters without a window have only battery saver
-bool offersMode(const Profile& profile, BatteryMode mode);
+// What ControlSettings::experimentFor has to be to allow one for this family. Never 0
+uint16_t experimentOf(const Profile& profile);
+// Battery saver without a window. Where nobody has tried it, only if the owner has turned that on
+bool offersStates(const Profile& profile, const ControlSettings& settings);
+bool hasBatteryControl(const Profile& profile, const ControlSettings& settings);
+// Whether this kind of inverter has the mode at all. Without a window there is only battery saver
+bool hasMode(const Profile& profile, BatteryMode mode);
+// And whether the owner may choose it now
+bool offersMode(const Profile& profile, const ControlSettings& settings, BatteryMode mode);
 
 // Changes one setting: "control" (on, off), "battery_mode" (a name), or a number. False, and nothing changed, for anything
 // that is not exactly right or does not fit the other settings.

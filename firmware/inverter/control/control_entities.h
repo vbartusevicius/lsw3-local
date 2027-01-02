@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../publish.h"
+#include "control_settings.h"
 
 namespace inverter {
 
@@ -22,6 +23,8 @@ constexpr const char* RulesTopic = "rules";
 size_t controlEntityCount(const Profile& profile);
 const char* controlEntityComponent(const Profile& profile, size_t index);
 const char* controlEntityKey(const Profile& profile, size_t index);
+// False for those of an experiment that the owner has not turned on
+bool controlEntityIsOffered(const Profile& profile, const ControlSettings& settings, size_t index);
 // Whether one of them needs the topic with the rules
 bool hasRules(const Profile& profile);
 // False while the inverter has not told the setting. Not every model has each of them.

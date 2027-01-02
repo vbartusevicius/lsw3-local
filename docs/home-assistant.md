@@ -274,6 +274,7 @@ For a three-phase 48 V hybrid. They need the same switch, and appear and disappe
 | Days of time of use | weekdays, Monday is 1: `12345` |
 | Start, battery, power and source of slots 1 to 6 | hidden until you enable them in Home Assistant |
 | Last setting change | `waiting`, `done`, `refused`, `no_answer`, `cancelled` or `not_shown` |
+| Battery mode, Top up from, Top up to, and what battery saver is doing | only while the [Experimental](user-guide.md#experimental) battery saver is turned on, on the logger's page |
 
 Several commands sent at once are carried out one after the other. If one fails, those after it are dropped, because they may build on it. With a new setting, the old value is back after a moment if the inverter refused it.
 
