@@ -60,7 +60,8 @@ if [ "$MODE" = lsw3 ]; then
 	for part in definitions profiles gateway control storage; do
 		cp -R "$REPO/firmware/inverter/$part" src/driver/inverter/
 	done
-	python3 "$HERE/web/embed.py" "$HERE/web/solar.html" src/driver/solar_page.h
+	"$HERE/web/minify.sh"
+	python3 "$HERE/web/embed.py" "$REPO/build/web/solar.html.gz" src/driver/solar_page.h
 fi
 
 echo "== compiling $VERSION"

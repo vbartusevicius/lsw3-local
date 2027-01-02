@@ -63,11 +63,12 @@ tests() {
 page() {
 	image lsw3-tester firmware/tester/Dockerfile
 	image lsw3-webshots tools/web_shots.Dockerfile
+	firmware/openbeken/web/minify.sh || fail "the page could not be minified"
 	local parts=$(($(getconf _NPROCESSORS_ONLN) / 2)) n
 	[ "$parts" -le 4 ] || parts=4
 	[ "$parts" -ge 1 ] || parts=1
 	for ((n = 1; n <= parts; n++)); do
-		start "page-$n-of-$parts" python3 tools/web_shots.py --part "$n/$parts" --out "build/reports/web/$n"
+		start "page-$n-of-$parts" python3 tools/web_shots.py --page build/web/solar.html --part "$n/$parts" --out "build/reports/web/$n"
 	done
 	start browser_guard python3 tests/browser_guard.py
 	finish

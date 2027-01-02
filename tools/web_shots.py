@@ -26,6 +26,7 @@ def main():
     ap.add_argument("--only", default=",".join(everything), metavar="A,B")
     ap.add_argument("--part", default="1/1", metavar="N/M")
     ap.add_argument("--widths", default="1200,768,390,360")
+    ap.add_argument("--page", type=Path, default=ROOT / "firmware" / "openbeken" / "web" / "solar.html", help="check.sh gives the minified one")
     ap.add_argument("--out", type=Path, default=ROOT / "build" / "reports" / "web")
     args = ap.parse_args()
     unknown = set(args.only.split(",")) - set(everything)
@@ -38,12 +39,12 @@ def main():
         old.unlink()
 
     # Page, simulator and browser share one container without a network: through Docker's own, one page load in 200 hung
-    script = """python3 -B /r/tools/web_mock.py --port 8080 >/dev/null &
+    script = """python3 -B /r/tools/web_mock.py --port 8080 --page /page.html >/dev/null &
         until python3 -c 'import socket; socket.create_connection(("localhost", 8080))' 2>/dev/null; do sleep 0.2; done
         node /r/tools/web_probe.js http://localhost:8080 /out "$@" """
     result = subprocess.run(
         ["docker", "run", "--rm", "--init", "--network", "none", "-e", "NODE_PATH=/usr/lib/node_modules",
-         "-v", f"{ROOT}:/r:ro", "-v", f"{args.out.resolve()}:/out", "lsw3-webshots", "timeout", "900", "bash", "-c", script, "bash",
+         "-v", f"{ROOT}:/r:ro", "-v", f"{args.page.resolve()}:/page.html:ro", "-v", f"{args.out.resolve()}:/out", "lsw3-webshots", "timeout", "900", "bash", "-c", script, "bash",
          args.widths, ",".join(jobs)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print(result.stdout)
     return 0 if result.returncode == 0 and result.stdout.endswith("DONE\n") and "FAIL " not in result.stdout else 1

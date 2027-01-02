@@ -76,7 +76,7 @@ work with Home Assistant. It is **OpenBeken plus a small LSW-3 board port**, not
 4. Never write below `0x1800C000`, except the update request and the marker to wait for an app over USB, both in the boot settings at
    `0x18004000` and only through `ChangeBootConfig`.
 5. The app starts at `0x1800C000` and may be 800 KB at most. The update file may be 508 KB. On
-   2027-01-02: 783 KB and 455 KB, so 17 KB are left for the app.
+   2027-01-02: 773 KB and 446 KB, so 26 KB are left for the app.
 6. **While an app arrives over USB, the PC must not fall silent.** With power on, the bootloader then starts the unfinished app, for good.
    Unplugging is safe. Never set the marker anywhere but in `lsw3_rescue.c`.
 7. GPIO23 is the external flash's hold line. Do not drive it low, and do not use serial `RTS`.
