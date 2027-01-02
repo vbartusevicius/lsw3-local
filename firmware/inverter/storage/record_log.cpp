@@ -8,7 +8,6 @@ namespace inverter {
 
 namespace {
 
-constexpr uint32_t SectorMark = 0x3157534C;	// "LSW1": another number for another layout
 constexpr uint16_t RecordMark = 0x5AC3;
 constexpr uint32_t UnknownTime = 0xFFFFFFFF;
 
@@ -35,7 +34,7 @@ uint16_t RecordLog::checkOf(const RecordHead& head) { return inverter::checkOf(&
 bool RecordLog::readSector(uint32_t sequence, SectorHead& head)
 {
 	chip.read(addressOf(sequence, 0), &head, sizeof(head));
-	return head.mark == SectorMark && head.sequence == sequence && head.check == inverter::checkOf(&head, offsetof(SectorHead, check));
+	return head.mark == mark && head.sequence == sequence && head.check == inverter::checkOf(&head, offsetof(SectorHead, check));
 }
 
 bool RecordLog::readHead(const Place& place, RecordHead& head)
@@ -110,7 +109,7 @@ bool RecordLog::openNext()
 {
 	if(next != Next::Ready)
 		return false;
-	SectorHead head = { SectorMark, newest + 1, 0, 0xFF, 0xFF }, written;
+	SectorHead head = { mark, newest + 1, 0, 0xFF, 0xFF }, written;
 	head.check = inverter::checkOf(&head, offsetof(SectorHead, check));
 	next = Next::Old;
 	if(!chip.program(addressOf(newest + 1, 0), &head, sizeof(head)) || !readSector(newest + 1, written))
@@ -227,6 +226,38 @@ void RecordLog::setTime(const Place& place, uint32_t time)
 	chip.program(addressOf(place.sequence, static_cast<uint32_t>(place.offset + offsetof(RecordHead, timeCheck))),
 		reinterpret_cast<const uint8_t*>(&head) + offsetof(RecordHead, timeCheck),
 		sizeof(head.timeCheck) + sizeof(head.time));
+}
+
+bool RecordLog::addTimes(Place& place, uint32_t boot, uint32_t zero)
+{
+	Record record;
+	for(int i = 0; i < 20; i++)
+	{
+		if(!find(place, record))
+			return true;
+		if(record.boot == boot && !record.time)
+			setTime(place, zero + record.uptime);
+		place = after(place, record);
+	}
+	return false;
+}
+
+bool RecordLog::clear(uint32_t& sector)
+{
+	constexpr uint32_t AtOnce = 32;
+	const SectorHead nothing = {};
+	for(const uint32_t end = sector + AtOnce; sector < end && sector < sectorCount; sector++)
+	{
+		const uint32_t address = (firstSector + sector) * FlashChip::SectorSize;
+		SectorHead head;
+		chip.read(address, &head, sizeof(head));
+		if(head.mark == mark)
+			chip.program(address, &nothing, sizeof(nothing));
+	}
+	if(sector < sectorCount)
+		return false;
+	mount();
+	return true;
 }
 
 void RecordLog::setDelivered(const Place& place)

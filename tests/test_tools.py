@@ -1,6 +1,7 @@
 """Unit tests for the LSW-3 tools. No hardware, no serial ports, standard library only."""
 import gzip
 import importlib.util
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -110,6 +111,15 @@ class LoadStubTest(unittest.TestCase):
             with self.assertRaises(IOError):
                 lsw3.load_stub()
             stub_path.write_bytes.assert_not_called()
+
+
+class WebPageTest(unittest.TestCase):
+    def test_no_name_is_defined_twice(self):
+        # JavaScript takes the last one without a word, and the first one's callers break
+        page = (Path(__file__).resolve().parent.parent / "firmware" / "openbeken" / "web" / "solar.html").read_text()
+        names = re.findall(r"^(?:function|var) (\w+)", page, re.M)
+        self.assertGreater(len(names), 100)
+        self.assertEqual(sorted({name for name in names if names.count(name) > 1}), [])
 
 
 if __name__ == "__main__":

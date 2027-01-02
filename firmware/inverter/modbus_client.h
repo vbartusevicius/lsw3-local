@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/control_write.h"
+#include "message_listener.h"
 #include "modbus_pdu.h"
 #include "serial_port.h"
 
@@ -13,20 +14,17 @@ struct Request
 	RegisterRange range;
 };
 
-enum class Outcome : uint8_t
-{
-	Answered,
-	Refused,	// a valid "no" from the inverter
-	Garbled,	// bytes arrived, but no valid answer to this question
-	Silent,
-};
-
 // Talks to the inverter over Modbus RTU, one request at a time, without blocking.
 // The caller (Monitor) tracks whose request is on the wire.
 class ModbusClient
 {
 public:
 	explicit ModbusClient(SerialPort& port) : port(port) {}
+
+	// nullptr for nobody
+	void tell(MessageListener* who) { listener = who; }
+	// On whose behalf the next one is asked
+	void askFor(Origin who, IpAddress from) { origin = who; program = from; }
 
 	bool busy() const { return waiting; }
 	bool readyToAsk(Millis now) const { return !waiting && now - quietSince >= QuietTime; }
@@ -53,10 +51,14 @@ private:
 	enum class Frame : uint8_t { Incomplete, Data, Exception };
 	static constexpr size_t MaxFrame = 1 + LongestPdu + 2;
 
-	Frame findAnswer(const uint8_t* data, size_t length);
+	// `data` and `length` become those of the answer, without checksum, when there is one
+	Frame findAnswer(const uint8_t*& data, size_t& length);
 	void keep(const uint8_t* pdu);
 
 	SerialPort& port;
+	MessageListener* listener = nullptr;
+	Origin origin = Origin::Logger;
+	IpAddress program = 0;
 	UnitAddress asked = {};
 	ExpectedAnswer expected = {};
 	Millis askedAt = 0;

@@ -28,8 +28,12 @@ public:
 	// The same order again counts as the logger's: an automation may repeat it without end.
 	enum class Cause : uint8_t { Owner, Logger };
 
+	// Where the orders come from that are given next. Only for the record
+	void setOrigin(Origin by) { ordering = by; }
+	Origin origin() const { return ordering; }
+
 	// Takes the turn too. False when the write cannot be handed over now.
-	bool submit(Writer who, const ControlWrite& order, Cause cause, Millis now);
+	bool submit(Writer who, const ControlWrite& order, Cause cause, Origin by, Millis now);
 	// True once, when the write of `who` has ended
 	bool finished(Writer who, WriteState& result);
 	// Takes back a write that was not sent yet, and gives back the turn
@@ -43,6 +47,7 @@ private:
 	WriteBudget all;	// only counted
 	WriteBudget own;	// what the logger wrote by itself
 	Writer owner = Writer::Nobody;
+	Origin ordering = Origin::Logger;
 	bool waiting = false;	// the monitor has the owner's write
 };
 

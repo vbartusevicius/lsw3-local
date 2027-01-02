@@ -77,6 +77,11 @@ public:
 	virtual Span<RegisterRange> fingerprint() const = 0;
 	virtual bool recognise(const RegisterStore& registers, Identity& identity) const = 0;
 
+	// What people call registers that are no settings(), for the recorded messages. nullptr when it has no name
+	virtual const char* registerName(uint16_t, uint16_t) const { return nullptr; }
+	// The same for what such a register can hold
+	virtual const char* valueName(uint16_t, uint16_t) const { return nullptr; }
+
 	virtual Span<Block> blocks() const = 0;
 	virtual Span<Sensor> sensors() const = 0;
 	virtual void readStatus(const RegisterStore& registers, Status& status) const = 0;

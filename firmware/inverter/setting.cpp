@@ -16,15 +16,20 @@ bool isTime(int32_t value) { return value / 100 < 24 && value % 100 < 60; }
 
 bool Setting::load(const RegisterStore& store, uint32_t& content) const
 {
-	content = 0;
+	uint16_t parts[MostRegisters] = {};
 	for(uint8_t i = 0; i < registers(); i++)
-	{
-		uint16_t found;
-		if(!store.get(holding(static_cast<uint16_t>(address + i)), found))
+		if(!store.get(holding(static_cast<uint16_t>(address + i)), parts[i]))
 			return false;
-		content |= static_cast<uint32_t>(found) << shiftOf(i);
-	}
+	content = join(parts);
 	return true;
+}
+
+uint32_t Setting::join(const uint16_t (&parts)[MostRegisters]) const
+{
+	uint32_t content = 0;
+	for(uint8_t i = 0; i < registers(); i++)
+		content |= static_cast<uint32_t>(parts[i]) << shiftOf(i);
+	return content;
 }
 
 int32_t Setting::value(uint32_t content) const

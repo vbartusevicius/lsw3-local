@@ -34,7 +34,9 @@ protected:
 
 	// False when it is not possible now: control is off, no inverter that takes it, the present setting is not known, or a
 	// change is under way. True without a write when the inverter has it already.
-	bool request(const ControlWrite& order, WriteTurn::Cause cause = WriteTurn::Cause::Owner);
+	bool request(const ControlWrite& order) { return request(order, WriteTurn::Cause::Owner, origin()); }
+	bool request(const ControlWrite& order, WriteTurn::Cause cause, Origin by);
+	Origin origin() const { return turn.origin(); }
 	// The registers that `like` would write, as they are
 	bool current(const ControlWrite& like, uint16_t (&values)[ControlWrite::MaxRegisters]) const;
 	// The same, but what was just confirmed goes before registers that were not read since
@@ -78,6 +80,7 @@ private:
 	uint16_t before[ControlWrite::MaxRegisters] = {};
 	ChangeResult last = ChangeResult::None;
 	WriteTurn::Cause wantedBy = WriteTurn::Cause::Owner;
+	Origin orderedFrom = Origin::Logger;
 	bool repeated = false;	// the same order as the last one: something may send it all the time
 	bool retried = false;
 	uint8_t refusals = 0;
@@ -114,6 +117,7 @@ private:
 	bool isConditional = false;
 	int32_t expectedValue = 0;
 	WriteTurn::Cause nextCause = WriteTurn::Cause::Owner;
+	Origin nextOrigin = Origin::Logger;
 	char nextValue[Setting::LongestValue + 1] = {};
 	Stopwatch asked;
 };

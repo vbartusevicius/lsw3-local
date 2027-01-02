@@ -1,4 +1,5 @@
 #include "control.h"
+#include "profile.h"
 
 #include <string.h>
 
@@ -63,6 +64,14 @@ bool changeRule(const char* value, ScheduleControl& schedule)
 }
 
 Span<StorageModeName> storageModeNames() { return StorageModes; }
+
+const char* SofarG3::valueName(uint16_t address, uint16_t value) const
+{
+	for(const StorageModeName& known : StorageModes)
+		if(address == StorageModeRegister && static_cast<uint16_t>(known.mode) == value)
+			return known.name;
+	return nullptr;
+}
 
 bool parseStorageMode(const char* name, StorageMode& mode)
 {

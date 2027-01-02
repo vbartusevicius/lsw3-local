@@ -364,6 +364,100 @@ static void sendsWhatMqttMissed()
 }
 
 // The model, whether it answers, and what the start wrote
+// Recorded messages through the whole driver: what the page orders and gets, and that a restart goes on with it
+static std::string messages(const char* ring, const char* from)
+{
+	CHECK(ask(HTTP_GET, "/solar/messages.json", (std::string("solar/messages.json?ring=") + ring + "&from=" + from).c_str(), { Host }) == 200);
+	return answer;
+}
+static std::string allMessages(const char* ring)
+{
+	std::string all, next;
+	for(int i = 0; i < 2000; i++)
+	{
+		const std::string part = messages(ring, next.c_str());
+		const size_t items = part.find("\"items\":[") + 9, end = part.rfind("],\"next\":");
+		CHECK(items <= end && end != std::string::npos);
+		const std::string found = part.substr(items, end - items);
+		all += (all.empty() || found.empty() ? "" : ",") + found;
+		const size_t at = part.find("\"", end + 9);
+		if(part.find("\"next\":null") == std::string::npos)
+			next = part.substr(at + 1, part.find("\"", at + 1) - at - 1);
+		if(part.find("\"more\":false}", end) != std::string::npos)
+			return "[" + all + "]";
+	}
+	CHECK(false);
+	return all;
+}
+static size_t countOf(const std::string& text, const std::string& part)
+{
+	size_t found = 0;
+	for(size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1))
+		found++;
+	return found;
+}
+static bool order(const char* what, std::vector<std::string> headers)
+{
+	return ask(HTTP_POST, "/solar/messages", (std::string("solar/messages?do=") + what).c_str(), headers) == 200;
+}
+
+static void recordsMessages(const char* part)
+{
+	if(!strcmp(part, "nochip"))
+	{
+		run(30);
+		CHECK(messages("notable", "tail") == "{\"state\":\"no_chip\",\"empty\":true,\"items\":[],\"next\":null,\"more\":false}");
+		CHECK(!order("record", { Host, Header }));
+		return;
+	}
+	chip.assign(8 << 20, 0x00);
+	deviceTime = 1800000000;
+	run(30);
+	CHECK(messages("notable", "tail").find("{\"state\":\"off\",\"empty\":true,\"items\":[]") == 0 && !files.count("/messages.cfg"));
+	CHECK(!order("record", { Host, Ours }) && !order("record", { Host, Header, Foreign }) && !order("nonsense", { Host, Header }) && !order("stop", { Host, Header }));
+	CHECK(order("record", { Host, Header, Ours }) && !order("record", { Host, Header }));	// one at a time
+	run(12);
+	CHECK(files["/messages.cfg"] == "1" && messages("notable", "tail").find("{\"state\":\"recording\",\"empty\":false") == 0);
+	timeAnswers++;
+	run(300);
+	CHECK(!order("record", { Host, Header }) && !order("delete", { Host, Header }));
+	CHECK(command("inverterControl", "control on") && command("inverterControl", "storage_mode self_use"));
+	run(10);
+	// A place from another log, or nonsense, is the oldest one
+	for(const char* from : { "99999.12.0", "1.9999999.0", "x", "1.13.0", "-1.-1.-1", "1.12.999999" })
+		CHECK(messages("notable", from).find("\"next\":\"") != std::string::npos);
+	const std::string notable = allMessages("notable"), reads = allMessages("reads");
+	CHECK(countOf(notable, "\"by\":\"console\",\"is\":\"ok\",\"do\":\"write\"") == 1 && countOf(notable, "firmware 1.2.3") == 1);
+	CHECK(countOf(reads, "\"is\":\"ok\"") > 150);
+	printf("MESSAGES %s\nMESSAGES %s\n", notable.c_str(), reads.c_str());
+	CHECK(order("stop", { Host, Header }));
+	run(8);
+	CHECK(files["/messages.cfg"] == "0" && messages("notable", "tail").find("{\"state\":\"off\",\"empty\":false") == 0);
+	const std::string kept = allMessages("reads");
+	run(60);
+	CHECK(allMessages("reads") == kept && order("delete", { Host, Header }));	// nothing was added
+	run(12);
+	CHECK(allMessages("reads") == "[]" && allMessages("notable") == "[]" && messages("reads", "tail").find("\"empty\":true") != std::string::npos);
+	// Erasing the whole chip while it records: it goes on afterwards
+	CHECK(order("record", { Host, Header }));
+	run(12);
+	for(int i = 0; i < 5 && !command("inverterStorage", "clear"); i++)	// not while a sector is erased
+		run(1);
+	CHECK(messages("reads", "tail").find("\"next\":null,\"more\":true") != std::string::npos);
+	run(120);
+	CHECK(countOf(allMessages("reads"), "\"is\":\"ok\"") > 20 && Inverter_GetLink() == INVERTER_LINK_ONLINE);
+}
+
+// The file says that it was recording before the restart
+static void recordsAfterARestart()
+{
+	chip.assign(8 << 20, 0xFF);
+	files["/messages.cfg"] = "1";
+	fileSystem = true;
+	run(90);
+	CHECK(countOf(allMessages("notable"), "Logger restarted, firmware 1.2.3") == 1 && countOf(allMessages("reads"), "\"is\":\"ok\"") > 10 && fileWrites == 0);
+}
+
 static void printState(const char* title)
 {
 	printf("%s: model=%s link=%d recognised=%d windows=%zu saves=%d\n", title, choice(), static_cast<int>(Inverter_GetLink()),
@@ -399,6 +493,13 @@ int main(int count, char** arguments)
 	}
 	else if(mode == "storage")
 		sendsWhatMqttMissed();
+	else if(mode == "messages" || mode == "nochip")
+	{
+		modeWritesAllowed = true;
+		recordsMessages(mode.c_str());
+	}
+	else if(mode == "restarted")
+		recordsAfterARestart();
 	else
 	{
 		if(mode == "startup")	// what somebody has in the startup command

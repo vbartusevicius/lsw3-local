@@ -99,6 +99,7 @@ private:
 	uint32_t seenTakeovers = 0;
 	bool overwritten = false;	// the policy does not know yet
 	bool takenOver = false;
+	Origin orderedFrom = Origin::Logger;
 	bool ordered = false;	// by the owner, and not written since
 };
 

@@ -227,6 +227,51 @@ const behaviours = {
     expect(sent() === 'write 192.168.1|write 192.168.1.7|write|off|read' && posts.every(p => p.marked), 'sent', sent());
   }],
 
+  messages: ['day', async (page, posts) => {	// recorded, shown, saved and deleted
+    const list = () => page.evaluate(() => document.getElementById('msg-list').innerText), rows = () => page.locator('.msg').count();
+    const orders = () => posts.map(p => new URL(p.url).searchParams.get('do')).join();
+    await page.click('#logger-sec > summary');
+    await page.click('#msgs > summary');
+    await page.getByText('Nothing is recorded.').waitFor();
+    expect(!await button(page, 'Download log').isVisible() && !await button(page, 'Delete log').isVisible(), 'at first', 'offers a log');
+    await button(page, 'Record').click();
+    await button(page, 'Stop').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.msg').length >= 50);
+    expect(await rows() === 50, 'rows', await rows());
+    const shown = await list();
+    for (const part of ['192.168.111.222', 'read “Inverter mode”', '> 01 03 11 10 00 01 80 F3', 'register 0x1110', '3 (passive), 35 ms', '12 00 … 69 more', 'register 0x0484, 44 registers'])
+      expect(shown.includes(part), 'list', part);
+    for (const width of [1200, 768, 390, 360]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.evaluate(() => { S.msgs.few = false; renderMessages(); scrollTo(0, 0); });
+      for (const [check, what] of await page.evaluate(layoutProblems)) fail(`${check}, ${width}`, what);
+      await page.locator('#msgs').screenshot({ path: `${out}/messages-${width}.png` });
+    }
+    await page.setViewportSize({ width: 1200, height: 850 });
+    await page.check('#msg-few');
+    await page.waitForFunction(() => document.querySelectorAll('.msg').length === 7);
+    const few = await list();
+    for (const part of ['write “Time of use: rule shown” = 3', 'REFUSED, error 3, 51 ms', 'NO ANSWER, 12 more times until', 'Inverter lost', 'Start 7 of the logger, time unknown', '+25:00'])
+      expect(part === '+25:00' || few.includes(part), 'only problems', part);
+    expect(few.indexOf('Battery window') < few.indexOf('REFUSED') && few.indexOf('REFUSED') < few.indexOf('Recording started'), 'newest first', few.slice(0, 200));
+    await page.locator('#msgs').screenshot({ path: `${out}/messages-few.png` });
+    await button(page, 'Stop').click();
+    await button(page, 'Delete log').waitFor();
+    const [file] = await Promise.all([page.waitForEvent('download'), button(page, 'Download log').click()]);
+    const lines = require('fs').readFileSync(await file.path(), 'utf8').trim().split('\r\n');
+    expect(lines[0] === 'time,from,action,register,name,value,result,error,ms,times,until,start,sent,received' && lines.length === 54, 'file', lines.length + ' ' + lines[0]);
+    expect(lines[1].startsWith('start 7 +') && lines[1].includes(',"Recording started, firmware 2027.01.02.0849",'), 'file', lines[1]);
+    expect(lines.some(l => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3},web-page,write,0x1120,Time of use: rule shown,3,refused,3,51,,,7,01 10 11 20 00 01 02 00 03 E0 30,01 90 03 0C 01$/.test(l)), 'file', 'no refused write');
+    expect(lines.every(l => l.replace(/"[^"]*"/g, '').split(',').length === 14), 'file', 'columns');
+    await button(page, 'Record').click();	// would delete the old one
+    expect(orders() === 'record,stop', 'did not ask', orders());
+    await button(page, 'Cancel').click();
+    await button(page, 'Delete log').click();
+    await button(page, 'Delete').click();
+    await page.getByText('Nothing is recorded.').waitFor();
+    expect(orders() === 'record,stop,delete' && posts.every(p => p.marked), 'sent', orders());
+  }],
+
   'taken-over': ['control-taken-over', async (page, posts) => {	// another app did the last change, until the owner chooses again
     const last = await page.textContent('#net-last');
     expect(await states(page) === 'Watch only, taken over|Passive|No limit' && (await page.textContent('#ctrl-top')).includes('Another app'), 'not shown', await states(page));

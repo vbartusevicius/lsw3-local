@@ -93,7 +93,7 @@ private:
 };
 
 int receiveCommand(obk_mqtt_request_t* request);
-bool execute(const char* key, const char* value);
+bool execute(const char* key, const char* value, Origin by);
 constexpr int LongestValue = 64;
 
 // The inverter gets one change at a time, but an automation sends several at once. Here the others wait for their turn.
@@ -167,7 +167,7 @@ private:
 
 	void carryOut(const char* key, const char* value)
 	{
-		const bool good = execute(key, value);
+		const bool good = execute(key, value, Origin::Mqtt);
 		if(!good)
 			ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: command %s over MQTT is not possible", key);
 		if(isOfTheLogger(key))	// it did not wait, so what is under way is still what the next one builds on
@@ -443,12 +443,12 @@ commandResult_t controlCommand(const void*, const char*, const char* args, int)
 		return CMD_RES_BAD_ARGUMENT;
 	memcpy(key, args, length);
 	key[length] = 0;
-	return InverterControl_Command(key, args + length + 1) ? CMD_RES_OK : CMD_RES_BAD_ARGUMENT;
+	return InverterControl_Command(key, args + length + 1, Origin::Console) ? CMD_RES_OK : CMD_RES_BAD_ARGUMENT;
 }
 
-bool execute(const char* key, const char* value)
+bool execute(const char* key, const char* value, Origin by)
 {
-	if(!controls.execute(key, value))
+	if(!controls.execute(key, value, by))
 		return false;
 	if(!battery.settings().enabled)
 		waiting.forgetAll();
@@ -459,11 +459,11 @@ bool execute(const char* key, const char* value)
 
 bool InverterControl_IsOn(void) { return battery.settings().enabled; }
 
-bool InverterControl_Command(const char* key, const char* value)
+bool InverterControl_Command(const char* key, const char* value, Origin by)
 {
 	if(Inverter_GetLink() == INVERTER_LINK_OFF || !DRV_Mutex_Take(500))
 		return false;
-	const bool good = execute(key, value);
+	const bool good = execute(key, value, by);
 	if(good)
 		waiting.forget(key);
 	DRV_Mutex_Free();

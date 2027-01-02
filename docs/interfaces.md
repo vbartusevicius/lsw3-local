@@ -16,6 +16,8 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `GET /solar/details.json?from=N` | everything else, in parts; `next` is the following `from` |
 | `GET /solar/restarts` | why the logger started, the last times, as text: see [below](#why-it-restarted) |
 | `GET /solar/sections.json` | how the inverter is set, as the page shows it; and, while control is on, which of its [own settings](#settings-of-the-inverter) can be changed |
+| `GET /solar/messages.json?ring=R&from=P` | the [recorded messages](#recorded-messages) |
+| `POST /solar/messages?do=D` | `record` forgets the old ones and starts, `stop` keeps them, `delete`. Carried out within a second or two |
 | `GET /solar/models.json` | supported models, and the chosen one |
 | `POST /solar/model?use=ID` | choose a model, or `auto` |
 | `POST /solar/model?interval=SECONDS` | read power every 1, 2, 5 or 10 seconds. `logger` of `/solar.json` has it as `power_interval` |
@@ -29,11 +31,27 @@ Battery power is positive while charging, grid power while exporting. A value th
 | `GET /spiflash` | id of the second flash chip. With `?from=0&count=65536`: its contents, at most 64 KB at a time |
 | `/ota`, `POST /api/ota` | update |
 
-The three `POST /solar/...` need the header `X-Requested-With: solar`. OpenBeken's web password, if set, covers all pages in
+Every `POST /solar/...` needs the header `X-Requested-With: solar`. OpenBeken's web password, if set, covers all pages in
 this table that the project adds. Which websites may ask is in
 [Architecture](architecture.md#who-may-ask-the-web-server).
 
 In safe mode, neither the inverter part nor `/spiflash` runs.
+
+### Recorded messages
+`ring` is `reads` for successful reads, or `notable` for everything else. `from` is empty for the oldest, `tail` for the newest ones, or `next` of the answer
+before. Ask again at once while `more` is true. `next` is `null` while the chip is busy: wait a moment and ask the same again if `more` is true. `state` is `off`, `recording`, `busy`,
+`failed` or `no_chip`.
+
+| Member | Meaning |
+|---|---|
+| `b`, `u`, `t` | which start of the logger, seconds since then, and since 1970. `t` is missing while the time is unknown |
+| `by` | `logger`, `web-page`, `mqtt` (also Home Assistant), `console`, or the address of another program |
+| `is` | `ok`, `refused`, `no_answer`, `damaged`; or `started`, `found`, `lost`, `missed` with a `text` instead of the rest |
+| `do`, `function`, `at`, `n` | `read`, `write` or `function`; the Modbus function, first register and how many |
+| `name`, `value` | of the setting, when they are known |
+| `error`, `ms` | Modbus exception of a refusal; how long the answer took |
+| `times`, `until` | it stands for so many repeats of one that is listed already |
+| `sent`, `got` | all bytes with their checksum. The inverter's serial number is among them |
 
 ### Why it restarted
 `restart` in `logger` of `/solar.json` is one word. `/solar/restarts` has a line for each of the last starts, the newest last, with the
@@ -173,7 +191,7 @@ A rule can be changed only while the inverter shows it: the page chooses it firs
 | `inverterProfile ID` | choose a model; `auto` goes back. Kept |
 | `inverterInterval SECONDS` | read power every 1, 2, 5 or 10 seconds. Kept |
 | `inverterNetwork off`, `read`, `write` or `write ADDRESS` | what other programs may do on [ports 502 and 8899](#modbus-tcp-and-solarman-v5). `0` and `1` mean `off` and `read`. Kept |
-| `inverterStorage clear` | erases the stored history. Takes minutes |
+| `inverterStorage clear` | erases the stored history and the recorded messages. Takes minutes |
 | `ntp_setServer ADDRESS` | OpenBeken's own: the time server. Kept |
 | `inverterControl KEY VALUE` | one control key. Kept, except the inverter's mode, limits and schedules: these the inverter keeps |
 
@@ -206,5 +224,5 @@ Ports **502** and **8899**, read only unless the owner allows more, **without a 
 ## Files on the logger
 The history is not a file: it is on the second flash chip, see [Architecture](architecture.md#storage).
 
-`/inverter.cfg` keeps the chosen model, `/reading.cfg` the reading interval, `/battery.cfg` the control settings, `/before.cfg` and `/before2.cfg` what the owner had before [battery saver](battery-control.md#battery-saver-without-a-window) changed it, `/network.cfg` what other programs may do, `/restarts.txt` why it
+`/inverter.cfg` keeps the chosen model, `/reading.cfg` the reading interval, `/battery.cfg` the control settings, `/before.cfg` and `/before2.cfg` what the owner had before [battery saver](battery-control.md#battery-saver-without-a-window) changed it, `/network.cfg` what other programs may do, `/messages.cfg` whether messages are recorded, `/restarts.txt` why it
 restarted. A damaged file counts as "automatic", "off" and "read only".

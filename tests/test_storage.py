@@ -36,6 +36,13 @@ class StorageTest(unittest.TestCase):
     def test_outages(self):
         self.run_part("life")
 
+    def test_messages(self):
+        messages = [json.loads(line[8:], object_pairs_hook=list) for line in self.run_part("messages").splitlines() if line.startswith("MESSAGE ")]
+        self.assertGreater(len(messages), 1000)
+        for message in messages:
+            names = [name for name, _ in message]
+            self.assertEqual(len(names), len(set(names)), names)
+
 
 if __name__ == "__main__":
     unittest.main()

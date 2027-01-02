@@ -45,6 +45,8 @@ struct Setting
 	uint8_t registers() const { return layout == Layout::OneRegister ? 1 : 2; }
 	// What its registers hold together. False while that is not known.
 	bool load(const RegisterStore& store, uint32_t& content) const;
+	// The same from the registers themselves, in their order
+	uint32_t join(const uint16_t (&parts)[MostRegisters]) const;
 	// The part of it for one of them
 	uint16_t part(uint32_t content, size_t index) const { return static_cast<uint16_t>(content >> shiftOf(index)); }
 	// The content with the new value, and with its other bits as they were. False for anything that is not exactly right.

@@ -15,11 +15,11 @@ void WriteTurn::giveBack(Writer who)
 		owner = Writer::Nobody;
 }
 
-bool WriteTurn::submit(Writer who, const ControlWrite& order, Cause cause, Millis now)
+bool WriteTurn::submit(Writer who, const ControlWrite& order, Cause cause, Origin by, Millis now)
 {
 	if(waiting || (cause == Cause::Logger && !own.allowsAnother()) || monitor.writeState() == WriteState::Waiting || !take(who))
 		return false;
-	if(!monitor.requestWrite(order))
+	if(!monitor.requestWrite(order, by))
 		return false;
 	waiting = true;
 	all.count(now);

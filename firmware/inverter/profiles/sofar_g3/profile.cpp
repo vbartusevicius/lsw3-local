@@ -158,6 +158,21 @@ const Definition* SofarG3::definition() const { return findDefinition("sofar-g3h
 Span<Block> SofarG3::blocks() const { return Blocks; }
 Span<Sensor> SofarG3::sensors() const { return Sensors; }
 
+const char* SofarG3::registerName(uint16_t start, uint16_t count) const
+{
+	struct Name { uint16_t start, count; const char* text; };
+	static const Name names[] = {
+		{ StorageMode, 1, "Inverter mode" }, { ExportLimit, 2, "Export limit" }, { PeakShaving, 4, "Peak shaving limits" },
+		{ TimingRule, 1, "Timing: rule shown" }, { TimingRule, 15, "Timing rule" },
+		{ TimeOfUseRule, 1, "Time of use: rule shown" }, { TimeOfUseRule, 16, "Time of use rule" },
+		{ PassiveTimeout, 2, "Passive timeout" }, { 0x1187, 6, "Battery window" },
+	};
+	for(const Name& name : names)
+		if(name.start == start && name.count == count)
+			return name.text;
+	return nullptr;
+}
+
 // Serial numbers have 14, 16 or 20 characters. The register range is what tells G3 from older Sofar inverters: their
 // serial numbers can start with the same letters.
 bool SofarG3::recognise(const RegisterStore& registers, Identity& identity) const

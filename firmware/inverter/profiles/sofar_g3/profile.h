@@ -13,6 +13,8 @@ public:
 	const char* id() const override;
 	const char* name() const override;
 	Span<RegisterRange> fingerprint() const override;
+	const char* registerName(uint16_t start, uint16_t count) const override;
+	const char* valueName(uint16_t address, uint16_t value) const override;
 	bool recognise(const RegisterStore& registers, Identity& identity) const override;
 	const Definition* definition() const override;
 	Span<Block> blocks() const override;

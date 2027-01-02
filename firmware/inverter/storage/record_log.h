@@ -34,7 +34,11 @@ class RecordLog
 public:
 	static constexpr size_t LongestBody = 4040;
 
-	RecordLog(FlashChip& chip, uint32_t firstSector, uint32_t sectorCount) : chip(chip), firstSector(firstSector), sectorCount(sectorCount) {}
+	// Another mark for what must never be taken for records of this kind: another layout, or other contents in the same place
+	static constexpr uint32_t HistoryMark = 0x3157534C, MessageMark = 0x4D57534C;	// "LSW1", "LSWM"
+
+	RecordLog(FlashChip& chip, uint32_t firstSector, uint32_t sectorCount, uint32_t mark = HistoryMark)
+		: chip(chip), firstSector(firstSector), sectorCount(sectorCount), mark(mark) {}
 
 	// Finds the newest record. The chip must not be busy for this, nor for anything below.
 	void mount();
@@ -57,6 +61,10 @@ public:
 	bool readBody(const Place& place, const Record& record, void* body);
 
 	void setTime(const Place& place, uint32_t time);
+	// Adds it to the records of this start from `place` on, a few at a time. `zero` is the time at uptime 0. True when all have it
+	bool addTimes(Place& place, uint32_t boot, uint32_t zero);
+	// Forgets all records, a few sectors with each call, from 0 on. True when it is done. What was in them is overwritten only later.
+	bool clear(uint32_t& sector);
 	void setDelivered(const Place& place);
 	bool allDelivered(uint32_t sequence);
 	// All in it are delivered: find() can skip it
@@ -97,7 +105,7 @@ private:
 	bool openNext();
 
 	FlashChip& chip;
-	const uint32_t firstSector, sectorCount;
+	const uint32_t firstSector, sectorCount, mark;
 	uint32_t newest = 0;	// 0 when the ring is empty: the first sector gets number 1
 	uint32_t used = FlashChip::SectorSize;	// of the newest sector. Full means that a new one is needed.
 	Next next = Next::Old;

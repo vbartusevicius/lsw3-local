@@ -51,6 +51,9 @@ was done, and when, in the [lab log](lab-log.md).
     Built from Deye's document and tested with a simulated inverter only. Its owner has to agree to each step: first save what a slot already has plus or minus
     one percent, and compare with the display; then the work mode. Does it take one register at a time, and keep to its own limits above the ranges of small models?
 
+14. **The message recorder on a real logger.** Built and simulated. Record for a day: does it reach back 2 hours, how much memory stays free, does a download disturb
+    the readings? Then record while the fourth time of use rule of the Sofar is refused with error 3.
+
 ## Optional, best first
 1. **Try network writes on a real inverter.** The setting is built and tested with a simulated one. Each step needs the owner's go-ahead: write a
    value the inverter already has, then make one real change from Home Assistant, then see that the battery mode goes to "Watch only".

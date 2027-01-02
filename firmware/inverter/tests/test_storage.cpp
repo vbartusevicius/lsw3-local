@@ -1,5 +1,7 @@
 // Runs the storage on a simulated flash chip, with power cuts, and with a broker that comes and goes. Exit code 0 means
 // every check passed.
+#include "../controls.h"
+#include "../storage/message_text.h"
 #include "../storage/recorder.h"
 #include "../storage/snapshot.h"
 #include "simulated_sofar.h"
@@ -574,7 +576,7 @@ static void damagedSnapshot()
 	house.start();
 	house.run(1800);
 	// One bad bit in the values of one of them, somewhere in the middle of the first sector
-	house.chip.bytes[Recorder::StepSectors * FlashChip::SectorSize + FlashChip::SectorSize + 1500] ^= 1;
+	house.chip.bytes[Recorder::FirstSnapshot * FlashChip::SectorSize + FlashChip::SectorSize + 1500] ^= 1;
 	house.brokerUp = true;
 	house.run(900);
 	CHECK(!house.life->recorder.isBehind() && house.past.size() >= 27);
@@ -735,10 +737,301 @@ static void roughLife(unsigned seed)
 	house.checkTruth();
 }
 
+// A logger from before 2027 had twice the room for its steps, and had filled less than half of it: they are all still found
+static void formerStepsAreFound()
+{
+	SimulatedChip chip(512);
+	RecordLog former(chip, 0, 512);
+	former.mount();
+	Place place;
+	uint32_t number = 0;
+	while(former.current() < Recorder::StepSectors - 1)
+		CHECK(add(former, ++number, 1900, true, place));
+	RecordLog now(chip, 0, Recorder::StepSectors);
+	now.mount();
+	CHECK(now.current() == former.current() && checkLog(now, number) == number);
+	for(int i = 0; i < 20; i++)
+		CHECK(add(now, ++number, 1900, true, place));
+	checkLog(now, number);
+	CHECK(chip.overwrites == 0);
+}
+
+// ---- The recorded messages
+
+struct Listening
+{
+	SimulatedInverter inverter = sofar();
+	SimulatedChip chip{ 2048 };
+	Monitor monitor{ inverter, detectableProfiles() };
+	Controls controls{ monitor };
+	MessageLog log{ chip };
+	std::unique_ptr<MessageLog::Memory> memory{ new MessageLog::Memory() };
+	Surroundings around{};
+	uint32_t time = 0;	// at uptime 0
+	uint32_t boot = 3;
+	int torn = 0;	// by a power cut
+
+	Listening() { log.mount(boot); monitor.start(0); monitor.tell(&log); }
+	void clear()
+	{
+		int calls = 0;
+		while(chip.busy()) {}
+		for(; !log.clear() && calls < 100; calls++)
+			CHECK(log.isDone());
+		CHECK(calls > 1 && calls < 20);
+	}
+	void record(bool isRestart = false) { log.start(*memory, isRestart, "1.2.3", around.now); }
+	void run(uint32_t seconds)
+	{
+		while(seconds--)
+		{
+			for(int i = 0; i < 20; i++)
+			{
+				around.now += 50;
+				inverter.advance(50);
+				monitor.tick(around.now);
+			}
+			around.uptime++;
+			around.time = time ? time + around.uptime : 0;
+			controls.tick(around.now);
+			log.everySecond(monitor, around);
+		}
+	}
+	std::vector<std::string> all(MessageLog::Ring which, Place place = {})
+	{
+		while(chip.busy()) {}
+		RecordLog& ring = log.ring(which);
+		std::vector<std::string> found;
+		Record record;
+		alignas(4) uint8_t body[MessageLog::LongestRecord];
+		for(; ring.find(place, record); place = RecordLog::after(place, record))
+		{
+			CHECK(record.length <= sizeof(body));
+			if(!ring.readBody(place, record, body))
+			{
+				torn++;
+				continue;
+			}
+			size_t offset = 0;
+			static char buffer[LongestMessage];
+			for(;;)
+			{
+				Text text(buffer, sizeof(buffer));
+				if(!writeMessage(record, body, offset, "", text))
+					break;
+				CHECK(text.fits());
+				found.push_back(buffer);
+				if(getenv("SHOW_JSON"))
+					printf("MESSAGE %s\n", buffer);
+			}
+			CHECK(offset == record.length);
+		}
+		return found;
+	}
+	void guest(Bytes pdu, IpAddress from)
+	{
+		GuestRequest request = {};
+		request.unit = { 1 };
+		request.from = from;
+		request.pdu = pdu.data();
+		request.length = pdu.size();
+		monitor.seatGuest(request);
+		run(2);
+		monitor.dismissGuest();
+	}
+};
+
+static size_t having(const std::vector<std::string>& messages, const std::string& part)
+{
+	size_t count = 0;
+	for(const std::string& message : messages)
+		count += message.find(part) != std::string::npos;
+	return count;
+}
+
+static void messagesAreRecorded()
+{
+	using Ring = MessageLog::Ring;
+	Listening it;
+	it.time = 1800000000;
+	it.run(60);
+	CHECK(it.all(Ring::Reads).empty() && it.all(Ring::Notable).empty());	// not before it is asked to
+	it.record();
+	it.run(60);
+	// By the web page, and then the same by nobody
+	scheduleWritesAllowed = modeWritesAllowed = true;
+	CHECK(it.controls.execute("control", "on", Origin::WebPage));
+	it.run(20);
+	CHECK(it.controls.execute("storage_mode", "self_use", Origin::WebPage));
+	it.run(20);
+	it.inverter.refuseNext = 3;
+	it.inverter.refusal = 3;
+	CHECK(it.controls.execute("time_of_use_slot", "3", Origin::Mqtt));
+	it.run(20);
+	it.monitor.allowGuests({ GuestAccess::Mode::ReadWrite, 0 });
+	it.guest({ 3, 0x11, 0x10, 0, 1 }, 0xC0A80132);
+	it.guest({ 3, 0x04, 0x45, 0, 10 }, 0xC0A80132);
+	it.guest({ 16, 0x11, 0x10, 0, 1, 2, 0, 3 }, 0xC0A80132);
+	it.log.stop();
+	it.run(5);
+	CHECK(it.log.isDone());
+	const std::vector<std::string> notable = it.all(Ring::Notable), reads = it.all(Ring::Reads);
+	CHECK(having(notable, "\"is\":\"started\",\"text\":\"Recording started, firmware 1.2.3\"") == 1 && having(notable, "\"is\":\"found\"") == 1);
+	CHECK(having(notable, "\"by\":\"web-page\",\"is\":\"ok\",\"do\":\"write\",\"function\":16,\"at\":4368,\"n\":1,\"name\":\"Inverter mode\",\"value\":\"0 (self_use)\"") == 1);
+	CHECK(having(notable, "\"by\":\"mqtt\",\"is\":\"refused\",\"do\":\"write\",\"function\":16,\"at\":4384,\"n\":1,\"name\":\"Time of use: rule shown\",\"value\":\"3\",\"error\":3,") >= 1);
+	CHECK(having(notable, "\"sent\":\"01101120000102000") >= 1 && having(notable, "\"got\":\"0190030C01\"") >= 1);
+	CHECK(having(notable, "\"by\":\"192.168.1.50\",\"is\":\"ok\",\"do\":\"write\"") == 1);
+	CHECK(having(reads, "\"by\":\"192.168.1.50\",\"is\":\"ok\",\"do\":\"read\",\"function\":3,\"at\":4368") == 1);
+	CHECK(having(reads, "\"at\":1093,\"n\":10") == 1 && having(reads, "XX") == 0);
+	for(const std::string& message : reads)
+		CHECK(message.find("\"do\":\"write\"") == std::string::npos);
+	for(const std::string& message : notable)
+		CHECK(message.find("\"t\":18000") != std::string::npos && message.find("\"b\":3") != std::string::npos);
+	// What the logger wants by itself is its own
+	CHECK(having(notable, "\"by\":\"web-page\"") == 1);
+	scheduleWritesAllowed = modeWritesAllowed = false;
+	it.clear();
+	CHECK(it.all(Ring::Reads).empty() && it.all(Ring::Notable).empty() && !it.torn);
+}
+
+// At night nothing answers. That is told once, and then counted
+static void repeatsAreCounted()
+{
+	using Ring = MessageLog::Ring;
+	Listening it;
+	it.record();
+	it.run(120);
+	const size_t before = it.all(Ring::Notable).size();
+	it.inverter.on = false;
+	it.run(12 * 3600);
+	it.inverter.on = true;
+	it.run(120);
+	it.log.stop();
+	it.run(5);
+	const std::vector<std::string> notable = it.all(Ring::Notable);
+	size_t times = 0;
+	for(const std::string& message : notable)
+	{
+		const size_t at = message.find("\"times\":");
+		times += message.find("no_answer") == std::string::npos ? 0 : at == std::string::npos ? 1 : strtoul(message.c_str() + at + 8, nullptr, 10);
+		CHECK(at == std::string::npos || message.find("\"until\":") != std::string::npos);
+	}
+	printf("a night without the inverter: %zu entries for %zu questions\n", notable.size() - before, times);
+	CHECK(notable.size() - before < 400 && times > 10000);
+	CHECK(having(notable, "\"is\":\"lost\"") >= 1 && having(notable, "\"is\":\"found\"") >= 2);
+	// Nobody knew the time
+	CHECK(having(notable, "\"t\":") == 0 && having(notable, "\"u\":") == notable.size());
+}
+
+// All that arrived, without a checksum of ours
+static void damagedAnswersStayWhole()
+{
+	Listening it;
+	it.record();
+	const uint8_t question[] = { 1, 3, 4, 0x45, 0, 10 };
+	it.log.asked(Origin::Logger, 0, question, sizeof(question), it.around.now);
+	it.log.answered(Outcome::Garbled, reinterpret_cast<const uint8_t*>("xxSP"), 4, it.around.now + 30);
+	it.log.stop();
+	it.run(5);
+	const std::vector<std::string> notable = it.all(MessageLog::Ring::Notable);
+	CHECK(having(notable, "\"is\":\"damaged\"") == 1 && having(notable, "\"got\":\"78785350\"") == 1);
+}
+
+// It goes on after a restart, and gets the time when that is known. What a power cut hits is not there afterwards.
+static void messagesOverARestart()
+{
+	using Ring = MessageLog::Ring;
+	Listening first;
+	first.record();
+	first.run(300);
+	first.time = 1800000000;
+	first.run(60);
+	const std::vector<std::string> before = first.all(Ring::Notable);
+	CHECK(!before.empty() && having(before, "\"t\":18000") == before.size());
+	Listening second;
+	second.chip.bytes = first.chip.bytes;
+	second.log.mount(3);	// the history stored nothing, so it gives the same number again
+	second.record(true);
+	second.run(60);
+	const std::vector<std::string> after = second.all(Ring::Notable);
+	CHECK(after.size() >= before.size() + 2 && std::equal(before.begin(), before.end(), after.begin()));
+	CHECK(having(after, "Logger restarted, firmware 1.2.3") == 1 && having(after, "\"b\":4") == after.size() - before.size());
+	second.log.stop();
+	second.run(5);
+	second.clear();
+	second.record();
+	second.run(5);
+	CHECK(having(second.all(Ring::Notable), "\"b\":3") == 0);	// asked to start anew
+	second.chip.cutAfter = 3000;
+	try { second.run(600); CHECK(false); }
+	catch(const PowerCut&) {}
+	second.chip.erasing = 0;
+	second.log.mount(5);
+	CHECK(!second.all(Ring::Reads, second.log.tail(Ring::Reads)).empty());
+	CHECK(second.chip.overwrites == 0 && second.torn <= 1 && !first.torn);
+}
+
+// How long it lasts, and that it never writes outside its own sectors
+static void messagesFillTheirRoom()
+{
+	using Ring = MessageLog::Ring;
+	Listening it;
+	it.time = 1800000000;
+	std::fill(it.chip.bytes.begin(), it.chip.bytes.end(), 0x5A);
+	it.log.mount(3);
+	it.record();
+	const int programs = it.chip.programs, erases = it.chip.erases;
+	constexpr uint32_t Hours = 8;
+	it.run(Hours * 3600);
+	const std::vector<std::string> reads = it.all(Ring::Reads);
+	const double oldest = strtod(reads.at(0).c_str() + reads[0].find("\"u\":") + 4, nullptr);
+	printf("reads of %zu messages reach back %.1f hours, %d erases and %d programs an hour\n", reads.size(), (it.around.uptime - oldest) / 3600,
+		(it.chip.erases - erases) / static_cast<int>(Hours), (it.chip.programs - programs) / static_cast<int>(Hours));
+	CHECK(it.around.uptime - oldest > 1.5 * 3600 && it.around.uptime - oldest < Hours * 3600 - 60);
+	for(size_t i = 0; i < it.chip.bytes.size(); i += 64)
+		if(i / FlashChip::SectorSize < 256 || i / FlashChip::SectorSize >= 512)
+			CHECK(it.chip.bytes[i] == 0x5A);
+	CHECK(having(it.all(Ring::Notable), "missed") == 0 && !it.torn);
+	// Writes alone, as many as fit: what 30 days of them may be
+	size_t written = 0;
+	const uint8_t question[] = { 1, 16, 0x11, 0x87, 0, 6, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+	for(; it.log.ring(Ring::Notable).current() < MessageLog::NotableSectors; written++)
+	{
+		it.log.asked(Origin::Logger, 0, question, sizeof(question), it.around.now);
+		it.log.answered(Outcome::Answered, question, 6, it.around.now + 40);
+		it.around.now += 1000;
+		it.around.uptime++;
+		it.log.everySecond(it.monitor, it.around);
+	}
+	printf("room for %zu writes, %zu a day for 30 days\n", written, written / 30);
+	CHECK(written / 30 > 150);
+}
+
+static void brokenChipStopsTheRecording()
+{
+	Listening it;
+	it.chip.isStuck = true;
+	std::fill(it.chip.bytes.begin(), it.chip.bytes.end(), 0x11);
+	it.log.mount(3);
+	it.record();
+	it.run(600);
+	CHECK(it.log.state() == MessageLog::State::Failed && it.log.isDone() && it.monitor.link() == Link::Online);
+}
+
 int main(int argc, char** argv)
 {
 	const std::string part = argc > 1 ? argv[1] : "";
-	if(part != "life")
+	if(part == "messages" || part.empty())
+	{
+		formerStepsAreFound();
+		messagesAreRecorded();
+		repeatsAreCounted();
+		damagedAnswersStayWhole();
+		messagesOverARestart();
+		messagesFillTheirRoom();
+		brokenChipStopsTheRecording();
+	}
+	if(part == "log" || part.empty())
 	{
 		ringKeepsTheNewest();
 		marksSurvive();
@@ -746,7 +1039,7 @@ int main(int argc, char** argv)
 		snapshotsOfEveryModel();
 		powerCuts();
 	}
-	if(part != "log")
+	if(part == "life" || part.empty())
 	{
 		brokerGoesAway();
 		brokerDiesUnnoticed();

@@ -13,8 +13,9 @@ const Setting* Controls::settingOf(const char* key) const
 
 const SettingControl* Controls::of(const char* key) const { return settingOf(key) ? &setting : sofar.of(key); }
 
-bool Controls::execute(const char* key, const char* value)
+bool Controls::execute(const char* key, const char* value, Origin by)
 {
+	battery.writeTurn().setOrigin(by);
 	if(settingOf(key))
 	{
 		if(!setting.change(key, value))

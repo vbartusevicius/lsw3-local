@@ -32,13 +32,15 @@ class Recorder
 public:
 	enum class State : uint8_t { Off, Starting, Working, Clearing, Failed };
 
-	explicit Recorder(FlashChip& chip) : chip(chip), steps(chip, 0, StepSectors), snapshots(chip, StepSectors, SnapshotSectors) {}
+	explicit Recorder(FlashChip& chip) : chip(chip), steps(chip, 0, StepSectors), snapshots(chip, FirstSnapshot, SnapshotSectors) {}
 
 	// The chip is the right one, and answers
 	void begin();
 	// Forgets everything. Takes minutes.
 	void clear();
 	State state() const { return current; }
+	// Counts the starts of the logger. Once it is working
+	uint32_t bootNumber() const { return boot; }
 
 	void everySecond(const Monitor& monitor, History& history, const Surroundings& around);
 
@@ -49,7 +51,8 @@ public:
 	// Whether there is something that MQTT has not got
 	bool isBehind() const { return behind; }
 
-	static constexpr uint32_t StepSectors = 512, SnapshotSectors = 1536;	// 2 and 6 MB
+	// 1 and 6 MB. Between them is 1 MB for the MessageLog. The steps had it until 2027, but no logger had filled its own half by then
+	static constexpr uint32_t StepSectors = 256, FirstSnapshot = 512, SnapshotSectors = 1536;
 	static constexpr uint32_t Interval = 300, IntervalWithoutMqtt = 60;
 	static constexpr uint32_t Settle = 60;		// until everything was read once
 	// OpenBeken's MQTT gives up on a message after 30 seconds, and looks every 5
@@ -59,6 +62,7 @@ public:
 
 private:
 	static constexpr size_t MostSent = 32;
+	static constexpr uint32_t SectorsOfADay = 5;
 
 	struct Sent
 	{
@@ -70,7 +74,6 @@ private:
 	void mount();
 	void followConnection(const Surroundings& around);
 	void addTimes(const Surroundings& around);
-	bool addTimes(RecordLog& log, Place& place, const Surroundings& around);
 	void restoreHistory(History& history, const Surroundings& around);
 	void saveSteps(const History& history, const Surroundings& around);
 	void saveSnapshot(const Monitor& monitor, const Surroundings& around);

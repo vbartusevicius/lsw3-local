@@ -152,6 +152,7 @@ def open_scene(scene):
     INVERTER_STATE.clear()
     HIDDEN_RULES.clear()
     DEYE_STATE.clear()
+    MESSAGES.update(state="off", notable=[], reads=[])
     for kind, lines in CONTROL_SCENES.get(scene, {}).get("rules", {}).items():
         HIDDEN_RULES.update({(kind, line[0]): line for line in lines})
     CONTROL_STATE.update(CONTROL_DEFAULTS, writes=0)
@@ -847,6 +848,53 @@ def models_json(scene):
     return {"current": "sofar-g3hyd", "chosen": None, "items": MODELS}
 
 
+# --- The recorded messages (firmware/inverter/storage/message_text.h) ---
+MESSAGES = {"state": "off", "notable": [], "reads": []}
+
+
+def message(age_s, by, result, **more):
+    now = time.time()
+    return {"b": 7, "u": round(now - STATE["start"] + 90000 - age_s, 3), "t": round(now - age_s, 3), "by": by, "is": result, **more}
+
+
+def record_messages():
+    window = {"function": 3, "at": 0x0484, "n": 44, "sent": "01030484002C050E", "got": "010358" + "0012" * 44 + "A1B2"}
+    notable = [message(90000, "logger", "started", text="Recording started, firmware 2027.01.02.0849"),
+               message(89999, "logger", "found", text="Sofar G3 / HYD, 115200 baud"),
+               message(300, "web-page", "refused", do="write", function=16, at=0x1120, n=1, name="Time of use: rule shown", value="3", error=3, ms=51,
+                       sent="011011200001020003E030", got="0190030C01"),
+               message(200, "logger", "no_answer", do="read", function=3, at=0x0445, n=8, ms=1000, sent="01030445000854E9", got=""),
+               message(199, "logger", "no_answer", do="read", function=3, at=0x0445, n=8, times=12, until=round(time.time() - 150, 3),
+                       sent="01030445000854E9", got=""),
+               message(198, "logger", "lost", text=""),
+               message(20, "192.168.111.222", "ok", do="write", function=16, at=0x1187, n=6, name="Battery window", ms=48,
+                       sent="01101187000" + "60C00000000FFFFFB2E000004D2AC6B", got="0110118700067510")]
+    notable[0].pop("t"), notable[1].pop("t")
+    reads = [message(100 - i, "logger", "ok", do="read", ms=35, **window) for i in range(0, 90, 2)]
+    reads.append(message(5, "192.168.111.222", "ok", do="read", function=3, at=0x1110, n=1, name="Inverter mode", value="3 (passive)", ms=35,
+                         sent="01031110000180F3", got="0103020003F845"))
+    MESSAGES.update(state="recording", notable=notable, reads=reads)
+
+
+def messages_json(ring, start):
+    items = MESSAGES["reads" if ring == "reads" else "notable"]
+    first = int(start.split(".")[0]) if start[:1].isdigit() else 0
+    end = min(len(items), first + 20)
+    return {"state": MESSAGES["state"], "empty": not MESSAGES["notable"], "items": items[first:end], "next": f"{end}.12.0", "more": end < len(items)}
+
+
+def order_messages(what):
+    if what not in ("record", "stop", "delete") or (what == "stop") != (MESSAGES["state"] == "recording"):
+        return False
+    if what == "record":
+        record_messages()
+    elif what == "stop":
+        MESSAGES["state"] = "off"
+    else:
+        MESSAGES.update(state="off", notable=[], reads=[])
+    return True
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -888,6 +936,8 @@ class Handler(BaseHTTPRequestHandler):
             if scene == "unreachable":
                 self.send_error(503); return
             self.send_json(control_json(scene))
+        elif path == "/solar/messages.json":
+            self.send_json(messages_json(qs.get("ring", [""])[0], qs.get("from", [""])[0]))
         elif path in ("/index", "/cfg", "/ota"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -919,6 +969,12 @@ class Handler(BaseHTTPRequestHandler):
             ok = is_access(access) and self.headers.get("X-Requested-With") == "solar"
             if ok:
                 STATE["access"] = {"0": "off", "1": "read"}.get(access, access)
+            self.send_response(200 if ok else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"ok": ok}).encode())
+        elif path == "/solar/messages":
+            ok = self.headers.get("X-Requested-With") == "solar" and order_messages(parse_qs(parsed.query).get("do", [""])[0])
             self.send_response(200 if ok else 400)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

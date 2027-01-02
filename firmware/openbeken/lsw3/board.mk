@@ -27,7 +27,7 @@ $(LSW3_MQTT).o: CC_FLAGS += -include $(LSW3_DIR)/lsw3_mqtt_lock.h
 INVERTER_SRC := $(OBK_DIR)/src/driver/drv_inverter.cpp
 INVERTER_SRC += $(OBK_DIR)/src/driver/drv_inverter_net.cpp $(OBK_DIR)/src/driver/drv_inverter_web.cpp
 INVERTER_SRC += $(OBK_DIR)/src/driver/drv_inverter_control.cpp $(OBK_DIR)/src/driver/drv_inverter_file.cpp
-INVERTER_SRC += $(OBK_DIR)/src/driver/inverter_server.cpp $(OBK_DIR)/src/driver/drv_inverter_storage.cpp
+INVERTER_SRC += $(OBK_DIR)/src/driver/inverter_server.cpp $(OBK_DIR)/src/driver/drv_inverter_storage.cpp $(OBK_DIR)/src/driver/drv_inverter_messages.cpp
 INVERTER_SRC += $(wildcard $(OBK_DIR)/src/driver/inverter/*.cpp $(OBK_DIR)/src/driver/inverter/profiles/*/*.cpp \
 	$(OBK_DIR)/src/driver/inverter/definitions/*.cpp $(OBK_DIR)/src/driver/inverter/gateway/*.cpp $(OBK_DIR)/src/driver/inverter/control/*.cpp \
 	$(OBK_DIR)/src/driver/inverter/storage/*.cpp)

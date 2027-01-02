@@ -36,6 +36,8 @@ small library of its own, and one inverter family is one class in it.
 | `History` | the last 24 hours in 5-minute steps, in memory |
 | `Recorder` | what is stored, and what MQTT still has to get; see [Storage](#storage) |
 | `RecordLog` | a ring of records on a flash chip that survives a power cut at any moment |
+| `MessageLog`, `message_text` | what is said on the inverter's line while the owner records it, and each message as JSON; see [Recorded messages](#recorded-messages) |
+| `MessageListener` | the interface through which `ModbusClient` tells every question and answer, and who wanted it |
 | `snapshot` | all known registers of one moment, packed |
 | `FlashChip` | the interface the board or a test fills in |
 | `publish`, `web` | JSON for MQTT, Home Assistant and the web page |
@@ -55,7 +57,7 @@ small library of its own, and one inverter family is one class in it.
 | `GuestAccess` | the owner's setting for other programs: off, read only, or read and write, from everybody or one address |
 | `gateway` | parses Modbus TCP and Solarman V5 requests and writes the answers; no sockets, no OpenBeken |
 | `inverter_server` | the server loop: one thread, two listening sockets (502 and 8899), up to 3 clients; seats network requests as guests on the `Monitor`, which asks `GuestAccess`; compiled from the same source on device and host |
-| `drv_inverter*` | the OpenBeken driver: serial port and MQTT, and `_web`, `_control`, `_net`, `_file`, `_storage` for the page, control, the server's port layer, stored settings and the recorder |
+| `drv_inverter*` | the OpenBeken driver: serial port and MQTT, and `_web`, `_control`, `_net`, `_file`, `_storage`, `_messages` for the page, control, the server's port layer, stored settings, the recorder and the recorded messages |
 
 Rules that keep it that way:
 - **The logger itself can only write a `ControlWrite`**, made from a `Setting` or by the write class of a family. That class alone checks the
@@ -108,7 +110,7 @@ On the logger's second flash chip, 8 MB, which the bootloader does not know. A d
 
 - **Raw registers are stored, not values.** Everything we publish can be calculated from them again, by the same code, also
   what a later version adds. The profile's id is stored with them.
-- 2 MB hold the steps of the chart, 6 MB the snapshots. Each is a ring of 4 KB sectors with rising numbers; the next sector is
+- 1 MB holds the steps of the chart, 6 MB the snapshots, 1 MB the [recorded messages](#recorded-messages). Each is a ring of 4 KB sectors with rising numbers; the next sector is
   erased ahead of time, always anew after a start.
 - Each record has its own checksums, the number of the start and the uptime. **The time is added later** when it was not
   known yet, and so is the mark that MQTT got it: flash can turn ones into zeros without erasing.
@@ -120,6 +122,18 @@ On the logger's second flash chip, 8 MB, which the bootloader does not know. A d
   and fall behind.
 - Three failed writes in a row, or a chip that is busy for 10 minutes, stop the recording, and the page says so.
 - The chip's id must be `684017`. With another one, nothing is written.
+
+### Recorded messages
+Off until the owner presses Record. It only listens, so nothing on the line changes.
+
+- Two rings: 576 KB for successful reads, 448 KB for everything else, so that the many reads do not push out what somebody looks for weeks later. Successful
+  reads of other programs are with the other reads.
+- In the simulation with a Sofar G3, the reads went back 2.4 hours, and there was room for 199 battery writes a day over 30 days.
+- A read that fails in the same way again is counted, and told once an hour. A simulated night without an inverter took 44 entries for 30,747 questions.
+- Reads wait in memory for up to a minute, and are lost when the power goes. The others are written within a second or two.
+- A profile's `registerName()` and `valueName()` name what is no `Setting`.
+- Nothing is hidden, also not the serial number: the owner decides who gets the log. The page says so beside the download.
+- It needs 4 KB of free memory while it records.
 
 ## Detection
 1. A profile can have a fingerprint: a few registers to read, and a check whether the answer can only be its family.

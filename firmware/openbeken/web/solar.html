@@ -325,6 +325,17 @@ details.drawer[open] .chv-box{transform:rotate(180deg);border-color:var(--line2)
 #net-err:empty{display:none}
 .opt p.warn,.opt #net-last.warn,.opt #net-note.warn,.opt #net-err{color:var(--warn)}
 
+.msgs{margin-top:14px}.msgs>summary{cursor:pointer;font-size:13px;font-weight:600;padding:8px 0}
+.msgs p{font-size:12px;color:var(--ink2);margin:0 0 8px}
+.msgs a{color:inherit}.msgs .ctrl-row{margin-bottom:8px}
+.msgs label{font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:6px;min-height:36px}
+.msg-day{font-size:12px;font-weight:600;margin:14px 0 2px;color:var(--ink2)}
+.msg{border-top:1px solid var(--line);padding:6px 0;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace}
+.msg>div{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:0 16px}
+.msg>.top{grid-template-columns:96px 120px minmax(0,1fr)}
+.msg .bytes{color:var(--ink2);padding-left:16px;text-indent:-16px;overflow-wrap:anywhere}
+.msg .by{color:var(--ink2);overflow-wrap:anywhere}.msg .what{overflow-wrap:anywhere}
+.msg .bad{color:var(--warn);font-weight:600}
 .links{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
 .links a{font-size:12px;color:var(--ink2);text-decoration:none}
 .links a:hover{color:var(--ink)}
@@ -340,6 +351,7 @@ details.drawer[open] .chv-box{transform:rotate(180deg);border-color:var(--line2)
   details.drawer>summary{padding:0 14px}
   .sec-body,#cond-sec .sec-body,.flow-body,.drawer-body{padding-left:14px;padding-right:14px}
   .cond-strip{gap:6px 14px;font-size:12px}
+  .msg>div{grid-template-columns:minmax(0,1fr)}.msg>.top{grid-template-columns:96px minmax(0,1fr)}.msg>.top .what{grid-column:1/-1}
   .cond-strip>span{gap:4px}
   .flow-power{font-size:16px}
 }
@@ -536,6 +548,9 @@ function round(){
   }).then(function(){
     var ls=document.getElementById("logger-sec");
     if(ls&&ls.open&&!S.models)return fetchJson("/solar/models.json").then(function(m){S.models=m;renderModels()});
+  }).then(function(){
+    var box=document.getElementById("msgs");
+    if(box&&box.open&&document.getElementById("logger-sec").open&&!S.msgs.loading)return messagesOf("notable").then(function(){if(!S.msgs.few)return messagesOf("reads")}).then(renderMessages);
   }).then(function(){
     // Fetch control.json: always on first load, then every 5 s when the card may be visible
     var inv=S.data&&(S.data.inverter||{});
@@ -1384,6 +1399,7 @@ function renderLogger(d){
         h("p",{id:"net-last"})))]));
     body.appendChild(h("div",{class:"ctrl-msg",role:"status"}));
     body.appendChild(h("div",{class:"kv-grid",id:"logger-kv"}));
+    body.appendChild(messagesPart());
     body.appendChild(h("div",{class:"links"},[h("a",{href:"/index"},"OpenBeken"),h("a",{href:"/cfg"},"Settings"),h("a",{href:"/ota"},"Update"),h("a",{href:"/solar/restarts"},"Restarts")]));
   }
   setText("model-name",inv.model||"Not recognised");
@@ -1405,6 +1421,116 @@ function renderLogger(d){
     if(x[1]==null)return;
     grid.appendChild(h("div",{class:"kv"},[h("div",{class:"k"},x[0]),h("div",{class:"v "+(x[2]||"")},String(x[1]))]));
   });
+}
+/* --- The messages with the inverter. The logger keeps reads apart from writes and problems, because there are so many --- */
+var SHOWN=50;
+S.msgs={state:"",empty:true,few:false,asked:"",told:"",loading:false,notable:{next:"",items:[]},reads:{next:"",items:[]}};
+function messagesPart(){
+  return h("details",{class:"msgs",id:"msgs",ontoggle:function(){soon()}},[h("summary",{},"Messages with the inverter"),
+    h("p",{},"For finding out why something does not work. Records what the logger and other apps ask the inverter, and its answers. It only listens. Writes and problems are kept for about 30 days, other reads for about 2 hours. It goes on after a restart, until you stop it."),
+    h("div",{id:"msg-ctrl"}),h("p",{id:"msg-told",role:"status"}),
+    h("label",{},[h("input",{type:"checkbox",id:"msg-few",onchange:function(e){S.msgs.few=e.target.checked;renderMessages();soon()}}),"Only writes and problems"]),
+    h("div",{id:"msg-list"}),
+    h("p",{},["If nothing answers at all, the ",h("a",{href:"/inverter_test"},"line test")," shows what arrives on the line."])]);
+}
+function messagesOf(ring){
+  var m=S.msgs,r=m[ring];
+  return fetchJson("/solar/messages.json?ring="+ring+"&from="+(r.next||"tail")).then(function(x){
+    m.state=x.state;m.empty=x.empty;
+    if(x.empty)r.items=[];
+    r.items=r.items.concat(x.items).slice(-4*SHOWN);
+    if(x.next)r.next=x.next;
+    if(x.more&&x.next)soon();
+  });
+}
+function byTime(a,b){return a.b-b.b||a.u-b.u}
+function pad(n,digits){return("00"+n).slice(-(digits||2))}
+function hex(bytes){return(bytes||"").replace(/(..)(?=.)/g,"$1 ")}
+// The file has all of them
+function someBytes(bytes){var most=24,more=(bytes||"").length/2-most;return more>4?hex(bytes.slice(0,2*most))+" \u2026 "+more+" more":hex(bytes)}
+function clock(d){return fmtHM(d)+":"+pad(d.getSeconds())+"."+pad(d.getMilliseconds(),3)}
+function dayOf(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
+// Without a time there is only the count of starts, and the time since then
+function sinceStart(s){return pad(Math.floor(s/3600),Math.max(2,String(Math.floor(s/3600)).length))+":"+pad(Math.floor(s/60)%60)+":"+pad(Math.floor(s)%60)}
+function timeOf(x,s){return x.t?clock(new Date(s*1000)):"+"+sinceStart(s)}
+function registerText(x){return x.at==null?"function "+x.function:"0x"+pad("0"+x.at.toString(16).toUpperCase(),4)}
+function outcomeText(x){
+  return{ok:"OK",refused:"REFUSED, error "+x.error,no_answer:"NO ANSWER",damaged:"DAMAGED ANSWER"}[x.is];
+}
+function eventText(x){return{found:"Inverter found: "+x.text,lost:"Inverter lost"}[x.is]||x.text}
+function messageRow(x){
+  var time=h("span",{},timeOf(x,x.t||x.u));
+  if(!x.do)return h("div",{class:"msg"},h("div",{class:"top"},[time,h("span",{class:"by"},"logger"),h("span",{class:"what"+(x.is==="lost"||x.is==="missed"?" bad":"")},eventText(x))]));
+  var good=x.is==="ok",value=x.value!=null?x.value:"",many=x.n>1?", "+x.n+" registers":"";
+  var what=x.do+" "+(x.name?"\u201c"+x.name+"\u201d":x.n>1?x.n+" registers":"register")+(x.do==="write"&&value!==""?" = "+value:"");
+  var result=(good?x.do==="read"?value:"OK":outcomeText(x))||"OK";
+  result+=x.times?", "+x.times+(x.times>1?" more times until ":" more time at ")+timeOf(x,x.until):", "+x.ms+" ms";
+  return h("div",{class:"msg"},[h("div",{class:"top"},[time,h("span",{class:"by"},x.by),h("span",{class:"what"},what)]),
+    h("div",{},[h("span",{class:"bytes"},"> "+someBytes(x.sent)),h("span",{},(x.at==null?"":"register ")+registerText(x)+many)]),
+    h("div",{},[h("span",{class:"bytes"},"< "+(someBytes(x.got)||"nothing")),h("span",{class:good?"":"bad"},result)])]);
+}
+function messageList(){
+  var m=S.msgs,day="",rows=[];
+  (m.few?m.notable.items:m.notable.items.concat(m.reads.items)).sort(byTime).slice(-SHOWN).reverse().forEach(function(x){
+    var now=x.t?dayOf(new Date(x.t*1000)):"Start "+x.b+" of the logger, time unknown";
+    if(now!==day)rows.push(h("div",{class:"msg-day"},now));
+    day=now;rows.push(messageRow(x));
+  });
+  return rows;
+}
+function renderMessages(){
+  var m=S.msgs,last=function(r){return[r.items.length,(r.items[r.items.length-1]||{}).u]};
+  redraw("msg-ctrl",[m.state,m.empty,m.asked,m.loading],messageButtons);
+  setText("msg-told",m.told);
+  redraw("msg-list",[m.few,last(m.notable),m.few||last(m.reads),m.state],function(){
+    var rows=messageList();
+    return rows.length?rows:[h("p",{},m.state==="recording"?"Nothing yet.":"Nothing is recorded.")];
+  });
+}
+function messageButtons(){
+  var m=S.msgs,on=m.state==="recording";
+  var state={recording:"Recording",off:"Not recording",busy:"One moment",failed:"The memory chip is broken",no_chip:"Not possible: no memory chip"}[m.state]||"";
+  if(m.asked)return[h("div",{class:"ctrl-confirm"},[h("div",{},m.asked==="record"?"A new recording deletes the old one.":"Delete the recorded messages?"),h("div",{class:"b"},[
+    button(m.asked==="record"?"Delete and record":"Delete",function(){orderMessages(m.asked)},"primary"),button("Cancel",function(){askMessages("")})])])];
+  function change(text,what,needsYes){var b=button(text,function(){needsYes?askMessages(what):orderMessages(what)});b.disabled=m.loading||m.state!=="off"&&!on;return b}
+  var save=button("Download log",downloadMessages);
+  save.disabled=m.loading;
+  return[h("div",{class:"ctrl-row"},[h("b",{},state),on?change("Stop","stop"):change("Record","record",!m.empty),m.empty?null:save,on||m.empty?null:change("Delete log","delete",true)]),
+    m.empty?null:h("p",{},"The file is a table (CSV). Before you share it: it contains the serial number of the inverter and the addresses of other apps.")];
+}
+function askMessages(what){S.msgs.asked=what;S.msgs.told="";renderMessages()}
+function orderMessages(what){
+  var m=S.msgs;
+  m.asked="";m.told="";
+  fetch("/solar/messages?do="+what,{method:"POST",headers:{"X-Requested-With":"solar"},body:""}).then(function(r){
+    if(!r.ok)throw 0;
+    m.state="busy";
+    if(what!=="stop"){m.notable={next:"",items:[]};m.reads={next:"",items:[]}}
+  }).catch(function(){m.told="The logger did not accept this. Try again."}).then(function(){renderMessages();soon()});
+}
+var COLUMNS=["time","from","action","register","name","value","result","error","ms","times","until","start","sent","received"];
+function csvRow(x){
+  function full(s){return x.t?dayOf(new Date(s*1000))+" "+clock(new Date(s*1000)):"start "+x.b+" +"+sinceStart(s)}
+  var cells=x.do?[full(x.t||x.u),x.by,x.do,registerText(x)+(x.n>1?" +"+(x.n-1):""),x.name,x.value,x.is.replace("_"," "),x.error,x.ms,x.times,x.times?full(x.until):"",x.b,hex(x.sent),hex(x.got)]
+    :[full(x.t||x.u),"logger",x.is,"",eventText(x),"","","","","","",x.b,"",""];
+  return cells.map(function(c){c=c==null?"":String(c);return/[",\n]/.test(c)?"\""+c.replace(/"/g,"\"\"")+"\"":c}).join(",");
+}
+function downloadMessages(){
+  var m=S.msgs,all=[];
+  function read(ring,from){
+    return fetchJson("/solar/messages.json?ring="+ring+"&from="+from).then(function(x){
+      all=all.concat(x.items);
+      m.told="Reading the log: "+all.length+" messages so far";renderMessages();
+      if(x.more)return new Promise(function(go){setTimeout(go,x.next?0:300)}).then(function(){return read(ring,x.next||from)});
+    });
+  }
+  m.loading=true;m.told="Reading the log";renderMessages();
+  read("notable","").then(function(){return read("reads","")}).then(function(){
+    var file=new Blob([[COLUMNS.join(",")].concat(all.sort(byTime).map(csvRow)).join("\r\n")+"\r\n"],{type:"text/csv"});
+    var link=h("a",{href:URL.createObjectURL(file),download:"inverter-messages-"+dayOf(new Date())+".csv"});
+    link.click();setTimeout(function(){URL.revokeObjectURL(link.href)},60000);
+    m.told=all.length+" messages saved";
+  }).catch(function(){m.told="The logger stopped answering. Try again."}).then(function(){m.loading=false;renderMessages();soon()});
 }
 // What other apps may do through the logger. The logger takes the same words: "off", "read", "write", "write 192.168.1.5".
 var ACCESS=[

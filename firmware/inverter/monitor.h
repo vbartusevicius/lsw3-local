@@ -124,8 +124,11 @@ public:
 	// Whether one of these registers was among the changes since then. Also true when that is too long ago to know.
 	bool changedByGuest(uint32_t since, uint16_t start, uint16_t count) const;
 
+	// Everything on the line goes to this one, too. nullptr for nobody
+	void tell(MessageListener* listener) { client.tell(listener); }
+
 	// One write at a time, and before any read. False when it cannot be sent now: no inverter that takes it, or one waiting.
-	bool requestWrite(const ControlWrite& write);
+	bool requestWrite(const ControlWrite& write, Origin by = Origin::Logger);
 	WriteState writeState() const { return writing; }
 	// The Modbus exception of the last write that was refused, 0 before the first
 	uint8_t writeRefusal() const { return refusedWith; }
@@ -203,6 +206,7 @@ private:
 	WrittenRange changes[KeptChanges] = {};	// the last ones, by their number
 	uint32_t changeCount = 0;
 	ControlWrite wantedWrite;
+	Origin writer = Origin::Logger;
 	WriteState writing = WriteState::Idle;
 	uint8_t refusedWith = 0;
 	uint32_t writeCount = 0;

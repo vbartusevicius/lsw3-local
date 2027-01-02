@@ -15,6 +15,7 @@ int __wrap_http_fn_empty_url(http_request_t* request);
 
 #include "drv_inverter.h"
 #include "drv_inverter_control.h"
+#include "drv_inverter_messages.h"
 #include "drv_inverter_net.h"
 #include "drv_inverter_restart.h"
 #include "drv_inverter_storage.h"
@@ -206,6 +207,55 @@ int allowNetwork(http_request_t* request)
 	return finish(request);
 }
 
+// A few kB at a time: the whole log would keep the web server and the browser busy for minutes
+int sendMessages(http_request_t* request)
+{
+	constexpr int PartsAtOnce = 12;
+	char ring[8], from[32];
+	if(!http_getArg(request->url, "ring", ring, sizeof(ring)))
+		ring[0] = 0;
+	if(!http_getArg(request->url, "from", from, sizeof(from)))
+		from[0] = 0;
+	MessagePosition position = {};
+	bool more = false, isBusy = false;
+	http_setup(request, httpMimeTypeJson);
+	sendPart<128>(request, [&](Text& out)
+	{
+		more = InverterMessages_Find(ring, from, position);
+		isBusy = strcmp(InverterMessages_State(), "no_chip") && strcmp(InverterMessages_State(), "failed");
+		out.addFormat("{\"state\":\"%s\",\"empty\":%s,\"items\":[", InverterMessages_State(), InverterMessages_IsEmpty() ? "true" : "false");
+	});
+	const bool isReady = more;
+	const char* separator = "";
+	for(int i = 0; more && i < PartsAtOnce; i++)
+	{
+		MessagePosition next = position;
+		const char* nextSeparator = separator;
+		bool isMore = false;
+		if(!sendPart<4096>(request, [&](Text& out) { isMore = InverterMessages_Write(ring, next, nextSeparator, out); }))
+			break;	// the same again with the next question
+		position = next;
+		separator = nextSeparator;
+		more = isMore;
+	}
+	if(isReady)
+		hprintf255(request, "],\"next\":\"%lu.%u.%u\",\"more\":%s}", position.sequence, position.offset, position.inside, more ? "true" : "false");
+	else	// the chip has no time now
+		hprintf255(request, "],\"next\":null,\"more\":%s}", isBusy ? "true" : "false");
+	return finish(request);
+}
+
+int recordMessages(http_request_t* request)
+{
+	char what[12];
+	const bool good = isOurs(request) && http_getArg(request->url, "do", what, sizeof(what)) && InverterMessages_Do(what);
+	if(!good)
+		request->responseCode = 400;
+	http_setup(request, httpMimeTypeJson);
+	poststr(request, good ? "{\"ok\":true}" : "{\"ok\":false}");
+	return finish(request);
+}
+
 int sendRestarts(http_request_t* request)
 {
 	http_setup(request, httpMimeTypeText);
@@ -224,7 +274,7 @@ int changeControl(http_request_t* request)
 {
 	char key[24], value[72];
 	const bool good = isOurs(request) && http_getArg(request->url, "key", key, sizeof(key))
-		&& http_getArg(request->url, "value", value, sizeof(value)) && InverterControl_Command(key, value);
+		&& http_getArg(request->url, "value", value, sizeof(value)) && InverterControl_Command(key, value, Origin::WebPage);
 	if(!good)
 		request->responseCode = 400;
 	http_setup(request, httpMimeTypeJson);
@@ -265,6 +315,8 @@ void InverterWeb_Init(void)
 	HTTP_RegisterCallback("/solar/control", HTTP_POST, changeControl, 1);
 	HTTP_RegisterCallback("/solar/network", HTTP_POST, allowNetwork, 1);
 	HTTP_RegisterCallback("/solar/restarts", HTTP_GET, sendRestarts, 1);
+	HTTP_RegisterCallback("/solar/messages.json", HTTP_GET, sendMessages, 1);
+	HTTP_RegisterCallback("/solar/messages", HTTP_POST, recordMessages, 1);
 	HTTP_RegisterCallback("/solar", HTTP_GET, sendPage, 1);
 }
 

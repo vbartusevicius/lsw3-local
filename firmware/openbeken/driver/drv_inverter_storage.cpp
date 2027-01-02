@@ -19,6 +19,7 @@ uint32_t TIME_GetCurrentTimeWithoutOffset();
 #include <new>
 
 #include "drv_inverter.h"
+#include "drv_inverter_messages.h"
 #include "drv_inverter_storage.h"
 #include "inverter/storage/recorder.h"
 
@@ -103,7 +104,7 @@ commandResult_t storageCommand(const void*, const char*, const char* args, int)
 void InverterStorage_Init(void)
 {
 	//cmddetail:{"name":"inverterStorage","args":"clear",
-	//cmddetail:"descr":"Erases the stored history on the second flash chip. Takes minutes, and recording goes on afterwards.",
+	//cmddetail:"descr":"Erases the stored history and the recorded messages on the second flash chip. Takes minutes, and recording goes on afterwards.",
 	//cmddetail:"fn":"storageCommand","file":"driver/drv_inverter_storage.cpp","requires":"",
 	//cmddetail:"examples":"inverterStorage clear"}
 	CMD_RegisterCommand("inverterStorage", storageCommand, NULL);
@@ -132,6 +133,7 @@ void InverterStorage_OnEverySecond(void)
 	recorder->everySecond(Inverter_Monitor(), Inverter_History(), around);
 	if(before != recorder->state() && recorder->state() == Recorder::State::Failed)
 		ADDLOG_ERROR(LOG_FEATURE_DRV, "Inverter: the second flash chip does not keep what is written. Nothing is recorded.");
+	InverterMessages_OnEverySecond(flash, *recorder, around);
 }
 
 bool InverterStorage_NextMessage(Text& topic, Text& text) { return recorder && recorder->nextMessage(around, topic, text); }

@@ -82,6 +82,8 @@ void ModbusClient::ask(UnitAddress unit, const uint8_t* pdu, size_t length, Mill
 	refusalCode = 0;
 	port.discardInput();
 	port.transmit(frame, length + 3);
+	if(listener)
+		listener->asked(origin, program, frame, length + 1, now);
 }
 
 bool ModbusClient::finished(Millis now, Outcome& outcome)
@@ -89,8 +91,9 @@ bool ModbusClient::finished(Millis now, Outcome& outcome)
 	if(!waiting)
 		return false;
 	uint8_t data[MaxFrame + StrayBytes];
-	const size_t length = port.received(data, sizeof(data));
-	const Frame frame = findAnswer(data, length);
+	size_t length = port.received(data, sizeof(data));
+	const uint8_t* found = data;
+	const Frame frame = findAnswer(found, length);
 	if(frame == Frame::Incomplete && now - askedAt < Timeout)
 		return false;
 	waiting = false;
@@ -107,11 +110,13 @@ bool ModbusClient::finished(Millis now, Outcome& outcome)
 			outcome = length ? Outcome::Garbled : Outcome::Silent;
 			break;
 	}
+	if(listener)
+		listener->answered(outcome, found, length, now);
 	return true;
 }
 
 // An answer to an earlier question can arrive late with a valid checksum, so its beginning must match this question too
-ModbusClient::Frame ModbusClient::findAnswer(const uint8_t* data, size_t length)
+ModbusClient::Frame ModbusClient::findAnswer(const uint8_t*& data, size_t& length)
 {
 	const size_t full = 1u + expected.length + 2;
 	for(size_t start = 0; start + ExceptionLength <= length; start++)
@@ -122,11 +127,15 @@ ModbusClient::Frame ModbusClient::findAnswer(const uint8_t* data, size_t length)
 		if(frame[1] == (expected.start[0] | ExceptionFlag) && crcMatches(frame, ExceptionLength))
 		{
 			refusalCode = frame[2];
+			data = frame;
+			length = ExceptionLength - 2;
 			return Frame::Exception;
 		}
 		if(start + full > length || memcmp(frame + 1, expected.start, expected.compared) || !crcMatches(frame, full))
 			continue;
 		keep(frame + 1);
+		data = frame;
+		length = full - 2;
 		return Frame::Data;
 	}
 	return Frame::Incomplete;

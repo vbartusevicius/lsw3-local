@@ -5,6 +5,8 @@
 
 #include <stddef.h>
 
+#include "inverter/message_listener.h"
+
 namespace inverter { class Text; struct Device; }
 
 // These three run inside the driver's own calls, which hold the driver mutex
@@ -13,7 +15,7 @@ void InverterControl_OnEverySecond(void);
 bool InverterControl_IsOn(void);
 
 // One setting, "control" on or off, or "storage_mode". Takes the driver mutex itself, so not while holding it.
-bool InverterControl_Command(const char* key, const char* value);
+bool InverterControl_Command(const char* key, const char* value, inverter::Origin by);
 
 // With the driver mutex: everything about control as JSON
 void InverterControl_WriteState(inverter::Text& out);

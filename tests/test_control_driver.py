@@ -1,4 +1,5 @@
 """Builds and runs the driver of the inverter with a pretended OpenBeken. Needs a C++ compiler."""
+import json
 import shutil
 import subprocess
 import tempfile
@@ -148,7 +149,8 @@ class ControlDriverTest(unittest.TestCase):
         return result.stdout
 
     def test_control(self):
-        self.build("test_control_driver.cpp", "drv_inverter_control.cpp", "drv_inverter_file.cpp", "drv_inverter_web.cpp")
+        self.build("test_control_driver.cpp", "drv_inverter_control.cpp", "drv_inverter_file.cpp", "drv_inverter_messages.cpp",
+                   "drv_inverter_web.cpp")
         saved = [line[5:] for line in self.run_program().splitlines() if line.startswith("FILE ")][0]
         self.assertTrue(saved.startswith("1 1 standby "), saved)
         # The next start reads it. The pretended inverter holds another window then, so this writes once.
@@ -160,8 +162,12 @@ class ControlDriverTest(unittest.TestCase):
 
     def test_model(self):
         self.build("test_model_driver.cpp", "drv_inverter.cpp", "drv_inverter_control.cpp", "drv_inverter_file.cpp", "drv_inverter_web.cpp",
-                   "drv_inverter_storage.cpp", "drv_inverter_net.cpp", "inverter_server.cpp")
+                   "drv_inverter_storage.cpp", "drv_inverter_messages.cpp", "drv_inverter_net.cpp", "inverter_server.cpp")
         self.assertIn("missed values arrived", self.run_program("storage"))
+        recorded = [json.loads(line[9:]) for line in self.run_program("messages").splitlines() if line.startswith("MESSAGES ")]
+        self.assertTrue(all(recorded) and len(recorded) == 2)
+        self.run_program("nochip")
+        self.run_program("restarted")
         files = dict(line[5:].split(" ", 1) for line in self.run_program().splitlines() if line.startswith("FILE "))
         self.assertEqual(sorted(files), ["/inverter.cfg", "/network.cfg", "/reading.cfg"])
         name, fixed = "/inverter.cfg", files["/inverter.cfg"]

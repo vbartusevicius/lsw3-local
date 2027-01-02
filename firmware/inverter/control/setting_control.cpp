@@ -62,7 +62,7 @@ bool SettingControl::isAllowed() const
 	return battery.settings().enabled && monitor.takes(wanted) && current(wanted, values);
 }
 
-bool SettingControl::request(const ControlWrite& order, WriteTurn::Cause cause)
+bool SettingControl::request(const ControlWrite& order, WriteTurn::Cause cause, Origin by)
 {
 	uint16_t now[ControlWrite::MaxRegisters];
 	if(!battery.settings().enabled || !monitor.takes(order) || !latest(order, now))
@@ -84,6 +84,7 @@ bool SettingControl::request(const ControlWrite& order, WriteTurn::Cause cause)
 	}
 	repeated = order == wanted;
 	wantedBy = cause;
+	orderedFrom = by;
 	wanted = order;
 	seenChanges = monitor.guestChanges();
 	retried = false;
@@ -142,7 +143,7 @@ void SettingControl::queued(Millis now)
 		finish(ChangeResult::Cancelled);
 	else if(repeated && !turn.budget().leavesRoom())	// the rest is for the battery, so that charging can always be ended
 		finish(retried ? ChangeResult::NoAnswer : ChangeResult::Cancelled);
-	else if(turn.submit(us, wanted, repeated ? WriteTurn::Cause::Logger : wantedBy, now))
+	else if(turn.submit(us, wanted, repeated ? WriteTurn::Cause::Logger : wantedBy, orderedFrom, now))
 		phase = Phase::Sent;
 }
 
@@ -233,6 +234,7 @@ bool InverterSettingControl::change(const char* key, const char* value, const in
 	strcpy(nextValue, value);
 	next = setting;
 	nextCause = cause;
+	nextOrigin = cause == WriteTurn::Cause::Logger ? Origin::Logger : origin();
 	isConditional = expected;
 	expectedValue = expected ? *expected : 0;
 	latestKey = setting->key;
@@ -248,7 +250,7 @@ void InverterSettingControl::order()
 	ControlWrite write;
 	if(!next->load(monitor.registers(), before))
 		return;
-	if((isConditional && next->value(before) != expectedValue) || !ControlWrite::setting(*next, nextValue, before, write) || !request(write, nextCause))
+	if((isConditional && next->value(before) != expectedValue) || !ControlWrite::setting(*next, nextValue, before, write) || !request(write, nextCause, nextOrigin))
 		tell(ChangeResult::Cancelled);
 	next = nullptr;
 }

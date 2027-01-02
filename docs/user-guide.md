@@ -103,7 +103,7 @@ The logger saves everything it reads on its own memory chip, so the chart surviv
 
 | Saved | How often | Kept, on a Sofar G3 |
 |---|---|---|
-| the lines of the chart | every 5 minutes | about 180 days. The page shows the last 24 hours |
+| the lines of the chart | every 5 minutes | about 90 days. The page shows the last 24 hours |
 | all values | every 5 minutes; every minute while MQTT is away | about 32 days, or 6 days of a broker that is away |
 
 Then the oldest is overwritten. Inverters with more values are kept for a shorter time: a Deye three-phase about 4 days.
@@ -115,7 +115,20 @@ Then the oldest is overwritten. Inverters with more values are kept for a shorte
   your router: `ntp_setServer 192.168.1.1` in OpenBeken's console. It takes an address, not a name.
   Until the time is known, the chart starts empty after a restart.
 - The logger section of the page says whether saving works, and whether the clock is set.
-- `inverterStorage clear` in the console erases it all. Do this before you give the logger away. It takes a few minutes.
+- `inverterStorage clear` in the console erases it all, also the [recorded messages](#recording-the-messages-with-the-inverter). Do this before you give the logger away. It takes a few minutes.
+
+## Recording the messages with the inverter
+For finding out why a setting is refused or a value is missing. On the page under **Logger**, **Messages with the inverter**:
+
+- **Record** writes down every question to the inverter and its answer: when, who asked, which register, and the raw bytes. It sends nothing itself.
+- It goes on after a restart, until you press **Stop**. The log stays until you press **Delete log**, or record again.
+- Writes, refusals and missing answers are kept for about 30 days, the many normal reads for about 2 hours. Inverters with more values fill it sooner.
+- The page shows the last 50, the newest first. **Only writes and problems** hides the normal reads. Long answers are shortened there.
+- **Download log** saves everything as a table (CSV). Commas separate the columns: if Excel puts all in one column, open it with **Data**, **From Text/CSV**.
+- **Before you share the file:** it contains the inverter's serial number and the addresses of other apps in your network. That is up to you.
+- "web-page" is somebody on the logger's page. Home Assistant is "mqtt", or an address if it reads over Modbus.
+
+**Not tried on a real inverter yet.**
 
 ## Other websites are kept out
 Any website you visit could otherwise send commands to a device in your home. The logger answers a browser only when the

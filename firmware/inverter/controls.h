@@ -16,8 +16,8 @@ class Controls
 public:
 	explicit Controls(Monitor& monitor) : battery(monitor), setting(battery, monitor), states(battery, monitor), sofar(battery, monitor), monitor(monitor) {}
 
-	// False when it was refused, or there is no such key
-	bool execute(const char* key, const char* value);
+	// False when it was refused, or there is no such key. `by` is only for the record
+	bool execute(const char* key, const char* value, Origin by = Origin::Logger);
 	// The inverter is still busy with an earlier one
 	bool isChanging() const;
 	// What changes the inverter's setting with this key. nullptr for a setting of the logger

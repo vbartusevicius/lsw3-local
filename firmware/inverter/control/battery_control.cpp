@@ -97,6 +97,7 @@ void BatteryControl::adopt(const ControlSettings& settings)
 	saver.settingsChanged();
 	policy.forgetFailures();
 	reason = Reason::None;
+	orderedFrom = turn.origin();
 	ordered = !(settings == wanted);	// the same again after a stop is no new order: something may repeat it all the time
 	wanted = settings;
 }
@@ -254,7 +255,7 @@ void BatteryControl::writeIfNeeded(const BatteryWindow& target, Millis now)
 	ControlWrite order;
 	if(!monitor.profile()->battery()->order(target, order))
 		return;
-	if(turn.submit(WriteTurn::Writer::Battery, order, cause, now))
+	if(turn.submit(WriteTurn::Writer::Battery, order, cause, ordered ? orderedFrom : Origin::Logger, now))
 	{
 		ordered = false;
 		lastWrite = WriteState::Waiting;

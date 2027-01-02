@@ -103,22 +103,9 @@ void Recorder::addTimes(const Surroundings& around)
 {
 	if(!timesMissing || !around.time)
 		return;
-	const bool stepsDone = addTimes(steps, stepWithoutTime, around);
-	timesMissing = !(addTimes(snapshots, snapshotWithoutTime, around) && stepsDone);
-}
-
-bool Recorder::addTimes(RecordLog& log, Place& place, const Surroundings& around)
-{
-	Record record;
-	for(int i = 0; i < 20; i++)
-	{
-		if(!log.find(place, record))
-			return true;
-		if(record.boot == boot && !record.time)
-			log.setTime(place, around.time - around.uptime + record.uptime);
-		place = RecordLog::after(place, record);
-	}
-	return false;
+	const uint32_t zero = around.time - around.uptime;
+	const bool stepsDone = steps.addTimes(stepWithoutTime, boot, zero);
+	timesMissing = !(snapshots.addTimes(snapshotWithoutTime, boot, zero) && stepsDone);
 }
 
 void Recorder::restoreHistory(History& history, const Surroundings& around)
@@ -127,7 +114,7 @@ void Recorder::restoreHistory(History& history, const Surroundings& around)
 		return;
 	historyRestored = true;
 	const uint32_t newestEnd = around.time - history.newestAge(around.now) / 1000;
-	constexpr uint32_t StepSeconds = History::StepTime / 1000, SectorsOfADay = 5;
+	constexpr uint32_t StepSeconds = History::StepTime / 1000;
 	// The last sectors hold more than a day
 	Place place = steps.startOf(steps.current() > SectorsOfADay ? steps.current() - SectorsOfADay : 1);
 	Record record;

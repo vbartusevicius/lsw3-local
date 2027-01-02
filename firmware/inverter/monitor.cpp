@@ -86,12 +86,13 @@ bool Monitor::takes(const ControlWrite& write) const
 	return false;
 }
 
-bool Monitor::requestWrite(const ControlWrite& write)
+bool Monitor::requestWrite(const ControlWrite& write, Origin by)
 {
 	// What another program is just writing may change what this one was meant for
 	if(!takes(write) || writing == WriteState::Waiting || guestWriteIsOut)
 		return false;
 	wantedWrite = write;
+	writer = by;
 	writing = WriteState::Waiting;
 	return true;
 }
@@ -268,6 +269,7 @@ void Monitor::ask(Millis now)
 	{
 		asker = Asker::Writer;
 		writeCount++;
+		client.askFor(writer, 0);
 		client.ask(wantedWrite, active->unit(), now);
 		return;
 	}
@@ -280,6 +282,7 @@ void Monitor::ask(Millis now)
 		asker = Asker::Own;
 		guestWentLast = false;
 		openAt(request.baud);
+		client.askFor(Origin::Logger, 0);
 		client.ask(request, now);
 	}
 	else if(guestWaits)
@@ -295,6 +298,7 @@ void Monitor::askForGuest(Millis now)
 	else
 		guestCount++;
 	openAt(speed());
+	client.askFor(Origin::Program, guestFrom);
 	client.ask(guestUnit, guestPdu, guestLength, now);
 }
 
