@@ -3747,6 +3747,26 @@ static void noTopUpWhenTheVoltageCounts()
 	}
 }
 
+static void noTopUpWhileItIsUnknownWhatCounts()
+{
+	DeyeBench b;
+	CHECK(b.order("control", "on") && b.order("experimental", "on") && b.order("battery_mode", "battery_saver"));
+	b.run(Hour + 10 * Minute);
+	b.inverter.refusedReads = { DeyeBench::ManagedBy };
+	b.inverter.set(DeyeBench::ManagedBy, { 0 });
+	b.run(10 * Minute);
+	b.inverter.set(DeyeBench::Charge, { 50 });
+	b.run(Hour);
+	CHECK(!(b.inverter.registers[DeyeBench::Sources] & 1));
+	b.inverter.refusedReads.clear();	// it is asked for again when the inverter was gone
+	b.inverter.set(DeyeBench::ManagedBy, { 1 });
+	b.inverter.on = false;
+	b.run(5 * Minute);
+	b.inverter.on = true;
+	b.run(10 * Minute);
+	CHECK(b.inverter.registers[DeyeBench::Sources] & 1);
+}
+
 static void experimentIsOnlyShownWhereItCanWork()
 {
 	DeyeBench b;
@@ -3850,6 +3870,7 @@ int main()
 {
 	experimentIsTheOwnersChoice();
 	noTopUpWhenTheVoltageCounts();
+	noTopUpWhileItIsUnknownWhatCounts();
 	textsFitTheInverter();
 	experimentIsOnlyShownWhereItCanWork();
 	experimentIsForOneFamily();

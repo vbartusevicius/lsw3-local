@@ -498,8 +498,8 @@ bool StateSaver::decide(State& state, Millis now)
 	if(settings.chargeFloor && !chargeSeen)
 		return false;
 	bool suits = true;
-	states()->judge(monitor.registers(), suits);	// otherwise it would not end by itself
-	const bool isWanted = suits && (settings.topUpPower > 0 || !states()->limitsPower()) && saver::shouldTopUp(toppingUp, sample.chargeKnown, sample.charge, settings);
+	const bool isKnown = states()->judge(monitor.registers(), suits);	// otherwise it would not end by itself
+	const bool isWanted = suits && (isKnown || toppingUp) && (settings.topUpPower > 0 || !states()->limitsPower()) && saver::shouldTopUp(toppingUp, sample.chargeKnown, sample.charge, settings);
 	if(!isWanted)
 		low.stop();
 	else if(!low.isRunning())
